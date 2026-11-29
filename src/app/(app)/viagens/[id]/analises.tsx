@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Badge, Botao, Card, CardHeader, Eyebrow } from "@/components/ui";
 import { Grade } from "@/components/kit";
 import { formatarPercentual, formatarReais } from "@/domain/dinheiro";
@@ -83,7 +83,7 @@ export function Comparacao({ ficha, editavel }: { ficha: FichaPrecificacao; edit
           className="mt-3"
           estrategicoDe={est ? 4 : undefined}
           right={est ? [2, 3, 4, 5, 6, 7] : [2, 3]}
-          head={["Item", "Fornecedor", "Valor forn.", "Com.", ...(est ? ["Custo líquido", "Custo à vista", "Venda", "Preço do item", "Situação", "Escolha"] : ["Escolha"])]}
+          head={["Item", "Fornecedor", "Valor forn.", "Comissão", ...(est ? ["Custo líquido", "Custo à vista", "Venda", "Preço do item", "Situação", "Escolha"] : ["Escolha"])]}
           rows={rows}
           destaque={(i) => destaque[i]}
         />
@@ -102,7 +102,8 @@ export function Comparacao({ ficha, editavel }: { ficha: FichaPrecificacao; edit
 export function Simulador({ ficha, est }: { ficha: FichaPrecificacao; est: Est }) {
   const f = est.precificacao.porForma;
   const p = est.precificacao;
-  const linhas: [string, ReactNode[], boolean?][] = [
+  const [completo, setCompleto] = useState(false);
+  const linhasCompletas: [string, ReactNode[], boolean?][] = [
     ["Taxa total da forma de pagamento", f.map((x) => `${x.taxaPct.replace(".", ",")}%`)],
     ["Soma dos itens (venda pelas regras por item)", f.map(() => reais(p.somaVendas))],
     ["(+) Linha de compensação", f.map((x) => reais(x.compensacao))],
@@ -116,10 +117,21 @@ export function Simulador({ ficha, est }: { ficha: FichaPrecificacao; est: Est }
     ["Preço apresentado ao cliente", f.map((x) => reais(x.precoCliente)), true],
     ["Margem se a taxa de serviço não for concedida", f.map((x) => pct1(x.margemSemTaxaServicoPct))],
   ];
+  const linhasResumo: [string, ReactNode[], boolean?][] = [
+    ["(=) Preço do pacote", f.map((x) => reais(x.preco)), true],
+    ["(=) Margem líquida (R$ e %)", f.map((x) => `${reais(x.margemLiquida)} · ${pct1(x.margemLiquidaPct)}`), true],
+    ["Preço apresentado ao cliente", f.map((x) => reais(x.precoCliente)), true],
+  ];
+  const linhas = completo ? linhasCompletas : linhasResumo;
   return (
     <Card>
       <CardHeader eyebrow="Preço do pacote por forma de pagamento" title="Simulador" />
-      <Grade className="mt-3" right={[1, 2, 3, 4, 5]} head={["Linha", ...formas]} rows={matriz(linhas)} destaque={(i) => i === 2} />
+      <Grade className="mt-3" right={[1, 2, 3, 4, 5]} head={["Linha", ...formas]} rows={matriz(linhas)} destaque={(i) => completo && i === 2} />
+      <div className="px-6 pt-3">
+        <Botao variante="fantasma" onClick={() => setCompleto((x) => !x)} aria-expanded={completo}>
+          {completo ? "Ocultar o cálculo completo" : "Mostrar o cálculo completo"}
+        </Botao>
+      </div>
       <p className="px-6 pb-5 pt-3 text-[13px] text-cinza">Ordem de concessão ao negociar: taxa de serviço, desconto à vista, diferença de taxa da forma de pagamento.</p>
     </Card>
   );

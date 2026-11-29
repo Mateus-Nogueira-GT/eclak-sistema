@@ -295,8 +295,8 @@ function Cotacoes({
             <th className={`${th} w-[24%]`}>Fornecedor</th>
             <th className={`${th} text-right`}>Valor na moeda</th>
             <th className={`${th} text-right`}>Valor em reais</th>
-            <th className={`${th} text-right`}>Com.</th>
-            <th className={`${th} text-right`}>Desc. à vista</th>
+            <th className={`${th} text-right`}>Comissão</th>
+            <th className={`${th} text-right`}>Desconto à vista</th>
             {aereo && <th className={`${th} text-right`}>Tarifa fixa por bilhete</th>}
             {est && <th className={`${th} text-right`}>Custo líquido</th>}
             {est && <th className={`${th} text-right`}>Custo à vista</th>}

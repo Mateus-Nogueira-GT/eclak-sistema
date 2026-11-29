@@ -33,3 +33,14 @@ export const dataCurta = (d: Date | string) =>
 
 /** Quantidade com dois dígitos: 2 → "02". */
 export const doisDigitos = (n: number) => String(n).padStart(2, "0");
+
+/** Legenda dos três números quando vêm de uma versão: "Valores da V3 enviada ao Diretor" / "Valores da V3 aprovada". */
+export function legendaDaVersao(status: string, numeroVersao: number | null): string {
+  const v = numeroVersao === null ? "" : `V${numeroVersao} `;
+  return status === "aprovado" ? `Valores da ${v}aprovada` : `Valores da ${v}enviada ao Diretor`;
+}
+
+/** Taxa de serviço por dia (centavos) a partir do total e dos dias; 0 sem dias. */
+export function taxaPorDia(taxaServico: bigint, dias: number): bigint {
+  return dias > 0 ? taxaServico / BigInt(dias) : 0n;
+}

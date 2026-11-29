@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { FileText, History, Lock, Pencil, Send } from "lucide-react";
+import { ChevronDown, ChevronUp, FileText, History, Lock, Pencil, Send } from "lucide-react";
 import { Bilhete } from "@/components/bilhete";
 import { StatusOrcamentoBadge } from "@/components/status-orcamento";
 import { SoGestao, Semaforo } from "@/components/kit";
@@ -11,7 +11,7 @@ import { formatarReais } from "@/domain/dinheiro";
 import { FORMA_REFERENCIA } from "@/domain/precificacao";
 import type { StatusOrcamento } from "@/domain/viagens";
 import type { FichaPrecificacao } from "@/server/queries/viagens";
-import { dataBr, doisDigitos, pct1 } from "../formatos";
+import { dataBr, doisDigitos, legendaDaVersao, pct1, taxaPorDia } from "../formatos";
 import { FormularioOrcamento, type PessoaOpcao } from "../formulario";
 import { Avista, Comparacao, PorProduto, Simulador } from "./analises";
 import { Envio } from "./envio";
@@ -54,17 +54,28 @@ export function Painel({
 }) {
   const est = estrategicoOk(ficha);
   const erroEst = ficha.estrategico && "erro" in ficha.estrategico ? ficha.estrategico.erro : null;
+  const gestao = Boolean(ficha.estrategico);
   const erroRef = ficha.referenciaErro || erroEst !== null;
   const [aba, setAba] = useState<Aba>("vendas");
   const [editando, setEditando] = useState(false);
   const [versoes, setVersoes] = useState(false);
   const [enviando, setEnviando] = useState(false);
+  const [detalhe, setDetalhe] = useState(false);
 
   const aguardando = ficha.status === "aguardando_aprovacao";
   const editavel = !aguardando;
   const idsRemovidos = new Set(removidos.map((r) => r.id));
   const temCotados = ficha.itens.some((i) => !i.automatico && i.cotacoes.length > 0);
   const ref = est?.precificacao.porForma[FORMA_REFERENCIA];
+  const daVersao = ficha.referencia?.origem === "versao";
+  // Gestão: preço do pacote pelo cálculo atual (como hoje); com a versão enviada ou aprovada, o da versão.
+  const precoPacote = !daVersao && ref ? ref.preco : null;
+  const margem =
+    daVersao && ficha.margemDaVersao
+      ? { pct: ficha.margemDaVersao.finalPct, reais: BigInt(ficha.margemDaVersao.final) }
+      : ref && temCotados
+        ? { pct: ref.margemLiquidaPct, reais: ref.margemLiquida }
+        : null;
 
   const abas: { value: Aba; label: string }[] = [
     { value: "vendas", label: "Vendas da viagem" },
@@ -137,15 +148,61 @@ export function Painel({
         </p>
       )}
 
-      <div className={`mb-6 grid gap-5 ${est ? "grid-cols-1 lg:grid-cols-[1.4fr_1fr_1fr_1fr]" : "grid-cols-1 lg:grid-cols-[1.3fr_1fr]"}`}>
+      <div className={`grid gap-5 ${gestao ? "grid-cols-1 lg:grid-cols-3" : "grid-cols-1 lg:grid-cols-2"}`}>
         <Card className="p-6">
-          <Eyebrow>Valor de referência para o cliente</Eyebrow>
+          <Eyebrow>Preço do pacote</Eyebrow>
           {ficha.referencia ? (
             <>
-              <p className="num mt-1.5 text-[32px] font-bold tracking-tight text-verde">{formatarReais(BigInt(ficha.referencia.precoCliente))}</p>
+              <p className="num mt-1.5 text-[26px] font-bold text-verde">{formatarReais(precoPacote ?? BigInt(ficha.referencia.precoPacote))}</p>
               <p className="mt-1 text-[13px] leading-relaxed text-cinza">
-                {formatarReais(BigInt(ficha.referencia.porPessoa))} por pessoa · {formatarReais(BigInt(ficha.referencia.precoCliente))} para {doisDigitos(ficha.passageiros.length)} {ficha.passageiros.length === 1 ? "pessoa" : "pessoas"}, em 2x a 6x. Orçamento sem caráter de reserva; os valores podem variar conforme as datas. Não inclui aéreo.
+                {ficha.referencia.origem === "versao" ? legendaDaVersao(ficha.status, ficha.referencia.numeroVersao) : "Em 2x a 6x. Não inclui aéreo."}
               </p>
+            </>
+          ) : (
+            <>
+              <p className="mt-1.5 text-[20px] font-bold text-cinza">{erroRef ? "Indisponível" : "A definir"}</p>
+              <p className="mt-1 text-[13px] leading-relaxed text-cinza">
+                {erroRef ? "Não foi possível calcular o valor com os Parâmetros vigentes. Fale com o Diretor." : "Cote ao menos um item para ver o valor."}
+              </p>
+            </>
+          )}
+        </Card>
+
+        {gestao && (
+          <Card className="p-6">
+            <div className="flex items-center justify-between gap-2"><Eyebrow>Margem líquida</Eyebrow><SoGestao>Gestão</SoGestao></div>
+            {erroEst ? (
+              <>
+                <p className="mt-1.5 text-[20px] font-bold text-cinza">Indisponível</p>
+                <p className="mt-1 text-[13px] text-cinza">Não foi possível calcular com os Parâmetros vigentes. Fale com o Diretor.</p>
+              </>
+            ) : margem ? (
+              <>
+                <p className="num mt-1.5 text-[26px] font-bold text-verde">{pct1(margem.pct)}</p>
+                <p className="num text-[13px] text-cinza">{formatarReais(margem.reais)}{ficha.margemDaVersao ? "" : " em 2x a 6x"}</p>
+                {extras && <div className="mt-2"><Semaforo margemPct={margem.pct} alvoPct={extras.margemAlvoPct} referenciaPct={extras.margemReferenciaPct} /></div>}
+              </>
+            ) : <p className="mt-1.5 text-[20px] font-bold text-cinza">A definir</p>}
+          </Card>
+        )}
+
+        <Card className="p-6">
+          <Eyebrow>Preço de apresentação</Eyebrow>
+          {ficha.referencia ? (
+            <>
+              <p className="num mt-1.5 text-[32px] font-bold tracking-tight text-terracota">{formatarReais(BigInt(ficha.referencia.precoCliente))}</p>
+              <p className="mt-1 text-[13px] leading-relaxed text-cinza">
+                {formatarReais(BigInt(ficha.referencia.porPessoa))} por pessoa · para {doisDigitos(ficha.passageiros.length)} {ficha.passageiros.length === 1 ? "pessoa" : "pessoas"}. Orçamento sem caráter de reserva; os valores podem variar conforme as datas.
+              </p>
+              {ficha.referencia.opcoes.length > 0 ? (
+                <ul className="num mt-3 space-y-1 border-t border-linha pt-3 text-[13px] text-texto">
+                  {ficha.referencia.opcoes.map((o) => (
+                    <li key={o.rotulo} className="flex justify-between gap-3"><span className="text-cinza">{o.rotulo}</span><span>{formatarReais(BigInt(o.precoCliente))}</span></li>
+                  ))}
+                </ul>
+              ) : ficha.referencia.origem === "versao" ? (
+                <p className="mt-3 border-t border-linha pt-3 text-[13px] text-texto">Forma da proposta: {ficha.referencia.forma}</p>
+              ) : null}
             </>
           ) : (
             <>
@@ -158,49 +215,63 @@ export function Painel({
             </>
           )}
         </Card>
+      </div>
 
-        {est && ref ? (
-          <>
+      {!gestao && (
+        <div className="mt-5 rounded-[5px] border border-linha bg-fundo px-4 py-3">
+          <Eyebrow>Próximo passo</Eyebrow>
+          <p className="mt-1 text-[15px] text-texto">{PROXIMO_PASSO[ficha.status]}</p>
+          <p className="mt-1 text-[13px] text-cinza">O preço é calculado pelo sistema e conferido pelo Diretor.</p>
+        </div>
+      )}
+
+      <div className="mb-6 mt-3">
+        <Botao variante="fantasma" onClick={() => setDetalhe((x) => !x)} aria-expanded={detalhe}>
+          {detalhe ? <ChevronUp size={15} /> : <ChevronDown size={15} />} Ver detalhamento
+        </Botao>
+        {detalhe && (
+          <div className={`mt-3 grid gap-5 ${est && ref ? "grid-cols-1 lg:grid-cols-4" : "grid-cols-1 lg:grid-cols-2"}`}>
             <Card className="p-6">
-              <div className="flex items-center justify-between gap-2"><Eyebrow>Margem líquida</Eyebrow><SoGestao>Gestão</SoGestao></div>
-              {temCotados ? (
+              <Eyebrow>Taxa de serviço</Eyebrow>
+              {ficha.referencia ? (
                 <>
-                  <p className="num mt-1.5 text-[26px] font-bold text-verde">{pct1(ref.margemLiquidaPct)}</p>
-                  <p className="num text-[13px] text-cinza">{formatarReais(ref.margemLiquida)} em 2x a 6x</p>
-                  {extras && <div className="mt-2"><Semaforo margemPct={ref.margemLiquidaPct} alvoPct={extras.margemAlvoPct} referenciaPct={extras.margemReferenciaPct} /></div>}
+                  <p className="num mt-1.5 text-[26px] font-bold text-verde">{formatarReais(BigInt(ficha.referencia.taxaServico))}</p>
+                  <p className="num text-[13px] text-cinza">{ficha.dias} {ficha.dias === 1 ? "dia" : "dias"} × {formatarReais(taxaPorDia(BigInt(ficha.referencia.taxaServico), ficha.dias))}</p>
                 </>
               ) : <p className="mt-1.5 text-[14px] text-cinza">Sem itens cotados.</p>}
             </Card>
             <Card className="p-6">
-              <div className="flex items-center justify-between gap-2"><Eyebrow>Compensação</Eyebrow><SoGestao>Gestão</SoGestao></div>
-              {temCotados ? (
+              <Eyebrow>Por pessoa</Eyebrow>
+              {ficha.referencia ? (
                 <>
-                  <p className="num mt-1.5 text-[26px] font-bold text-verde">{formatarReais(ref.compensacao)}</p>
-                  <p className="text-[13px] text-cinza">{extras?.semCompensacaoPct ? `Só com as regras por item a viagem rende ${pct1(extras.semCompensacaoPct)}.` : "Diferença entre o preço e a soma das vendas por item."}</p>
+                  <p className="num mt-1.5 text-[26px] font-bold text-verde">{formatarReais(BigInt(ficha.referencia.porPessoa))}</p>
+                  <p className="text-[13px] text-cinza">{doisDigitos(ficha.passageiros.length)} {ficha.passageiros.length === 1 ? "pessoa" : "pessoas"}, preço de apresentação.</p>
                 </>
               ) : <p className="mt-1.5 text-[14px] text-cinza">Sem itens cotados.</p>}
             </Card>
-            <Card className="p-6">
-              <div className="flex items-center justify-between gap-2"><Eyebrow>Custo fixo pago</Eyebrow><SoGestao>Gestão</SoGestao></div>
-              {temCotados ? (
-                <>
-                  <p className="num mt-1.5 text-[26px] font-bold text-verde">{extras?.diasCobertos ? `${extras.diasCobertos.replace(".", ",")} dias` : "-"}</p>
-                  <p className="text-[13px] text-cinza">Mínimo sem autorização: {formatarReais(ref.preco)}.</p>
-                </>
-              ) : <p className="mt-1.5 text-[14px] text-cinza">Sem itens cotados.</p>}
-            </Card>
-          </>
-        ) : erroEst ? (
-          <Card className="p-6">
-            <Eyebrow>Camada estratégica</Eyebrow>
-            <p className="mt-1.5 text-[15px] text-texto">Não foi possível calcular com os Parâmetros vigentes. Fale com o Diretor.</p>
-          </Card>
-        ) : (
-          <Card className="p-6">
-            <Eyebrow>Próximo passo</Eyebrow>
-            <p className="mt-1.5 text-[15px] text-texto">{PROXIMO_PASSO[ficha.status]}</p>
-            <p className="mt-2 text-[13px] text-cinza">Custos, margens e compensação ficam visíveis só para a gestão.</p>
-          </Card>
+            {est && ref && (
+              <>
+                <Card className="p-6">
+                  <div className="flex items-center justify-between gap-2"><Eyebrow>Compensação</Eyebrow><SoGestao>Gestão</SoGestao></div>
+                  {temCotados ? (
+                    <>
+                      <p className="num mt-1.5 text-[26px] font-bold text-verde">{formatarReais(ref.compensacao)}</p>
+                      <p className="text-[13px] text-cinza">{extras?.semCompensacaoPct ? `Só com as regras por item a viagem rende ${pct1(extras.semCompensacaoPct)}.` : "Diferença entre o preço e a soma das vendas por item."}</p>
+                    </>
+                  ) : <p className="mt-1.5 text-[14px] text-cinza">Sem itens cotados.</p>}
+                </Card>
+                <Card className="p-6">
+                  <div className="flex items-center justify-between gap-2"><Eyebrow>Custo fixo pago</Eyebrow><SoGestao>Gestão</SoGestao></div>
+                  {temCotados ? (
+                    <>
+                      <p className="num mt-1.5 text-[26px] font-bold text-verde">{extras?.diasCobertos ? `${extras.diasCobertos.replace(".", ",")} dias` : "-"}</p>
+                      <p className="text-[13px] text-cinza">Mínimo sem autorização: {formatarReais(ref.preco)}.</p>
+                    </>
+                  ) : <p className="mt-1.5 text-[14px] text-cinza">Sem itens cotados.</p>}
+                </Card>
+              </>
+            )}
+          </div>
         )}
       </div>
 
