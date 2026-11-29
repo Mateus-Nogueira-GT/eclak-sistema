@@ -17,6 +17,7 @@ import {
   MEIOS_RECEBIMENTO,
   planejadaDaVersao,
   ponteDaMargem,
+  primeiroVencimentoProvisorio,
   ROTULO_STATUS_VIAGEM,
   statusDaViagem,
   alocarTaxasPrevistas,
@@ -90,6 +91,14 @@ describe("constantes", () => {
     expect(meioDaForma({ tipo: "boleto", parcelas: 4 })).toBe("boleto");
     expect(meioDaForma({ tipo: "credito", parcelas: 6, antecipado: true })).toBe("cartao_credito");
     expect(meioDaForma({ tipo: "cartao_fornecedor", parcelas: 1 })).toBe("cartao_fornecedor");
+  });
+});
+
+describe("primeiroVencimentoProvisorio", () => {
+  it("adiciona 7 dias no calendário, inclusive na virada do mês e do ano", () => {
+    expect(primeiroVencimentoProvisorio("2026-11-20")).toBe("2026-11-27");
+    expect(primeiroVencimentoProvisorio("2028-02-23")).toBe("2028-03-01");
+    expect(primeiroVencimentoProvisorio("2026-12-28")).toBe("2027-01-04");
   });
 });
 

@@ -4,6 +4,7 @@ import {
   baixaPagamentoSchema,
   baixaParcelaSchema,
   comissaoRecebidaSchema,
+  completarVendaSchema,
   contestacaoSchema,
   fechamentoSchema,
   formaFornecedorSchema,
@@ -15,48 +16,75 @@ import {
 
 const HOJE = "2026-11-22";
 const CB = "6f1c3a52-8d4e-4b7a-9c21-0e5f7d8a9b10";
-const base = {
+const aceite = {
   aceiteEm: "2026-11-20",
   forma: { tipo: "boleto", parcelas: 4 },
-  parcelas: 4,
-  primeiroVencimento: "2026-12-10",
-  faturaNome: "Marcos Souza",
-  faturaDocumento: "529.982.247-25",
-};
-const erro = (x: Record<string, unknown>) => {
-  const r = fechamentoSchema(HOJE).safeParse({ ...base, ...x });
-  return r.success ? null : r.error.issues[0].message;
 };
 
 describe("fechamentoSchema", () => {
-  it("normaliza o documento e os textos opcionais", () => {
-    const r = fechamentoSchema(HOJE).parse({ ...base, comprovante: "  ", observacao: " Emitir fatura " });
-    expect(r).toMatchObject({ faturaDocumento: "52998224725", comprovante: null, observacao: "Emitir fatura", forma: { tipo: "boleto", parcelas: 4 } });
-    expect(fechamentoSchema(HOJE).parse({ ...base, faturaDocumento: "11.222.333/0001-81" }).faturaDocumento).toBe("11222333000181");
+  const schema = fechamentoSchema(HOJE);
+  const erro = (x: Record<string, unknown>) => {
+    const r = schema.safeParse({ ...aceite, ...x });
+    return r.success ? null : r.error.issues[0].message;
+  };
+
+  it("aceita apenas os dados do aceite e normaliza os textos opcionais", () => {
+    expect(schema.parse({ ...aceite, comprovante: "  ", observacao: " Avisar financeiro " })).toEqual({
+      ...aceite, comprovante: null, observacao: "Avisar financeiro",
+    });
+    for (const dadosAntigos of [
+      { parcelas: 4 }, { primeiroVencimento: HOJE }, { faturaNome: "Marcos Souza" },
+      { faturaDocumento: "52998224725" }, { fornecedorCartaoId: CB },
+    ]) expect(erro(dadosAntigos)).not.toBeNull();
   });
 
-  it("mensagens", () => {
+  it("valida a data do aceite e o parcelamento da forma", () => {
     expect(erro({ aceiteEm: "" })).toBe("Informe a data do aceite");
     expect(erro({ aceiteEm: undefined })).toBe("Informe a data do aceite");
     expect(erro({ aceiteEm: "2026-02-30" })).toBe("Data inválida");
-    expect(erro({ primeiroVencimento: "" })).toBe("Informe o primeiro vencimento");
-    expect(erro({ faturaNome: "  " })).toBe("Informe o nome da fatura");
-    expect(erro({ faturaDocumento: "123.456.789-00" })).toBe("CPF ou CNPJ inválido");
-    expect(erro({ faturaDocumento: "11.222.333/0001-82" })).toBe("CPF ou CNPJ inválido");
-    expect(erro({ parcelas: 0 })).toBe("Número de parcelas inválido");
-    expect(erro({ parcelas: 1.5 })).toBe("Número de parcelas inválido");
-    expect(erro({ parcelas: 11 })).toBe("Número de parcelas inválido");
+    expect(erro({ aceiteEm: "2026-11-23" })).toBe("Data do aceite no futuro");
+    expect(erro({ aceiteEm: HOJE })).toBeNull();
     expect(erro({ forma: { tipo: "pix", parcelas: 2 } })).toBe("Parcelas inválidas");
-    expect(erro({ extra: 1 })).not.toBeNull();
-    expect(erro({ primeiroVencimento: "2026-11-19" })).toBe("O primeiro vencimento não pode ser antes do aceite");
-    expect(erro({ primeiroVencimento: "2026-11-20" })).toBeNull();
-    expect(erro({ aceiteEm: "2026-11-23", primeiroVencimento: "2026-12-10" })).toBe("Data do aceite no futuro");
-    expect(erro({ aceiteEm: "2026-11-22" })).toBeNull();
-    // só pontuação de CPF/CNPJ e espaços saem; outro caractere invalida
+  });
+});
+
+describe("completarVendaSchema", () => {
+  const schema = completarVendaSchema(aceite.aceiteEm);
+  const parcela = { id: CB, vencimento: HOJE };
+  const fatura = {
+    parcelas: [parcela],
+    faturaNome: " Marcos Souza ",
+    faturaDocumento: "529.982.247-25",
+  };
+  const erro = (dados: Record<string, unknown>) => {
+    const r = schema.safeParse({ ...fatura, ...dados });
+    return r.success ? null : r.error.issues[0].message;
+  };
+
+  it("normaliza CPF, CNPJ, nome da fatura e o fornecedor opcional", () => {
+    expect(schema.parse({ ...fatura, fornecedorCartaoId: "" })).toEqual({
+      parcelas: [parcela], faturaNome: "Marcos Souza", faturaDocumento: "52998224725", fornecedorCartaoId: undefined,
+    });
+    expect(schema.parse({ ...fatura, faturaDocumento: "11.222.333/0001-81" }).faturaDocumento).toBe("11222333000181");
+    expect(erro({ faturaNome: " " })).toBe("Informe o nome da fatura");
     expect(erro({ faturaDocumento: " 529 982 247 25 " })).toBeNull();
-    expect(erro({ faturaDocumento: "CPF 529.982.247-25" })).toBe("CPF ou CNPJ inválido");
-    expect(erro({ faturaDocumento: "529.982.247-25x" })).toBe("CPF ou CNPJ inválido");
-    expect(erro({ faturaDocumento: "529,982,247-25" })).toBe("CPF ou CNPJ inválido");
+    for (const documento of ["11.222.333/0001-82", "123.456.789-00", "CPF 529.982.247-25", "529.982.247-25x", "529,982,247-25"]) {
+      expect(erro({ faturaDocumento: documento })).toBe("CPF ou CNPJ inválido");
+    }
+  });
+
+  it("exige de 1 a 10 parcelas, vencimentos depois do aceite e em ordem", () => {
+    expect(erro({ parcelas: [] })).not.toBeNull();
+    expect(erro({ parcelas: Array(11).fill(parcela) })).not.toBeNull();
+    expect(erro({ parcelas: [{ ...parcela, vencimento: "2026-11-19" }] })).toBe("O vencimento não pode ser antes do aceite");
+    expect(erro({ parcelas: [{ ...parcela, vencimento: aceite.aceiteEm }] })).toBeNull();
+    expect(erro({ parcelas: [parcela, { id: "2b7cf38e-ad55-4382-9721-495fc24b03b1", vencimento: aceite.aceiteEm }] }))
+      .toBe("Os vencimentos têm de seguir a ordem das parcelas");
+  });
+
+  it("recusa chaves extras na entrada e nas parcelas", () => {
+    expect(erro({ forma: { tipo: "pix", parcelas: 1 } })).not.toBeNull();
+    expect(erro({ parcelas: [{ ...parcela, meio: "pix" }] })).not.toBeNull();
   });
 });
 

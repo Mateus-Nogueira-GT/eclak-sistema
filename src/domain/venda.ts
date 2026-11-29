@@ -54,6 +54,12 @@ export function somarDias(data: string, dias: number): string {
   return iso(r.getUTCFullYear(), r.getUTCMonth() + 1, r.getUTCDate());
 }
 
+export const DIAS_VENCIMENTO_PROVISORIO = 7;
+
+export function primeiroVencimentoProvisorio(aceiteEm: string): string {
+  return somarDias(aceiteEm, DIAS_VENCIMENTO_PROVISORIO);
+}
+
 /** Dia 15 do mês seguinte ao de `data` (previsão padrão da comissão a receber). */
 function dia15DoMesSeguinte(data: string): string {
   const [a, m] = lerData(data);

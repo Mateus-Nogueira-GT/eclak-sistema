@@ -458,7 +458,8 @@ describe("repasse do cartão direto no fornecedor", () => {
     expect((await pagamento(x.pagTransfer.id)).status).toBe("a_pagar");
     // auditado na mesma transação
     const aud = await db.select().from(auditoria).where(inArray(auditoria.registroId, [x.parcelas[0].id, x.pagHotel.id, x.hotel.id]));
-    expect(aud.filter((a) => a.acao === "alterar").map((a) => a.tabela).sort()).toEqual(["contas_pagar", "pagamentos_fornecedor", "parcelas_receber"]);
+    const baixas = aud.filter((a) => a.acao === "alterar" && (a.depois as Record<string, unknown>).status);
+    expect(baixas.map((a) => a.tabela).sort()).toEqual(["contas_pagar", "pagamentos_fornecedor", "parcelas_receber"]);
     // a view continua mostrando o mesmo esperado (o pago é o previsto)
     expect((await linhaDaView(x.parcelas[0].id)).valorPrevisto).toBe(esperado);
   });
@@ -573,8 +574,8 @@ describe("repasse do cartão direto no fornecedor", () => {
     const [venda] = await db.select().from(vendas).where(eq(vendas.viagemId, x.viagemId));
     expect(venda.fornecedorCartaoId).toBe(x.fornecedores.palazzo);
     const aud = await db.select().from(auditoria).where(and(eq(auditoria.tabela, "vendas"), eq(auditoria.registroId, venda.id), eq(auditoria.acao, "alterar")));
-    expect(aud).toHaveLength(2);
-    expect(aud.map((a) => (a.depois as Record<string, unknown>).fornecedorCartaoId).sort()).toEqual([x.fornecedores.palazzo, x.fornecedores.roma].sort());
+    const escolhas = aud.map((a) => a.depois as Record<string, unknown>).filter((dados) => Object.keys(dados).length === 1);
+    expect(escolhas.map((dados) => dados.fornecedorCartaoId).sort()).toEqual([x.fornecedores.palazzo, x.fornecedores.roma].sort());
 
     const esperado = (await linhaDaView(x.parcelas[0].id)).valorPrevisto;
     expect(await repasse(x, reais(esperado))).toEqual({ ok: true });

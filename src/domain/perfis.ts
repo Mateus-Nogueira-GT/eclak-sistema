@@ -5,6 +5,8 @@ export const PERFIS_VALORES = [
   "fin_operacional",
   "fin_estrategico",
 ] as const;
+/** Quem registra o aceite e os retornos do cliente em Propostas. */
+export const PERFIS_VENDA = PERFIS_VALORES;
 /** Quem usa as telas e actions do financeiro (fatia 4). */
 export const PERFIS_FINANCEIRO = ["diretor", "fin_operacional", "fin_estrategico"] as const;
 export const FILIAIS = ["Rondonópolis", "RS"] as const;
