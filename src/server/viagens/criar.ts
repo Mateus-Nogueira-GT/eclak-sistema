@@ -33,6 +33,19 @@ export function agregadoViagem(v: ViagemLinha, passageiros: string[]) {
   return { ...Object.fromEntries(Object.entries(v).filter(([k]) => !omitidos.has(k))), passageiros };
 }
 
+/** Passageiros ativos deste cliente; algum fora disso → falha. */
+export async function conferirPassageiros(
+  tx: Transacao,
+  clienteId: string,
+  ids: string[],
+): Promise<{ ok: false; erro: string } | null> {
+  const achadas = await tx
+    .select({ id: pessoas.id })
+    .from(pessoas)
+    .where(and(inArray(pessoas.id, ids), eq(pessoas.clienteId, clienteId), isNull(pessoas.removidoEm)));
+  return achadas.length === ids.length ? null : { ok: false, erro: MSG_PASSAGEIRO_ALHEIO };
+}
+
 /** Trava o cliente (for update), seq = proxima_viagem, insere viagem e passageiros, audita `viagens`. */
 export async function criarViagemNa(
   tx: Transacao,
@@ -48,11 +61,8 @@ export async function criarViagemNa(
     .where(and(eq(clientes.id, clienteId), isNull(clientes.excluidoEm)))
     .for("update");
   if (!cli) return { ok: false, erro: "Cliente não encontrado" };
-  const achadas = await tx
-    .select({ id: pessoas.id })
-    .from(pessoas)
-    .where(and(inArray(pessoas.id, passageiros), eq(pessoas.clienteId, cli.id), isNull(pessoas.removidoEm)));
-  if (achadas.length !== passageiros.length) return { ok: false, erro: MSG_PASSAGEIRO_ALHEIO };
+  const alheio = await conferirPassageiros(tx, cli.id, passageiros);
+  if (alheio) return alheio;
   const seq = cli.proximaViagem;
   await tx.update(clientes).set({ proximaViagem: seq + 1 }).where(eq(clientes.id, cli.id));
   const agora = new Date();

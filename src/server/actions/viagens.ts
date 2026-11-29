@@ -1,6 +1,6 @@
 "use server";
 
-import { and, asc, eq, inArray, isNull, ne } from "drizzle-orm";
+import { and, asc, eq, isNull, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import type { Filial } from "@/domain/perfis";
 import { cambioAplicado, converter, type Moeda } from "@/domain/cambio";
@@ -10,7 +10,6 @@ import { MSG_VIAGEM_VENDIDA } from "@/domain/venda-entrada";
 import {
   cotacaoSchema,
   itemSchema,
-  MSG_PASSAGEIRO_ALHEIO,
   MSG_TAXA_AUTOMATICA,
   novoOrcamentoSchema,
   viagemClienteNovoSchema,
@@ -19,8 +18,8 @@ import {
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { db, type Transacao } from "@/server/db/client";
-import { cotacoes, fornecedores, itensViagem, pessoas, viagemPassageiros, viagens } from "@/server/db/schema";
-import { agregadoViagem, criarViagemComClienteNovoNa, criarViagemNa, type TelefoneEmUso } from "@/server/viagens/criar";
+import { cotacoes, fornecedores, itensViagem, viagemPassageiros, viagens } from "@/server/db/schema";
+import { agregadoViagem, conferirPassageiros, criarViagemComClienteNovoNa, criarViagemNa, type TelefoneEmUso } from "@/server/viagens/criar";
 import { regrasVigentes } from "@/server/queries/regras";
 import { proximaOrdem, sincronizarTaxaRoteiro } from "@/server/taxa-roteiro";
 
@@ -67,7 +66,6 @@ const ORCAMENTO_NAO_ENCONTRADO: Falha = { ok: false, erro: "Orçamento não enco
 const ITEM_NAO_ENCONTRADO: Falha = { ok: false, erro: "Item não encontrado" };
 const COTACAO_NAO_ENCONTRADA: Falha = { ok: false, erro: "Cotação não encontrada" };
 const FORNECEDOR_NAO_ENCONTRADO: Falha = { ok: false, erro: "Fornecedor não encontrado" };
-const PASSAGEIRO_ALHEIO: Falha = { ok: false, erro: MSG_PASSAGEIRO_ALHEIO };
 const TAXA_AUTOMATICA: Falha = { ok: false, erro: MSG_TAXA_AUTOMATICA };
 const AGUARDANDO: Falha = {
   ok: false,
@@ -99,15 +97,6 @@ function falhaDeValidacao(erro: import("zod").ZodError): Falha {
 
 /** Linha auditada sem o id (que já é o `registroId`). */
 const semControle = (x: Record<string, unknown>) => Object.fromEntries(Object.entries(x).filter(([k]) => k !== "id"));
-
-/** Passageiros ativos deste cliente; algum fora disso → falha. */
-async function conferirPassageiros(tx: Transacao, clienteId: string, ids: string[]): Promise<Falha | null> {
-  const achadas = await tx
-    .select({ id: pessoas.id })
-    .from(pessoas)
-    .where(and(inArray(pessoas.id, ids), eq(pessoas.clienteId, clienteId), isNull(pessoas.removidoEm)));
-  return achadas.length === ids.length ? null : PASSAGEIRO_ALHEIO;
-}
 
 /**
  * Trava a viagem (`for update`) para uma alteração de item/cotação/cabeçalho.

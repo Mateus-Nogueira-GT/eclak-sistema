@@ -151,6 +151,7 @@ describe("criarViagemComClienteNovo", () => {
 
   it("atomicidade: falha da viagem desfaz cliente e pessoas", async () => {
     const u = await criarUsuarioTeste("consultor", { filial: "RS" });
+    const audAntes = (await db.select().from(auditoria)).length;
     await expect(
       db.transaction((tx) =>
         criarViagemComClienteNovoNa(tx, { id: u.id, filial: "RS" }, {
@@ -165,5 +166,6 @@ describe("criarViagemComClienteNovo", () => {
     expect(await db.select().from(clientes)).toHaveLength(0);
     expect(await db.select().from(pessoas)).toHaveLength(0);
     expect(await db.select().from(viagens)).toHaveLength(0);
+    expect(await db.select().from(auditoria)).toHaveLength(audAntes);
   });
 });
