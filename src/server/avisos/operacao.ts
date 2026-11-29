@@ -12,8 +12,8 @@ import { faltasDasViagens } from "@/server/clientes/faltas";
 import { caixasExperiencia, clientes, dailies, pessoas, roteiros, tarefas, viagemPassageiros, viagens } from "@/server/db/schema";
 import { plural } from "./financeiros";
 
-// Avisos dos setores Operacional e Comercial (spec 5b §8.3): tarefa vencida, daily a gerar, caixa a montar e
-// aniversário. Nenhum leva valor em reais (consultor e operacional recebem). Uma consulta por tipo.
+// Avisos dos setores Operacional e Comercial (spec 5b §8.3 e ajustes 3 §8.5): tarefa vencida, daily a gerar, caixa a
+// montar, aniversário, pré-cadastro e dados para faturar. Nenhum leva valor em reais (consultor e operacional recebem). Uma consulta por tipo.
 
 const DIAS_ANIVERSARIO = 60;
 const DIAS_CAIXA = 30;
@@ -134,8 +134,9 @@ export async function avisosOperacionais(): Promise<AvisoCentral[]> {
 }
 
 /**
- * Avisos do setor Comercial: passageiro (pessoa não removida) que faz aniversário durante uma viagem vendida que começa
- * nos próximos 60 dias ou está em andamento. Um aviso por viagem e passageiro.
+ * Avisos do setor Comercial, nesta ordem: aniversário (passageiro não removido que faz aniversário durante uma viagem
+ * vendida que começa nos próximos 60 dias ou está em andamento; um por viagem e passageiro), pré-cadastro (um por
+ * cliente) e dados para faturar (um por viagem).
  */
 export async function avisosComerciais(): Promise<AvisoCentral[]> {
   await exigirPerfil(...perfisDoSetor("Comercial"));
@@ -211,7 +212,7 @@ async function avisosDadosParaFaturar(): Promise<AvisoCentral[]> {
     .select({ id: viagens.id, clienteId: clientes.id, grupo: clientes.grupo, codigo: clientes.codigo, seq: viagens.seq, inicio: viagens.inicio })
     .from(viagens)
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
-    .where(and(vendidaAtiva, isNull(viagens.conciliadaEm)))
+    .where(and(vendidaAtiva, isNull(viagens.conciliadaEm), isNull(clientes.excluidoEm)))
     .orderBy(asc(viagens.inicio), asc(clientes.codigo), asc(viagens.seq));
   const faltas = await faltasDasViagens(db, vs.map((v) => v.id));
   const avisos: AvisoCentral[] = [];

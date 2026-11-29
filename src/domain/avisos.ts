@@ -22,7 +22,7 @@ export function recebe(perfil: Perfil, setor: Setor): boolean {
 
 /** Os sete avisos da Visão geral. */
 export type TipoAvisoPainel = Aviso["tipo"];
-/** Os oito avisos que só a central mostra (spec §8.3). */
+/** Os avisos que só a central mostra (spec §8.3; pré-cadastro e dados para faturar, ajustes 3 §8.5). */
 export const TIPOS_AVISO_CENTRAL = [
   "tarefa_vencida",
   "daily_a_gerar",
@@ -49,7 +49,7 @@ export const PASSO_AVISO: Record<Aviso["tipo"], string> = {
   aprovacao: "Aprovar ou devolver os pedidos",
 };
 
-/** Próximo passo dos oito avisos novos (spec §8.3). */
+/** Próximo passo dos avisos que só a central mostra (spec §8.3). */
 export const PASSO_AVISO_CENTRAL: Record<TipoAvisoCentral, string> = {
   tarefa_vencida: "Abrir as tarefas da viagem",
   daily_a_gerar: "Gerar o daily",
