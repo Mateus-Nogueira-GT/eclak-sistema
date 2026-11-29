@@ -2,8 +2,6 @@ import "server-only";
 import { and, asc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import {
   alertasDoCliente,
-  faltasComNomes,
-  textoDasFaltas,
   type ViagemAlerta,
   formatarCodigoCliente,
   formatarCpf,
@@ -213,12 +211,7 @@ export async function obterCliente(id: string): Promise<ClienteFicha | null> {
     alertas: alertasDoCliente({ tipo: c.tipo, pessoas: ps }, hoje, (await viagensParaAlerta([c.id], hoje)).get(c.id)),
     excluidoEm: c.excluidoEm ? c.excluidoEm.toISOString() : null,
     preCadastro: c.preCadastro,
-    faltasPorViagem: (await viagensComFaltas(db, c.id)).map((v) => ({
-      viagemId: v.viagemId,
-      viagem: v.viagem,
-      texto: textoDasFaltas(v.faltas) ?? "",
-      comNomes: faltasComNomes(v.faltas) ?? "",
-    })),
+    faltasPorViagem: (await viagensComFaltas(db, c.id)).map(({ viagemId, viagem, texto, comNomes }) => ({ viagemId, viagem, texto, comNomes })),
     foraDaViagem: await foraDaViagem(c.id, c.codigo, ps, hoje),
   };
 }

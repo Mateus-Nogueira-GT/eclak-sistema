@@ -1,6 +1,6 @@
 import "server-only";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
-import { faltasParaFaturar, temFaltas, type FaltasParaFaturar, type PessoaParaFaturar } from "@/domain/clientes";
+import { faltasComNomes, faltasParaFaturar, textoDasFaltas, type FaltasParaFaturar, type PessoaParaFaturar } from "@/domain/clientes";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { db, type Transacao } from "@/server/db/client";
 import { clientes, pessoas, viagemPassageiros, viagens } from "@/server/db/schema";
@@ -51,11 +51,19 @@ export async function faltasDasViagens(
   return mapa;
 }
 
-/** Viagens `vendida`, não excluídas e não conciliadas do cliente, com faltas: { viagemId, viagem (código), faltas }. */
-export async function viagensComFaltas(
-  leitor: Leitor,
-  clienteId: string,
-): Promise<{ viagemId: string; viagem: string; faltas: FaltasParaFaturar }[]> {
+export type ViagemComFaltas = {
+  viagemId: string;
+  /** Código da viagem (ECL-NNNN-SS). */
+  viagem: string;
+  faltas: FaltasParaFaturar;
+  /** `textoDasFaltas` (contagem). */
+  texto: string;
+  /** `faltasComNomes` (nomes). */
+  comNomes: string;
+};
+
+/** Viagens `vendida`, não excluídas e não conciliadas do cliente, com faltas (texto e nomes já montados). */
+export async function viagensComFaltas(leitor: Leitor, clienteId: string): Promise<ViagemComFaltas[]> {
   const vs = await leitor
     .select({ id: viagens.id, seq: viagens.seq, codigoCliente: clientes.codigo })
     .from(viagens)
@@ -65,6 +73,10 @@ export async function viagensComFaltas(
   const faltas = await faltasDasViagens(leitor, vs.map((v) => v.id));
   return vs.flatMap((v) => {
     const f = faltas.get(v.id);
-    return f && temFaltas(f) ? [{ viagemId: v.id, viagem: formatarCodigoViagem(v.codigoCliente, v.seq), faltas: f }] : [];
+    const texto = f ? textoDasFaltas(f) : null;
+    const comNomes = f ? faltasComNomes(f) : null;
+    // texto e comNomes só são null sem faltas: a viagem fica de fora.
+    if (!f || texto === null || comNomes === null) return [];
+    return [{ viagemId: v.id, viagem: formatarCodigoViagem(v.codigoCliente, v.seq), faltas: f, texto, comNomes }];
   });
 }

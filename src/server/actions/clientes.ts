@@ -2,7 +2,7 @@
 
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { formatarCodigoCliente, hojeEmCuiaba, nomeDoGrupo, textoDasFaltas, type TipoCliente } from "@/domain/clientes";
+import { formatarCodigoCliente, hojeEmCuiaba, nomeDoGrupo, type TipoCliente } from "@/domain/clientes";
 import { clienteSchema, MSG_PESSOA_ALHEIA } from "@/domain/clientes-entrada";
 import type { Filial } from "@/domain/perfis";
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
@@ -229,7 +229,13 @@ async function salvar(
 
   revalidatePath("/clientes");
   revalidatePath(`/clientes/${r.id}`);
-  const faltasPorViagem = (await viagensComFaltas(db, r.id)).map((v) => ({ viagem: v.viagem, texto: textoDasFaltas(v.faltas) ?? "" }));
+  // O cliente já está gravado: se a leitura das faltas falhar, não derruba o salvamento (a ficha lê de novo).
+  let faltasPorViagem: ClienteSalvo["faltasPorViagem"] = [];
+  try {
+    faltasPorViagem = (await viagensComFaltas(db, r.id)).map((v) => ({ viagem: v.viagem, texto: v.texto }));
+  } catch (e) {
+    erroDeBanco("Erro ao ler as faltas para faturar", e);
+  }
   return { ok: true, id: r.id, codigo: formatarCodigoCliente(r.codigo), faltasPorViagem };
 }
 
