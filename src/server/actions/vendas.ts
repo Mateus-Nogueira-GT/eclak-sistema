@@ -7,7 +7,7 @@ import { PERFIS_FINANCEIRO, PERFIS_VENDA } from "@/domain/perfis";
 import type { FormaPagamento, Rateio } from "@/domain/precificacao";
 import {
   alteracaoNovaForma,
-  completarVendaSchema,
+  dadosDaConferenciaSchema,
   fechamentoSchema,
   MSG_AGUARDANDO_DIRETOR,
   MSG_FORMA_DIFERENTE,
@@ -245,7 +245,7 @@ export async function completarVenda(vendaId: string, dados: CompletarVendaEntra
       .orderBy(asc(parcelasReceber.numero))
       .for("update");
     const abertas = parcelas.filter((p) => p.status === "a_receber");
-    const resultado = completarVendaSchema(venda.aceiteEm, { semParcelasEmAberto: abertas.length === 0 }).safeParse(dados);
+    const resultado = dadosDaConferenciaSchema(venda.aceiteEm).safeParse(dados);
     if (!resultado.success) return falhaDeValidacao(resultado.error);
     const e = resultado.data;
     const datasPorId = new Map(e.parcelas.map((p) => [p.id, p.vencimento]));

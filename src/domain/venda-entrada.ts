@@ -58,31 +58,35 @@ export function fechamentoSchema(hoje: string = hojeEmCuiaba()) {
   });
 }
 
-/** Uma lista vazia só é válida quando a action já conferiu sob a trava que não há parcelas em aberto. */
-export function completarVendaSchema(aceiteEm: string, { semParcelasEmAberto = false } = {}) {
+/** A action verifica o conjunto e a ordem das parcelas contra o banco sob a trava. */
+export function dadosDaConferenciaSchema(aceiteEm: string) {
   const parcela = z.strictObject({
     id: z.uuid(MSG_PARCELAS_MUDARAM).transform((id) => id.toLowerCase()),
     vencimento: data(MSG_VENCIMENTO).refine((v) => v >= aceiteEm, MSG_VENCIMENTO_ANTES_DO_ACEITE),
   });
-  return z
-    .strictObject({
-      parcelas: z.array(parcela).min(semParcelasEmAberto ? 0 : 1, MSG_PARCELAS_MUDARAM).max(10, MSG_PARCELAS_MUDARAM),
-      faturaNome: obrigatorio(MSG_FATURA_NOME, 200),
-      /** Aceita pontuação de CPF/CNPJ e espaços. Grava só os dígitos. */
-      faturaDocumento: z
-        .string({ error: MSG_DOCUMENTO })
-        .refine((v) => /^[\d.\-/\s]*$/.test(v), MSG_DOCUMENTO)
-        .transform((v) => v.replace(/[.\-/\s]/g, ""))
-        .refine(documentoValido, MSG_DOCUMENTO),
-      fornecedorCartaoId: z.preprocess(
-        (v) => (v === "" || v === null ? undefined : v),
-        z.uuid(MSG_FORNECEDOR_CARTAO).transform((id) => id.toLowerCase()).optional(),
-      ),
-    })
-    .refine(
-      ({ parcelas }) => vencimentosEmOrdem(parcelas.map((p) => p.vencimento)),
-      { message: MSG_ORDEM_VENCIMENTOS, path: ["parcelas"] },
-    );
+  return z.strictObject({
+    parcelas: z.array(parcela).max(10, MSG_PARCELAS_MUDARAM),
+    faturaNome: obrigatorio(MSG_FATURA_NOME, 200),
+    /** Aceita pontuação de CPF/CNPJ e espaços. Grava só os dígitos. */
+    faturaDocumento: z
+      .string({ error: MSG_DOCUMENTO })
+      .refine((v) => /^[\d.\-/\s]*$/.test(v), MSG_DOCUMENTO)
+      .transform((v) => v.replace(/[.\-/\s]/g, ""))
+      .refine(documentoValido, MSG_DOCUMENTO),
+    fornecedorCartaoId: z.preprocess(
+      (v) => (v === "" || v === null ? undefined : v),
+      z.uuid(MSG_FORNECEDOR_CARTAO).transform((id) => id.toLowerCase()).optional(),
+    ),
+  });
+}
+
+/** Validação do formulário com as linhas na ordem do número da parcela. */
+export function completarVendaSchema(aceiteEm: string) {
+  const dados = dadosDaConferenciaSchema(aceiteEm);
+  return dados.extend({ parcelas: dados.shape.parcelas.min(1, MSG_PARCELAS_MUDARAM) }).refine(
+    ({ parcelas }) => vencimentosEmOrdem(parcelas.map((p) => p.vencimento)),
+    { message: MSG_ORDEM_VENCIMENTOS, path: ["parcelas"] },
+  );
 }
 
 export function vencimentosEmOrdem(vencimentos: readonly string[]): boolean {

@@ -4,6 +4,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import { formatarReais } from "@/domain/dinheiro";
 import { emitirFatura } from "@/server/actions/faturas";
+import { definirFornecedorCartao } from "@/server/actions/financeiro";
 import { baixarParcela, baixarPagamento, cancelarParcela, conciliar } from "@/server/actions/financeiro-viagem";
 import { completarVenda, desfazerConferencia } from "@/server/actions/vendas";
 import { db } from "@/server/db/client";
@@ -71,7 +72,8 @@ describe("conferência da venda", () => {
     const x = await vendida({ aCompletar: true });
     const e = dados(x);
     const enviar = (parcelas: typeof e.parcelas) => comSessao(x.fin.id, () => completarVenda(x.vendaId, { ...FATURA, parcelas }));
-    for (const parcelas of [[], [e.parcelas[0]], [e.parcelas[0], e.parcelas[0]]]) {
+    expect(await enviar([])).toEqual({ ok: false, erro: MUDARAM, campos: { parcelas: MUDARAM } });
+    for (const parcelas of [[e.parcelas[0]], [e.parcelas[0], e.parcelas[0]]]) {
       expect(await enviar(parcelas)).toMatchObject({ ok: false, erro: MUDARAM });
     }
     expect(await enviar([
@@ -80,6 +82,12 @@ describe("conferência da venda", () => {
     ])).toMatchObject({ ok: false, erro: "Os vencimentos têm de seguir a ordem das parcelas" });
     expect(await lerParcelas(x.vendaId)).toEqual(x.parcelas);
     expect(await alteracoes(x.vendaId)).toEqual([]);
+
+    const primeira = { id: e.parcelas[0].id, vencimento: "2026-12-01" };
+    const segunda = { id: e.parcelas[1].id, vencimento: "2027-01-10" };
+    expect(await enviar([segunda, primeira])).toEqual({ ok: true });
+    expect(await lerParcelas(x.vendaId)).toMatchObject([primeira, segunda]);
+    expect(await lerVenda(x.vendaId)).toMatchObject({ primeiroVencimento: primeira.vencimento });
   });
 
   it("confere os dados da fatura depois de receber o Pix da parcela única, preservando tudo da baixa", async () => {
@@ -106,6 +114,7 @@ describe("conferência da venda", () => {
     expect(await completar()).toMatchObject(escolha);
     const [outro] = await db.insert(fornecedores).values({ nome: "Sem conta na viagem", tipos: ["Hotelaria"], modalidade: "net" }).returning();
     expect(await completar(outro.id)).toMatchObject(escolha);
+    expect(await comSessao(x.fin.id, () => definirFornecedorCartao(x.viagemId, x.fornecedores.roma))).toEqual({ ok: true });
     const cb = await contaBancaria(x.fin.id);
     expect(await comSessao(x.fin.id, () => baixarPagamento(x.pagHotel.id, {
       contaBancariaId: cb,
@@ -113,7 +122,7 @@ describe("conferência da venda", () => {
       valorOriginalPago: formatarReais(x.pagHotel.valorOriginal),
     }))).toEqual({ ok: true });
     expect(await completar(x.fornecedores.palazzo)).toMatchObject({ ok: false, erro: "Este fornecedor já tem pagamento feito pela ECLAK: desfaça a baixa antes" });
-    expect(await completar(x.fornecedores.roma)).toEqual({ ok: true });
+    expect(await completar()).toEqual({ ok: true });
     expect(await lerVenda(x.vendaId)).toMatchObject({ fornecedorCartaoId: x.fornecedores.roma });
   });
 

@@ -6,6 +6,7 @@ import {
   comissaoRecebidaSchema,
   completarVendaSchema,
   contestacaoSchema,
+  dadosDaConferenciaSchema,
   fechamentoSchema,
   formaFornecedorSchema,
   motivoPrevistoSchema,
@@ -80,6 +81,13 @@ describe("completarVendaSchema", () => {
     expect(erro({ parcelas: [{ ...parcela, vencimento: aceite.aceiteEm }] })).toBeNull();
     expect(erro({ parcelas: [parcela, { id: "2b7cf38e-ad55-4382-9721-495fc24b03b1", vencimento: aceite.aceiteEm }] }))
       .toBe("Os vencimentos têm de seguir a ordem das parcelas");
+  });
+
+  it("delega o conjunto e a ordem das parcelas à action quando o banco é a referência", () => {
+    const dadosDaAction = dadosDaConferenciaSchema(aceite.aceiteEm);
+    const parcelas = [parcela, { id: "2b7cf38e-ad55-4382-9721-495fc24b03b1", vencimento: aceite.aceiteEm }];
+    expect(dadosDaAction.safeParse({ ...fatura, parcelas }).success).toBe(true);
+    expect(dadosDaAction.safeParse({ ...fatura, parcelas: [] }).success).toBe(true);
   });
 
   it("recusa chaves extras na entrada e nas parcelas", () => {
