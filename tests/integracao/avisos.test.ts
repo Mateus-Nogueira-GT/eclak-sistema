@@ -331,13 +331,18 @@ describe("avisos novos da central", () => {
     const detalhe = async () => (await doTipo(us.consultor.id, "pre_cadastro")).map((a) => a.detalhe);
     const nova = async (seq: number, inicio: string, fim: string) =>
       db.insert(viagens).values({ ...v, id: undefined, versaoAprovadaId: null, seq, inicio, fim }).returning({ id: viagens.id });
+    const linha = (seq: number, dias: number) => [`Família Souza (ECL-0001-0${seq}, embarque em ${br(somarDias(HOJE, dias)).slice(0, 5)}): escolha o tipo e revise o cadastro.`];
     // A: uma já terminada (início menor) e uma futura -> a futura.
     await moverViagem(x.viagemId, somarDias(HOJE, -30), somarDias(HOJE, -20));
-    await nova(2, somarDias(HOJE, 10), somarDias(HOJE, 16));
-    expect(await detalhe()).toEqual([`Família Souza (ECL-0001-02, embarque em ${br(somarDias(HOJE, 10)).slice(0, 5)}): escolha o tipo e revise o cadastro.`]);
-    // B: as duas terminadas -> a de maior início.
-    await db.update(viagens).set({ inicio: somarDias(HOJE, -10), fim: somarDias(HOJE, -5) }).where(eq(viagens.seq, 2));
-    expect(await detalhe()).toEqual([`Família Souza (ECL-0001-02, embarque em ${br(somarDias(HOJE, -10)).slice(0, 5)}): escolha o tipo e revise o cadastro.`]);
+    const [segunda] = await nova(2, somarDias(HOJE, 10), somarDias(HOJE, 16));
+    expect(await detalhe()).toEqual(linha(2, 10));
+    // C: duas futuras (e uma terminada) -> a de menor início, não a de maior.
+    const [terceira] = await nova(3, somarDias(HOJE, 40), somarDias(HOJE, 46));
+    expect(await detalhe()).toEqual(linha(2, 10));
+    // B: todas terminadas -> a de maior início.
+    await db.update(viagens).set({ inicio: somarDias(HOJE, -10), fim: somarDias(HOJE, -5) }).where(eq(viagens.id, segunda.id));
+    await db.update(viagens).set({ inicio: somarDias(HOJE, -4), fim: somarDias(HOJE, -2) }).where(eq(viagens.id, terceira.id));
+    expect(await detalhe()).toEqual(linha(3, -4));
   }, 60_000);
 
   it("cliente excluído: nem pre_cadastro nem dados_para_faturar", async () => {
