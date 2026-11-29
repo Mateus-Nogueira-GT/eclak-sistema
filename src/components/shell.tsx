@@ -16,7 +16,7 @@ const areas: { titulo: string; itens: Item[] }[] = [
     titulo: "Comercial",
     itens: [
       { href: "/clientes", label: "Clientes" },
-      { href: "/vendas", label: "Fechamento da venda" },
+      { href: "/propostas", label: "Propostas" },
     ],
   },
   {

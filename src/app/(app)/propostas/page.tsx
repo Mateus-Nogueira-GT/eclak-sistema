@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { Badge, PageHeader } from "@/components/ui";
 import { dataEmCuiaba, hojeEmCuiaba } from "@/domain/clientes";
 import { formatarReais } from "@/domain/dinheiro";
+import { PERFIS_VENDA } from "@/domain/perfis";
 import { ErroAcesso, exigirPerfil } from "@/server/auth";
 import { listarPropostas, type PropostaLista } from "@/server/queries/vendas";
 import { dataBr } from "../viagens/formatos";
@@ -18,7 +19,7 @@ const AVISOS: Record<string, string> = {
 // Defesa em profundidade: o proxy já barra, mas a tela não depende só dele.
 export default async function Pagina({ searchParams }: { searchParams: Promise<Busca> }) {
   try {
-    await exigirPerfil("consultor", "operacional", "diretor");
+    await exigirPerfil(...PERFIS_VENDA);
   } catch (e) {
     if (e instanceof ErroAcesso) redirect("/sem-acesso");
     throw e;
@@ -32,8 +33,8 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
   return (
     <div className="mx-auto max-w-[1280px]">
       <PageHeader
-        title="Fechamento da venda"
-        subtitle="Quando o cliente aceita a proposta, o consultor registra aqui. A venda segue com o preço e a forma de pagamento aprovados pela gestão: o sistema marca a viagem como vendida e lança as parcelas a receber e as contas a pagar. O financeiro acompanha em Viagens."
+        title="Propostas"
+        subtitle="Quando o cliente aceita a proposta, registre aqui. O financeiro confere vencimentos e dados da fatura depois."
       />
       {aviso && (
         <p role="status" className="mb-5 rounded-[5px] border border-linha bg-fundo px-4 py-3 text-[14px] text-texto">
@@ -62,7 +63,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
 function Item({ p, ativo }: { p: PropostaLista; ativo: boolean }) {
   return (
     <Link
-      href={`/vendas?viagem=${p.id}`}
+      href={`/propostas?viagem=${p.id}`}
       aria-current={ativo ? "true" : undefined}
       className={`block w-full rounded-[5px] px-4 py-3.5 text-left ${ativo ? "bg-verde/[0.08]" : "hover:bg-fundo"}`}
     >

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import { converter } from "@/domain/cambio";
@@ -24,7 +24,8 @@ import {
   registrarComissao,
 } from "@/server/actions/financeiro-viagem";
 import { desativarContaBancaria } from "@/server/actions/financeiro";
-import { margensVendidas, obterViagemVendida } from "@/server/queries/vendas";
+import { ErroAcesso } from "@/server/auth";
+import { margensVendidas, obterVendaOperacional, obterViagemVendida } from "@/server/queries/vendas";
 import { listarOrcamentos } from "@/server/queries/viagens";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { cartaoCorporativo, contaBancaria, vendida as vendidaSemConta, type Fixture } from "../helpers/venda";
@@ -101,6 +102,12 @@ async function estrategico(uid: string, viagemId: string) {
   return { f: f!, real: e.real, ponte: e.ponte, planejada: e.planejada };
 }
 
+
+/** Último id da auditoria: separa o que a fixture gravou (a conferência da venda) do que o teste faz. */
+async function ultimaAuditoria(): Promise<number> {
+  return (await db.select({ id: auditoria.id }).from(auditoria).orderBy(desc(auditoria.id)).limit(1))[0]?.id ?? 0;
+}
+
 describe("financeiro da viagem: perfis (Review Focus 4)", () => {
   beforeEach(limparBanco);
 
@@ -171,6 +178,7 @@ describe("baixa de parcela", () => {
   it("Review Focus 5: baixar, desfazer, baixar com outro valor → um registro, 3 linhas de auditoria, margem real com o último", async () => {
     const x = await vendida();
     const p = x.parcelas[0];
+    const desde = await ultimaAuditoria();
     const r0 = await estrategico(x.fin.id, x.viagemId);
 
     expect(await comSessao(x.fin.id, () => baixarParcela(p.id, { contaBancariaId: cb, recebidaEm: "2026-11-20", valorRecebido: "1.000,00", taxaEfetiva: "10,00", observacao: "Recebido em partes" }))).toEqual({
@@ -187,7 +195,7 @@ describe("baixa de parcela", () => {
     expect(linhas).toHaveLength(2);
     expect(linhas.find((l) => l.id === p.id)).toMatchObject({ status: "recebida", recebidaEm: "2026-11-21", valorRecebido: p.valor, taxaEfetiva: 2500n });
 
-    const aud = await db.select().from(auditoria).where(and(eq(auditoria.registroId, p.id), eq(auditoria.acao, "alterar"))).orderBy(asc(auditoria.id));
+    const aud = await db.select().from(auditoria).where(and(eq(auditoria.registroId, p.id), eq(auditoria.acao, "alterar"), gt(auditoria.id, desde))).orderBy(asc(auditoria.id));
     expect(aud).toHaveLength(3);
     expect(aud.map((a) => a.usuarioId)).toEqual([x.fin.id, x.fin.id, x.fin.id]);
     expect(aud[0]).toMatchObject({ antes: { status: "a_receber", valorRecebido: null }, depois: { status: "recebida", valorRecebido: "100000", taxaEfetiva: "1000" } });
@@ -661,7 +669,7 @@ describe("conciliar", () => {
     expect(v.conciliadaEm).toBeInstanceOf(Date);
     const aud = await db.select().from(auditoria).where(eq(auditoria.registroId, x.viagemId)).orderBy(asc(auditoria.id));
     expect(aud.at(-1)).toMatchObject({ usuarioId: x.fin.id, acao: "alterar", antes: { conciliadaEm: null } });
-    expect((await ficha(x.u.id, x.viagemId))!.status).toBe("conciliada");
+    expect((await ficha(x.fin.id, x.viagemId))!.status).toBe("conciliada");
 
     // conciliada: nada muda
     const antes = await estadoFinanceiro(x.viagemId);
@@ -679,18 +687,26 @@ describe("conciliar", () => {
 describe("obterViagemVendida", () => {
   beforeEach(limparBanco);
 
-  it("base para todos; camada estratégica só para quem a vê", async () => {
+  it("somente financeiros recebem a ficha financeira e os comerciais recebem a projeção operacional exata", async () => {
     const x = await vendida();
     const op = await criarUsuarioTeste("operacional");
     for (const uid of [x.u.id, op.id]) {
-      const f = (await ficha(uid, x.viagemId))!;
-      expect(f.estrategico).toBeUndefined();
-      const s = json(f);
-      expect(s).not.toMatch(/margem|ponte|imposto|planejada|fixo|"real"|taxaPrevista|taxaEfetiva/i);
-      expect(f.parcelas[0]).not.toHaveProperty("taxaPrevista");
+      await expect(ficha(uid, x.viagemId)).rejects.toBeInstanceOf(ErroAcesso);
+      const v = await comSessao(uid, () => obterVendaOperacional(x.viagemId));
+      expect(v).toEqual({
+        id: x.viagemId, codigo: expect.any(String), cliente: expect.any(String),
+        destino: "Itália", inicio: "2027-08-14", fim: "2027-09-01",
+        passageiros: expect.arrayContaining(["Marcos Souza", "Júlia Souza"]), consultor: "Teste consultor",
+        status: "vendida", rotuloStatus: "Vendida", filial: "RS", somenteLeitura: false,
+        venda: {
+          aceiteEm: "2026-11-20", registradaPor: "Teste consultor", registradaEm: expect.any(Date),
+          forma: "Boleto em 2x", precoProposta: x.parcelas.reduce((s, p) => s + p.valor, 0n),
+          comprovante: null, observacao: null, conferidaEm: expect.any(Date),
+        },
+      });
     }
 
-    const f = (await ficha(x.u.id, x.viagemId))!;
+    const f = (await ficha(x.fin.id, x.viagemId))!;
     const total = x.parcelas.reduce((a, p) => a + p.valor, 0n);
     expect(f).toMatchObject({
       id: x.viagemId,
@@ -735,6 +751,30 @@ describe("obterViagemVendida", () => {
     expect(e.ponte.at(-1)).toEqual({ rotulo: "Margem real", valor: e.real.final });
     const d = await estrategico(x.d.id, x.viagemId);
     expect(d.real).toEqual(e.real);
+  });
+
+  it("cartão direto cancelado mantém a escolha do fornecedor na conferência", async () => {
+    const x = await vendida({ aCompletar: true, cartao: "hotel" });
+    expect(await comSessao(x.fin.id, () => cancelarParcela(x.parcelas[0].id, "Pedido do cliente"))).toEqual({ ok: true });
+    const f = (await ficha(x.fin.id, x.viagemId))!;
+    expect(f.cartaoFornecedor).toBeNull();
+    expect(f.venda.cartaoDireto).toMatchObject({ fornecedorId: null, opcoes: expect.arrayContaining([{ id: x.hotel.fornecedorId, nome: "Palazzo Hotels" }]) });
+    expect(f.venda).toMatchObject({ faturaNome: null, faturaDocumento: null, conferidaEm: null, conferidaPor: null, faturaEmitida: false });
+    const lista = await comSessao(x.fin.id, () => listarOrcamentos());
+    expect(lista[0].vendaACompletar).toBe(true);
+  });
+
+  it("conciliada aparece como concluída na lista e na ficha operacional dos dois perfis", async () => {
+    const x = await vendida();
+    const op = await criarUsuarioTeste("operacional");
+    await db.update(viagens).set({ conciliadaEm: new Date() }).where(eq(viagens.id, x.viagemId));
+    for (const u of [x.u, op]) {
+      const linha = (await comSessao(u.id, () => listarOrcamentos()))[0];
+      expect(linha.statusViagem).toEqual({ status: "concluida", rotulo: "Concluída" });
+      for (const k of ["margemVendida", "estrategico", "vendaACompletar"]) expect(linha).not.toHaveProperty(k);
+      expect(await comSessao(u.id, () => obterVendaOperacional(x.viagemId))).toMatchObject({ status: "concluida", somenteLeitura: true });
+    }
+    expect((await comSessao(x.fin.id, () => listarOrcamentos()))[0]).toMatchObject({ vendaACompletar: false, statusViagem: { status: "conciliada" } });
   });
 
   it("inexistente → null; não logado → erro", async () => {
@@ -826,6 +866,7 @@ describe("conta bancária nas baixas da viagem (4a)", () => {
 
   it("com conta: grava conta_bancaria_id na parcela, no pagamento e na comissão; desfazer limpa", async () => {
     const x = await vendida();
+    const desde = await ultimaAuditoria();
     const fin = (acao: () => Promise<unknown>) => comSessao(x.fin.id, acao);
     const p = x.parcelas[0];
     expect(await fin(() => baixarParcela(p.id, { recebidaEm: "2026-11-21", valorRecebido: reais(p.valor), contaBancariaId: cb }))).toEqual({ ok: true });
@@ -834,7 +875,7 @@ describe("conta bancária nas baixas da viagem (4a)", () => {
     expect((await db.select().from(parcelasReceber).where(eq(parcelasReceber.id, p.id)))[0]).toMatchObject({ status: "recebida", contaBancariaId: cb });
     expect((await db.select().from(pagamentosFornecedor).where(eq(pagamentosFornecedor.id, x.pagPasseio.id)))[0]).toMatchObject({ status: "pago", contaBancariaId: cb });
     expect((await db.select().from(comissoes).where(eq(comissoes.id, x.comissao.id)))[0]).toMatchObject({ status: "recebida", contaBancariaId: cb });
-    const aud = await db.select().from(auditoria).where(and(eq(auditoria.registroId, p.id), eq(auditoria.acao, "alterar")));
+    const aud = await db.select().from(auditoria).where(and(eq(auditoria.registroId, p.id), eq(auditoria.acao, "alterar"), gt(auditoria.id, desde))).orderBy(asc(auditoria.id));
     expect(aud[0]).toMatchObject({ antes: { contaBancariaId: null }, depois: { contaBancariaId: cb } });
 
     expect(await fin(() => desfazerBaixaParcela(p.id))).toEqual({ ok: true });

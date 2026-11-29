@@ -544,6 +544,7 @@ describe("listarPropostas", () => {
     expect((await comSessao(b.u.id, () => fecharVenda(b.viagemId, { ...fechamento, forma: { tipo: "pix", parcelas: 1 } }))).ok).toBe(true);
     expect((await comSessao(c.u.id, () => registrarAjustesCliente(c.viagemId, "Trocar hotel"))).ok).toBe(true);
 
+    await db.update(versoesPrecificacao).set({ forma: { ...BOLETO4, custoLegado: "privado" } }).where(eq(versoesPrecificacao.id, a.versaoId));
     const fin = await criarUsuarioTeste("fin_operacional");
     const l = await comSessao(fin.id, () => listarPropostas());
     expect(l.map((x) => x.id).sort()).toEqual([a.viagemId, b.viagemId, c.viagemId].sort());
@@ -565,13 +566,18 @@ describe("listarPropostas", () => {
       notaCliente: null,
     });
     expect(pa.aprovadoEm).toBeInstanceOf(Date);
-    // fornecedores com conta na viagem (itens não-Taxa com fornecedor), para o select do cartão direto
-    expect(pa.fornecedores).toEqual(
-      [
-        { id: a.palazzo, nome: "Palazzo Hotels" },
-        { id: a.roma, nome: "Roma Tours" },
-      ].sort((x, y) => x.nome.localeCompare(y.nome)),
-    );
+    const op = await criarUsuarioTeste("operacional");
+    const campos = ["id", "codigo", "estado", "numeroVersao", "cliente", "destino", "inicio", "fim", "passageiros", "consultor",
+      "precoCliente", "forma", "aprovadoEm", "aprovadoPor", "vendidaEm", "notaCliente", "formaAprovada"];
+    for (const usuario of [fin, a.u, op]) {
+      const propostas = await comSessao(usuario.id, listarPropostas);
+      expect(propostas).toHaveLength(3);
+      for (const proposta of propostas) {
+        expect(Object.keys(proposta).sort()).toEqual([...campos, ...(proposta.estado === "vendida" ? ["conferencia"] : [])].sort());
+        expect(proposta.formaAprovada).toEqual(proposta.id === b.viagemId ? { tipo: "pix", parcelas: 1 } : BOLETO4);
+        if (proposta.estado === "vendida") expect(proposta.conferencia).toEqual({ conferidaEm: null });
+      }
+    }
     expect(l.find((x) => x.id === b.viagemId)).toMatchObject({ estado: "vendida", forma: "Pix" });
     expect(l.find((x) => x.id === b.viagemId)!.vendidaEm).toBeInstanceOf(Date);
     expect(l.find((x) => x.id === c.viagemId)).toMatchObject({ estado: "ajustes", notaCliente: "Trocar hotel" });

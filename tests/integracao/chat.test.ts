@@ -4,7 +4,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import type { Perfil } from "@/domain/perfis";
 import { db } from "@/server/db/client";
-import { iaUsos, pessoas } from "@/server/db/schema";
+import { iaUsos, pessoas, viagens } from "@/server/db/schema";
 import { conversar } from "@/server/actions/chat";
 import { criarTarefa } from "@/server/actions/tarefas";
 import { ErroIntegracao } from "@/server/integracoes/http";
@@ -122,6 +122,7 @@ describe("conversar: resumo_da_viagem e o perfil", () => {
     const [res] = resultados(pedidos[1]);
     expect(res.is_error).toBeFalsy();
     const dados = JSON.parse(res.content);
+    expect(dados.venda).toMatchObject({ aCompletar: false, recebido: expect.any(String) });
     expect(dados.camadaEstrategica).toMatchObject({
       custo: expect.stringMatching(/^R\$ /),
       precoPacote: expect.stringMatching(/^R\$ /),
@@ -130,11 +131,22 @@ describe("conversar: resumo_da_viagem e o perfil", () => {
     });
   });
 
-  it("operacional também não vê a camada estratégica", async () => {
-    const pedidos = provedorFalso([pedeFerramenta(1, usoDe("t1", "resumo_da_viagem", { codigo })), responde("Ok.")]);
-    const op = await criarUsuarioTeste("operacional");
-    await comSessao(op.id, () => conversar(pergunta("Resumo")));
-    expect(resultados(pedidos[1])[0].content).not.toMatch(/custo|margem/i);
+  it.each(["consultor", "operacional"] as const)("%s recebe apenas a situação operacional e o aceite no chat", async (perfil) => {
+    await db.update(viagens).set({ conciliadaEm: new Date() }).where(eq(viagens.id, f.viagemId));
+    const pedidos = provedorFalso([
+      pedeFerramenta(1, usoDe("busca", "buscar_viagens", { busca: codigo }), usoDe("resumo", "resumo_da_viagem", { codigo })),
+      responde("Ok."),
+    ]);
+    const u = perfil === "consultor" ? f.u : await criarUsuarioTeste(perfil);
+    await comSessao(u.id, () => conversar(pergunta("Resumo")));
+    const [busca, resumo] = resultados(pedidos[1]);
+    expect(busca.is_error).toBeFalsy();
+    expect(resumo.is_error).toBeFalsy();
+    expect(JSON.parse(busca.content).viagens[0].situacao).toBe("Concluída");
+    const dados = JSON.parse(resumo.content);
+    expect(dados.situacao).toBe("Concluída");
+    expect(dados.venda).toEqual({ aceiteEm: "2026-11-20", forma: "Boleto em 2x", conferidaPeloFinanceiro: true });
+    expect(resumo.content).not.toMatch(/margem|custo|recebido|aReceber|valorVendido|parcelas|pagoAFornecedores|conciliada/i);
   });
 
   it("código inexistente: tool_result com is_error e a conversa segue", async () => {

@@ -60,7 +60,7 @@ export function CaixaExperiencia({
       {caixa?.situacao === "confirmada" || (somenteLeitura && caixa) ? (
         <Confirmada viagemId={viagemId} caixa={caixa} somenteLeitura={somenteLeitura} />
       ) : somenteLeitura ? (
-        <p className="px-6 pb-4 pt-3 text-[14px] text-cinza">Viagem conciliada sem caixa de experiência.</p>
+        <p className="px-6 pb-4 pt-3 text-[14px] text-cinza">Sem caixa de experiência.</p>
       ) : (
         // A chave refaz o editor com o que o servidor gravou (o `router.refresh` não zera o estado local).
         <Editor key={JSON.stringify(caixa?.itens.map((i) => [i.produtoId, i.quantidade]) ?? null)} viagemId={viagemId} filial={filial} caixa={caixa} produtos={produtos} recusa={recusa} setRecusa={setRecusa} />

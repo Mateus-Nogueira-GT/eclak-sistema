@@ -77,7 +77,7 @@ export type TarefaAutomatica = {
 
 const DA_VENDA: { chave: string; categoria: CategoriaTarefa; item: string; dias: number }[] = [
   { chave: "venda.whatsapp", categoria: "envio", item: "Criar grupo no WhatsApp", dias: 1 },
-  { chave: "venda.fatura", categoria: "conferir", item: "Encaminhar informações para emissão da fatura", dias: 2 },
+  { chave: "venda.fatura", categoria: "conferir", item: "Encaminhar ao financeiro nome e CPF/CNPJ da fatura", dias: 2 },
   { chave: "venda.comparativo", categoria: "conferir", item: "Fazer comparativo de valores de fornecedores", dias: 7 },
   { chave: "venda.reservas", categoria: "hoteis_carro_voos", item: "Realizar reserva da hotelaria e do transfer", dias: 7 },
   { chave: "venda.drive", categoria: "envio", item: "Abrir pasta no Google Drive", dias: 1 },

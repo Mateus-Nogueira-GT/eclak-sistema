@@ -29,11 +29,11 @@ const AVISOS = "/avisos";
 
 // Fatias seguintes acrescentam rotas aqui.
 export const ROTAS_POR_PERFIL: Record<Perfil, string[]> = {
-  diretor: ["/visao-geral", "/clientes", "/viagens", "/fornecedores", "/vendas", "/aprovacoes", "/admin/usuarios", "/admin/parametros", "/admin/integracoes", "/financeiro", ...OPERACAO, AVISOS],
-  consultor: ["/clientes", "/viagens", "/fornecedores", "/vendas", ...OPERACAO, AVISOS],
-  operacional: ["/clientes", "/viagens", "/fornecedores", "/vendas", ...OPERACAO, AVISOS],
-  fin_operacional: ["/clientes", "/viagens", "/fornecedores", "/financeiro", ...OPERACAO, AVISOS],
-  fin_estrategico: ["/visao-geral", "/clientes", "/viagens", "/fornecedores", "/financeiro", ...OPERACAO, AVISOS],
+  diretor: ["/visao-geral", "/clientes", "/viagens", "/fornecedores", "/propostas", "/aprovacoes", "/admin/usuarios", "/admin/parametros", "/admin/integracoes", "/financeiro", ...OPERACAO, AVISOS],
+  consultor: ["/clientes", "/viagens", "/fornecedores", "/propostas", ...OPERACAO, AVISOS],
+  operacional: ["/clientes", "/viagens", "/fornecedores", "/propostas", ...OPERACAO, AVISOS],
+  fin_operacional: ["/clientes", "/viagens", "/fornecedores", "/propostas", "/financeiro", ...OPERACAO, AVISOS],
+  fin_estrategico: ["/visao-geral", "/clientes", "/viagens", "/fornecedores", "/propostas", "/financeiro", ...OPERACAO, AVISOS],
 };
 
 export function podeAcessar(perfil: Perfil, caminho: string): boolean {

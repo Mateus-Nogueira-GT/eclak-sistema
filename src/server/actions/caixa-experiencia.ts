@@ -5,14 +5,14 @@ import { revalidatePath } from "next/cache";
 import { aposEntrada, aposSaida } from "@/domain/estoque";
 import { caixaItensSchema } from "@/domain/estoque-entrada";
 import { centroDaFilial } from "@/domain/financeiro";
-import { PERFIS_VALORES } from "@/domain/perfis";
+import { PERFIS_VALORES, veCamadaEstrategica, type Perfil } from "@/domain/perfis";
 import { motivoSchema } from "@/domain/venda-entrada";
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { db, type Transacao } from "@/server/db/client";
 import { caixaItens, caixasExperiencia, produtosEstoque } from "@/server/db/schema";
 import { auditarAlteracao, gravarMovimento, gravarSaldo, saldoDe, travarSaldo } from "@/server/estoque/movimentos";
-import { Desfazer, ehFalha, falha, naViagemVendidaNa, type Falha, type Ok, type ViagemLinha } from "@/server/financeiro/baixas-viagem";
+import { CONCILIADA, Desfazer, ehFalha, falha, naViagemVendidaNa, type Falha, type Ok, type ViagemLinha } from "@/server/financeiro/baixas-viagem";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
 //
@@ -43,7 +43,7 @@ function revalidar(viagemId: string) {
  * Trava a viagem (vendida e não conciliada) e roda `fn` numa transação nova. `Desfazer` vira a falha e desfaz tudo;
  * outro erro loga só o código e relança genérico. No sucesso revalida as telas da viagem.
  */
-async function naViagem(viagemId: string, mensagemErro: string, fn: (tx: Transacao, v: ViagemLinha) => Promise<Ok | Falha>): Promise<Ok | Falha> {
+async function naViagem(viagemId: string, perfil: Perfil, mensagemErro: string, fn: (tx: Transacao, v: ViagemLinha) => Promise<Ok | Falha>): Promise<Ok | Falha> {
   if (!ehUuid(viagemId)) return VIAGEM_NAO_ENCONTRADA;
   let r;
   try {
@@ -54,6 +54,7 @@ async function naViagem(viagemId: string, mensagemErro: string, fn: (tx: Transac
     console.error(mensagemErro, { code: e?.cause?.code ?? e?.code });
     throw new Error(mensagemErro);
   }
+  if (r === CONCILIADA && !veCamadaEstrategica(perfil)) return falha("Esta caixa de experiência está disponível apenas para leitura");
   if (ehFalha(r)) return r;
   revalidar(r.viagemId);
   return { ok: true };
@@ -85,7 +86,7 @@ export async function salvarCaixa(viagemId: string, itens: unknown): Promise<Ok 
     const p = caixaItensSchema.safeParse(itens);
     if (!p.success) return { ok: false, erro: p.error.issues[0].message, campos: errosDeCampo(p.error) };
     const novos = p.data;
-    return naViagem(viagemId, "Erro ao salvar a caixa de experiência", async (tx, v) => {
+    return naViagem(viagemId, u.perfil, "Erro ao salvar a caixa de experiência", async (tx, v) => {
       let caixa = await caixaTravada(tx, v.id);
       if (caixa && caixa.situacao !== "rascunho") return CONFIRMADA_NAO_EDITA;
       const produtos = await produtosTravados(tx, novos.map((i) => i.produtoId));
@@ -119,7 +120,7 @@ export async function salvarCaixa(viagemId: string, itens: unknown): Promise<Ok 
  */
 export async function confirmarCaixa(viagemId: string): Promise<Ok | Falha> {
   return comPerfil(TODOS, async (u) =>
-    naViagem(viagemId, "Erro ao confirmar a caixa de experiência", async (tx, v) => {
+    naViagem(viagemId, u.perfil, "Erro ao confirmar a caixa de experiência", async (tx, v) => {
       const caixa = await caixaTravada(tx, v.id);
       if (!caixa) return SEM_CAIXA;
       if (caixa.situacao === "confirmada") return JA_CONFIRMADA;
@@ -162,7 +163,7 @@ export async function confirmarCaixa(viagemId: string): Promise<Ok | Falha> {
  */
 export async function cancelarCaixa(viagemId: string, motivo: string): Promise<Ok | Falha> {
   return comPerfil(TODOS, async (u) =>
-    naViagem(viagemId, "Erro ao cancelar a caixa de experiência", async (tx, v) => {
+    naViagem(viagemId, u.perfil, "Erro ao cancelar a caixa de experiência", async (tx, v) => {
       const caixa = await caixaTravada(tx, v.id);
       if (!caixa) return SEM_CAIXA;
       const itens = await itensDa(tx, caixa.id);

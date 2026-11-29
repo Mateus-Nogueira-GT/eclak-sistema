@@ -7,6 +7,7 @@ import { formatarReais } from "@/domain/dinheiro";
 import { STATUS_ORCAMENTO, type StatusOrcamento } from "@/domain/viagens";
 import { regrasVigentes } from "@/server/queries/regras";
 import { listarOrcamentos } from "@/server/queries/viagens";
+import type { OrcamentoLista } from "@/server/queries/viagens";
 import { dataBr, pct1 } from "./formatos";
 import { Filtros } from "./filtros";
 
@@ -20,6 +21,11 @@ function margemAbaixo(a: string, b: string): boolean {
   };
   return m(a) < m(b);
 }
+
+// Consultor e operacional recebem `concluida` no lugar de `recebendo` e `conciliada`.
+const TOM_STATUS_VIAGEM: Record<NonNullable<OrcamentoLista["statusViagem"]>["status"], "ouro" | "grafite" | "agua"> = {
+  vendida: "agua", em_viagem: "agua", concluida: "agua", recebendo: "ouro", conciliada: "grafite", orcamento: "agua",
+};
 
 type Busca = { busca?: string | string[]; status?: string | string[] };
 const um = (v?: string | string[]) => (Array.isArray(v) ? v[0] : v) ?? "";
@@ -78,7 +84,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
                   <Td className="num whitespace-nowrap text-[13px]">{dataBr(o.inicio)} a {dataBr(o.fim)}</Td>
                   <Td>{o.consultor}</Td>
                   <Td>
-                    {o.statusViagem ? <Badge tom={o.statusViagem.status === "recebendo" ? "ouro" : o.statusViagem.status === "conciliada" ? "grafite" : "agua"}>{o.statusViagem.rotulo}</Badge> : <StatusOrcamentoBadge status={o.status} />}
+                    {o.statusViagem ? <Badge tom={TOM_STATUS_VIAGEM[o.statusViagem.status]}>{o.statusViagem.rotulo}</Badge> : <StatusOrcamentoBadge status={o.status} />}
                   </Td>
                   <Td className="num text-cinza">{o.versaoAprovada ? `Versão ${o.versaoAprovada}` : "-"}</Td>
                   {estrategico && (

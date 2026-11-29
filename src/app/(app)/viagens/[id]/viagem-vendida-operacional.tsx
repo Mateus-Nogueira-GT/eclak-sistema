@@ -1,0 +1,40 @@
+"use client";
+
+import { useState, type ReactNode } from "react";
+import { Card, CardHeader, Tabs } from "@/components/ui";
+import { formatarReais } from "@/domain/dinheiro";
+import type { VendaOperacional } from "@/server/queries/vendas";
+import type { FichaPrecificacao } from "@/server/queries/viagens";
+import { SituacaoConferencia } from "../../propostas/situacao-conferencia";
+import { dataBr, dataCurta } from "../formatos";
+import { BilheteVenda } from "./bilhete-venda";
+import { Vendas } from "./vendas";
+
+export function ViagemVendidaOperacional({ v, ficha, caixa }: { v: VendaOperacional; ficha: FichaPrecificacao; caixa: ReactNode }) {
+  const [aba, setAba] = useState<"venda" | "precificacao">("venda");
+  const { venda } = v;
+  return (
+    <>
+      <BilheteVenda v={v} tom="agua" />
+      <div className="mb-4"><Tabs value={aba} onChange={setAba} options={[{ value: "venda", label: "Venda" }, { value: "precificacao", label: "Precificação" }]} /></div>
+      {aba === "precificacao" ? <Vendas ficha={ficha} fornecedores={[]} limiteDiaria={null} editavel={false} /> : (
+        <>
+          <Card className="mb-6">
+            <CardHeader title="Venda" right={<SituacaoConferencia conferidaEm={venda.conferidaEm} />} />
+            <dl className="grid gap-4 px-6 py-5 sm:grid-cols-2">
+              {[
+                ["Data do aceite", dataBr(venda.aceiteEm)],
+                ["Registrada por", `${venda.registradaPor} em ${dataCurta(venda.registradaEm)}`],
+                ["Forma acordada", venda.forma],
+                ["Preço da proposta", formatarReais(venda.precoProposta)],
+                ["Comprovante", venda.comprovante],
+                ["Observação para o financeiro", venda.observacao],
+              ].map(([rotulo, valor]) => <div key={rotulo}><dt className="text-[13px] text-cinza">{rotulo}</dt><dd className="whitespace-pre-wrap break-words">{valor ?? "Não informado"}</dd></div>)}
+            </dl>
+          </Card>
+          {caixa}
+        </>
+      )}
+    </>
+  );
+}

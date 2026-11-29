@@ -664,10 +664,12 @@ export function ponteDaMargem(e: EntradaPonte): { real: MargemReal; linhas: Linh
 
 export const STATUS_VIAGEM = ["orcamento", "vendida", "em_viagem", "recebendo", "conciliada"] as const;
 export type StatusViagem = (typeof STATUS_VIAGEM)[number];
-export const ROTULO_STATUS_VIAGEM: Record<StatusViagem, string> = {
+export type StatusViagemOperacional = "vendida" | "em_viagem" | "concluida";
+export const ROTULO_STATUS_VIAGEM: Record<StatusViagem | StatusViagemOperacional, string> = {
   orcamento: "Orçamento",
   vendida: "Vendida",
   em_viagem: "Em viagem",
+  concluida: "Concluída",
   recebendo: "Recebendo",
   conciliada: "Conciliada",
 };
@@ -688,6 +690,12 @@ export function statusDaViagem(v: {
   if (v.hoje < v.inicio) return "vendida";
   if (v.hoje <= v.fim) return "em_viagem";
   return "recebendo";
+}
+
+/** Situação exibida no comercial para uma viagem já vendida. */
+export function statusOperacionalDaViagem(v: Omit<Parameters<typeof statusDaViagem>[0], "status"> & { status: "vendida" }): StatusViagemOperacional {
+  const status = statusDaViagem(v);
+  return status === "vendida" || status === "em_viagem" ? status : "concluida";
 }
 
 // ---------------------------------------------------------------------------

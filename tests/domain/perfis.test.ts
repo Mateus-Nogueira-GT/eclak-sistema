@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FILIAIS, PERFIS, PERFIS_FINANCEIRO, PERFIS_VALORES, podeAcessar, ROTAS_POR_PERFIL, veCamadaEstrategica } from "@/domain/perfis";
+import { FILIAIS, PERFIS, PERFIS_FINANCEIRO, PERFIS_VALORES, PERFIS_VENDA, podeAcessar, ROTAS_POR_PERFIL, veCamadaEstrategica } from "@/domain/perfis";
 
 describe("perfis", () => {
   it("nomes e listas", () => {
@@ -45,13 +45,18 @@ describe("perfis", () => {
       expect(podeAcessar(p, "/aprovacoes")).toBe(false);
     }
   });
-  it("vendas: consultor, operacional e diretor acessam; financeiros não", () => {
-    for (const p of ["consultor", "operacional", "diretor"] as const) {
-      expect(podeAcessar(p, "/vendas")).toBe(true);
-      expect(podeAcessar(p, "/vendas/x")).toBe(true);
-      expect(podeAcessar(p, "/vendasX")).toBe(false);
+  it.each(PERFIS_VALORES)("propostas substitui vendas para %s", (perfil) => {
+    expect(podeAcessar(perfil, "/propostas")).toBe(true);
+    expect(podeAcessar(perfil, "/vendas")).toBe(false);
+    expect(podeAcessar(perfil, "/vendas/x")).toBe(false);
+  });
+  it("PERFIS_VENDA: os cinco perfis registram o aceite", () => {
+    expect([...PERFIS_VENDA].sort()).toEqual([...PERFIS_VALORES].sort());
+  });
+  it.each(["consultor", "operacional"] as const)("%s não acessa nenhuma rota do financeiro", (perfil) => {
+    for (const rota of ["/financeiro", "/financeiro/faturas", "/financeiro/lancamentos", "/financeiro/relatorios", "/vendas"]) {
+      expect(podeAcessar(perfil, rota)).toBe(false);
     }
-    for (const p of ["fin_operacional", "fin_estrategico"] as const) expect(podeAcessar(p, "/vendas")).toBe(false);
   });
   it("veCamadaEstrategica", () => {
     for (const p of ["diretor", "fin_operacional", "fin_estrategico"] as const)

@@ -393,10 +393,10 @@ describe("view lancamentos_financeiros", () => {
       dataCaixa: x.parcelas[0].vencimento,
     });
     // Mesmo número de colunas que a view do banco (24 + 3 de caixa + fatura do cartão, da 4b, + os dois vínculos, da
-    // 5b): nenhuma coluna esquecida.
+    // 5b, + venda_a_completar, da etapa 2 dos ajustes): nenhuma coluna esquecida.
     const [cru] = await sql`select * from lancamentos_financeiros limit 1`;
     expect(Object.keys(p)).toHaveLength(Object.keys(cru).length);
-    expect(Object.keys(cru)).toHaveLength(30);
+    expect(Object.keys(cru)).toHaveLength(31);
   });
 
     it("manual: os campos do lançamento", async () => {
