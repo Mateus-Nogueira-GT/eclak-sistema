@@ -41,7 +41,7 @@ export function Filtros({ inicial, consultores }: { inicial: Valores; consultore
         <Search size={16} className="text-cinza" />
         <input
           aria-label="Código ou cliente"
-          placeholder="Código ou cliente"
+          placeholder="Código, cliente, destino ou passageiro"
           className="w-full min-w-0 text-[14px] outline-none sm:w-[240px]"
           value={v.busca}
           onChange={(e) => setV({ ...v, busca: e.target.value })}
@@ -67,7 +67,7 @@ export function Filtros({ inicial, consultores }: { inicial: Valores; consultore
         <input type="date" aria-label="Viagens até" className={campoData} value={v.ate} onChange={(e) => aplicar({ ...v, ate: e.target.value })} />
       </label>
       <label className="flex cursor-pointer items-center gap-2 text-[14px] text-texto">
-        <input type="checkbox" className="h-4 w-4 accent-[#2F5D73]" checked={v.encerradas} onChange={(e) => aplicar({ ...v, encerradas: e.target.checked })} />
+        <input type="checkbox" className="h-4 w-4 accent-verde" checked={v.encerradas} onChange={(e) => aplicar({ ...v, encerradas: e.target.checked })} />
         Incluir concluídas
       </label>
       {algum && (

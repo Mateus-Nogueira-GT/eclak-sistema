@@ -75,72 +75,71 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
             <Card>
               <div className="overflow-x-auto">
                 <table className="w-full">
-                <thead className="border-b border-linha">
-                  <tr>
-                    <Th className="pl-6">Código</Th>
-                    <Th>Cliente</Th>
-                    <Th>Destino</Th>
-                    <Th>Período</Th>
-                    <Th>Consultor</Th>
-                    <Th>Status</Th>
-                    <Th>Versão aprovada</Th>
-                    {estrategico && <Th className="text-right">Preço</Th>}
-                    {estrategico && <Th className="text-right">Margem líquida</Th>}
-                    {estrategico && <Th className="text-right">Margem planejada × real</Th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {g.itens.map((o) => (
-                    <tr key={o.id} className="border-b border-linha/70 last:border-0 hover:bg-fundo">
-                      <Td className="num pl-6 font-semibold">
-                        <Link href={`/viagens/${o.id}`} className="text-texto hover:text-verde">{o.codigo}</Link>
-                      </Td>
-                      <Td>
-                        <Link href={`/clientes/${o.clienteId}`} className="hover:text-verde">{o.cliente}</Link>
-                      </Td>
-                      <Td>{o.destino}</Td>
-                      <Td className="num whitespace-nowrap text-[13px]">{dataBr(o.inicio)} a {dataBr(o.fim)}</Td>
-                      <Td>{o.consultor}</Td>
-                      <Td>
-                        {o.statusViagem ? <Badge tom={o.statusViagem.status === "recebendo" ? "ouro" : o.statusViagem.status === "conciliada" ? "grafite" : "agua"}>{o.statusViagem.rotulo}</Badge> : <StatusOrcamentoBadge status={o.status} />}
-                      </Td>
-                      <Td className="num text-cinza">{o.versaoAprovada ? `Versão ${o.versaoAprovada}` : "-"}</Td>
-                      {estrategico && (
-                        <Td className="num text-right">
-                          {o.estrategico === undefined ? "" : "erro" in o.estrategico ? <span className="text-[12.5px] text-cinza">{o.estrategico.erro}</span> : o.estrategico.preco === null ? <span className="text-cinza">-</span> : formatarReais(o.estrategico.preco)}
-                        </Td>
-                      )}
-                      {estrategico && (
-                        <Td className="num text-right">
-                          {/* Vendida: a margem de hoje (recalculada) não vale; a coluna ao lado mostra planejada × real. */}
-                          {o.status === "vendida" || o.estrategico === undefined || "erro" in o.estrategico || o.estrategico.margemPct === null ? <span className="text-cinza">-</span> : pct1(o.estrategico.margemPct)}
-                        </Td>
-                      )}
-                      {estrategico && (
-                        <Td className="num whitespace-nowrap text-right">
-                          {o.margemVendida === undefined ? (
-                            <span className="text-cinza">-</span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1.5">
-                              {pct1(o.margemVendida.planejadaPct)} <ArrowRight size={13} aria-label="para" />
-                              {o.margemVendida.realPct === null ? (
-                                <span className="text-cinza">-</span>
-                              ) : (
-                                <span className={referenciaPct !== null && margemAbaixo(o.margemVendida.realPct, referenciaPct) ? "rounded-[3px] bg-ouro/30 px-1.5 font-semibold" : ""}>{pct1(o.margemVendida.realPct)}</span>
-                              )}
-                            </span>
-                          )}
-                        </Td>
-                      )}
-                    </tr>
-                  ))}
-
-                  {g.itens.length === 0 && (
+                  <thead className="border-b border-linha">
                     <tr>
-                      <td colSpan={colunas} className="py-8 text-center text-[14px] text-cinza">Nenhuma viagem neste status</td>
+                      <Th className="pl-6">Código</Th>
+                      <Th>Cliente</Th>
+                      <Th>Destino</Th>
+                      <Th>Período</Th>
+                      <Th>Consultor</Th>
+                      <Th>Status</Th>
+                      <Th>Versão aprovada</Th>
+                      {estrategico && <Th className="text-right">Preço</Th>}
+                      {estrategico && <Th className="text-right">Margem líquida</Th>}
+                      {estrategico && <Th className="text-right">Margem planejada × real</Th>}
                     </tr>
-                  )}
-                </tbody>
+                  </thead>
+                  <tbody>
+                    {g.itens.map((o) => (
+                      <tr key={o.id} className="border-b border-linha/70 last:border-0 hover:bg-fundo">
+                        <Td className="num pl-6 font-semibold">
+                          <Link href={`/viagens/${o.id}`} className="text-texto hover:text-verde">{o.codigo}</Link>
+                        </Td>
+                        <Td>
+                          <Link href={`/clientes/${o.clienteId}`} className="hover:text-verde">{o.cliente}</Link>
+                        </Td>
+                        <Td>{o.destino}</Td>
+                        <Td className="num whitespace-nowrap text-[13px]">{dataBr(o.inicio)} a {dataBr(o.fim)}</Td>
+                        <Td>{o.consultor}</Td>
+                        <Td>
+                          {o.statusViagem ? <Badge tom={o.statusViagem.status === "recebendo" ? "ouro" : o.statusViagem.status === "conciliada" ? "grafite" : "agua"}>{o.statusViagem.rotulo}</Badge> : <StatusOrcamentoBadge status={o.status} />}
+                        </Td>
+                        <Td className="num text-cinza">{o.versaoAprovada ? `Versão ${o.versaoAprovada}` : "-"}</Td>
+                        {estrategico && (
+                          <Td className="num text-right">
+                            {o.estrategico === undefined ? "" : "erro" in o.estrategico ? <span className="text-[12.5px] text-cinza">{o.estrategico.erro}</span> : o.estrategico.preco === null ? <span className="text-cinza">-</span> : formatarReais(o.estrategico.preco)}
+                          </Td>
+                        )}
+                        {estrategico && (
+                          <Td className="num text-right">
+                            {/* Vendida: a margem de hoje (recalculada) não vale; a coluna ao lado mostra planejada × real. */}
+                            {o.status === "vendida" || o.estrategico === undefined || "erro" in o.estrategico || o.estrategico.margemPct === null ? <span className="text-cinza">-</span> : pct1(o.estrategico.margemPct)}
+                          </Td>
+                        )}
+                        {estrategico && (
+                          <Td className="num whitespace-nowrap text-right">
+                            {o.margemVendida === undefined ? (
+                              <span className="text-cinza">-</span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5">
+                                {pct1(o.margemVendida.planejadaPct)} <ArrowRight size={13} aria-label="para" />
+                                {o.margemVendida.realPct === null ? (
+                                  <span className="text-cinza">-</span>
+                                ) : (
+                                  <span className={referenciaPct !== null && margemAbaixo(o.margemVendida.realPct, referenciaPct) ? "rounded-[3px] bg-ouro/30 px-1.5 font-semibold" : ""}>{pct1(o.margemVendida.realPct)}</span>
+                                )}
+                              </span>
+                            )}
+                          </Td>
+                        )}
+                      </tr>
+                    ))}
+                    {g.itens.length === 0 && (
+                      <tr>
+                        <td colSpan={colunas} className="py-8 text-center text-[14px] text-cinza">Nenhuma viagem neste status</td>
+                      </tr>
+                    )}
+                  </tbody>
                 </table>
               </div>
             </Card>
