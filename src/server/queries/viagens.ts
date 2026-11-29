@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, gte, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
   custosDoSnapshot,
@@ -27,6 +27,7 @@ import { veCamadaEstrategica } from "@/domain/perfis";
 import type { Regras } from "@/domain/regras";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { ROTULO_STATUS_VIAGEM, statusDaViagem, type StatusViagem } from "@/domain/venda";
+import { dataReal } from "@/domain/clientes-entrada";
 import { diasDaViagem, formatarCodigoViagem, noites, type StatusOrcamento, type StatusVersao } from "@/domain/viagens";
 import { ehUuid } from "@/server/acesso";
 import { exigirPerfil } from "@/server/auth";
@@ -274,12 +275,34 @@ async function passageirosDe(viagemIds: string[]) {
     .orderBy(asc(pessoas.ordem), asc(pessoas.nome));
 }
 
+/** Consultores de alguma viagem não excluída (inclui inativos, para filtrar viagens antigas), por nome. */
+export async function consultoresDasViagens(): Promise<{ id: string; nome: string }[]> {
+  await exigirPerfil();
+  return db
+    .selectDistinct({ id: usuarios.id, nome: usuarios.nome })
+    .from(viagens)
+    .innerJoin(usuarios, eq(usuarios.id, viagens.consultorId))
+    .where(isNull(viagens.excluidoEm))
+    .orderBy(asc(usuarios.nome), asc(usuarios.id));
+}
+
 /**
  * Orçamentos não excluídos, mais recentes primeiro. Busca pelo código (`ECL-0001-02` ou `ECL-0001`) ou,
  * sem acento e sem caixa, por cliente, destino e nome de passageiro. Exige login; preço e margem só
  * para a camada estratégica.
  */
-export async function listarOrcamentos(filtro: { busca?: string; status?: StatusOrcamento } = {}): Promise<OrcamentoLista[]> {
+export async function listarOrcamentos(
+  filtro: {
+    busca?: string;
+    status?: StatusOrcamento;
+    consultorId?: string;
+    /** AAAA-MM-DD; período por sobreposição com a viagem. */
+    de?: string;
+    ate?: string;
+    /** Padrão true (o chat chama sem filtro). */
+    incluirConciliadas?: boolean;
+  } = {},
+): Promise<OrcamentoLista[]> {
   const usuario = await exigirPerfil();
   const condicoes: (SQL | undefined)[] = [isNull(viagens.excluidoEm)];
   const busca = filtro.busca?.trim();
@@ -301,6 +324,18 @@ export async function listarOrcamentos(filtro: { busca?: string; status?: Status
     );
   }
   if (filtro.status) condicoes.push(eq(viagens.status, filtro.status));
+  if (filtro.consultorId && ehUuid(filtro.consultorId)) condicoes.push(eq(viagens.consultorId, filtro.consultorId));
+  let de = filtro.de && dataReal(filtro.de) ? filtro.de : undefined;
+  let ate = filtro.ate && dataReal(filtro.ate) ? filtro.ate : undefined;
+  if (de && ate && de > ate) {
+    de = undefined;
+    ate = undefined;
+  }
+  if (de) condicoes.push(gte(viagens.fim, de));
+  if (ate) condicoes.push(lte(viagens.inicio, ate));
+  if (filtro.incluirConciliadas === false) {
+    condicoes.push(sql`not (${viagens.status} = 'vendida' and ${viagens.conciliadaEm} is not null)`);
+  }
 
   const linhas = await db
     .select({

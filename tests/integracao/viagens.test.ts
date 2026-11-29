@@ -4,7 +4,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import { REGRAS_INICIAIS } from "@/domain/regras";
 import { db } from "@/server/db/client";
-import { auditoria, cotacoes, itensViagem, versoesPrecificacao, viagens } from "@/server/db/schema";
+import { auditoria, cotacoes, itensViagem, usuarios, versoesPrecificacao, viagens } from "@/server/db/schema";
 import { salvarCliente, type ClienteEntrada } from "@/server/actions/clientes";
 import { salvarRegras } from "@/server/actions/regras";
 import {
@@ -19,7 +19,7 @@ import {
 } from "@/server/actions/viagens";
 import { obterCliente } from "@/server/queries/clientes";
 import { regrasVigentes } from "@/server/queries/regras";
-import { listarOrcamentos, obterPrecificacao, type CamadaEstrategica } from "@/server/queries/viagens";
+import { consultoresDasViagens, listarOrcamentos, obterPrecificacao, type CamadaEstrategica } from "@/server/queries/viagens";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 
 const souza: ClienteEntrada = {
@@ -523,5 +523,71 @@ describe("precificação", () => {
     expect(await comSessao(u.id, () => obterPrecificacao("x"))).toBeNull();
     expect(await comSessao(u.id, () => obterPrecificacao("00000000-0000-0000-0000-000000000000"))).toBeNull();
     expect(REGRAS_INICIAIS.taxaRoteiro.minimoItens).toBe(6);
+  });
+});
+
+describe("lista de viagens: filtros", () => {
+  beforeEach(limparBanco);
+
+  async function dois() {
+    const a = await cenario();
+    const b = await cenario("consultor", { ...souza, titular: { nome: "Paula Lima" }, acompanhantes: [], telefone: "(66) 9 9222-3333" });
+    await db.update(usuarios).set({ nome: "Ana Consultora" }).where(eq(usuarios.id, a.u.id));
+    await db.update(usuarios).set({ nome: "Bruno Consultor" }).where(eq(usuarios.id, b.u.id));
+    return { a, b };
+  }
+  const ids = async (f?: Parameters<typeof listarOrcamentos>[0]) => {
+    const { u } = await cenario("diretor", { ...souza, titular: { nome: "Diretor Leitor" }, acompanhantes: [], telefone: "(66) 9 9333-4444" });
+    return (await comSessao(u.id, () => listarOrcamentos(f))).map((x) => x.id);
+  };
+
+  it("consultor, período por sobreposição, conciliadas e combinações", async () => {
+    const { a, b } = await dois();
+    const v1 = await novoOrcamento(a.u.id, a.clienteId, a.pessoas, { destino: "Paris", inicio: "2027-05-10", fim: "2027-05-20" });
+    const v2 = await novoOrcamento(a.u.id, a.clienteId, a.pessoas, { destino: "Roma", inicio: "2027-08-01", fim: "2027-08-10" });
+    const v3 = await novoOrcamento(b.u.id, b.clienteId, b.pessoas, { destino: "Paris", inicio: "2027-05-12", fim: "2027-05-15" });
+    await db.update(viagens).set({ status: "vendida", conciliadaEm: new Date() }).where(eq(viagens.id, v2.id));
+    const v4 = await novoOrcamento(a.u.id, a.clienteId, a.pessoas, { destino: "Lima", inicio: "2027-09-01", fim: "2027-09-05" });
+    await db.update(viagens).set({ status: "vendida" }).where(eq(viagens.id, v4.id));
+
+    const todos = await ids();
+    expect(todos.sort()).toEqual([v1.id, v2.id, v3.id, v4.id].sort());
+    expect((await ids({})).join()).toBe((await ids()).join());
+
+    expect((await ids({ consultorId: a.u.id })).sort()).toEqual([v1.id, v2.id, v4.id].sort());
+    expect(await ids({ consultorId: b.u.id })).toEqual([v3.id]);
+    expect((await ids({ consultorId: "nao-e-uuid" })).sort()).toEqual(todos.sort());
+
+    expect(await ids({ de: "2027-05-20", ate: "2027-05-20" })).toEqual([v1.id]);
+    expect((await ids({ de: "2027-05-20" })).sort()).toEqual([v1.id, v2.id, v4.id].sort());
+    expect(await ids({ de: "2027-05-21", ate: "2027-07-01" })).toEqual([]);
+    expect((await ids({ ate: "2027-05-10" })).sort()).toEqual([v1.id]);
+    expect(await ids({ ate: "2027-05-09" })).toEqual([]);
+    expect((await ids({ de: "2027-05-21" })).sort()).toEqual([v2.id, v4.id].sort());
+    // de > ate: ignora os dois
+    expect((await ids({ de: "2027-12-01", ate: "2027-01-01" })).sort()).toEqual(todos.sort());
+    // data inválida ignorada
+    expect((await ids({ de: "2027-02-31" })).sort()).toEqual(todos.sort());
+
+    const sem = await ids({ incluirConciliadas: false });
+    expect(sem).not.toContain(v2.id);
+    expect(sem).toContain(v4.id);
+    expect(sem).toHaveLength(3);
+    expect(await ids({ incluirConciliadas: false, busca: "Paris", consultorId: a.u.id, de: "2027-05-01", ate: "2027-05-31" })).toEqual([v1.id]);
+  });
+
+  it("consultoresDasViagens: distintos, inclui desativado, exclui quem não tem viagem, por nome", async () => {
+    const { a, b } = await dois();
+    const sem = await criarUsuarioTeste("consultor");
+    await db.update(usuarios).set({ nome: "Zeca Sem Viagem" }).where(eq(usuarios.id, sem.id));
+    await novoOrcamento(b.u.id, b.clienteId, b.pessoas);
+    await novoOrcamento(a.u.id, a.clienteId, a.pessoas);
+    await novoOrcamento(a.u.id, a.clienteId, a.pessoas);
+    await db.update(usuarios).set({ ativo: false }).where(eq(usuarios.id, b.u.id));
+    const r = await comSessao(a.u.id, () => consultoresDasViagens());
+    expect(r).toEqual([
+      { id: a.u.id, nome: "Ana Consultora" },
+      { id: b.u.id, nome: "Bruno Consultor" },
+    ]);
   });
 });
