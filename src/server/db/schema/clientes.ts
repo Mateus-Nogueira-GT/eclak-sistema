@@ -25,6 +25,8 @@ export const clientes = pgTable("clientes", {
   tipo: tipoCliente("tipo").notNull(),
   filial: filialEnum("filial").notNull(),
   telefone: text("telefone").notNull(), // só dígitos (10 ou 11)
+  /** Cliente criado pelo atalho da viagem (só nome e telefone); some ao completar o cadastro (spec §5.1). */
+  preCadastro: boolean("pre_cadastro").notNull().default(false),
   email: text("email"),
   prefQuarto: text("pref_quarto"),
   prefAlimentacao: text("pref_alimentacao"),

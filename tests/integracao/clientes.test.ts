@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import { db } from "@/server/db/client";
@@ -9,6 +9,7 @@ import { hojeEmCuiaba } from "@/domain/clientes";
 import { excluirCliente, salvarCliente, type ClienteEntrada } from "@/server/actions/clientes";
 import { listarClientes, obterCliente } from "@/server/queries/clientes";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
+import { souza } from "../helpers/venda";
 
 const ribeiro: ClienteEntrada = {
   tipo: "familia",
@@ -399,5 +400,20 @@ describe("aviso de passaporte pela data de volta", () => {
     await limparBanco();
     const d = await comViagem("vendida", { fim: "2026-01-10" });
     expect((await comSessao(d.uid, () => obterCliente(d.clienteId)))!.alertas.some((x) => x.tipo === "passaporte_volta")).toBe(false);
+  });
+});
+
+describe("pre_cadastro", () => {
+  beforeEach(limparBanco);
+
+  it("cliente criado pelo formulário completo nasce com pre_cadastro = false", async () => {
+    const c = await criarUsuarioTeste("consultor");
+    const r = await criar(c.id, souza);
+    const [a] = await db.execute<{ pre_cadastro: boolean }>(sql`select pre_cadastro from clientes where id = ${r.id}`);
+    expect(a.pre_cadastro).toBe(false);
+    const [b] = await db.execute<{ pre_cadastro: boolean }>(
+      sql`insert into clientes (grupo, tipo, filial, telefone) values ('Cru', 'familia', 'Rondonópolis', '66991234567') returning pre_cadastro`,
+    );
+    expect(b.pre_cadastro).toBe(false);
   });
 });
