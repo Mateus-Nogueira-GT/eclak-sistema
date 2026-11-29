@@ -68,12 +68,14 @@ describe("avisos novos da central (spec §8.3)", () => {
       reembolso_fornecedor: "Financeiro",
       reembolso_cliente: "Financeiro",
       aniversario: "Comercial",
+      pre_cadastro: "Comercial",
+      dados_para_faturar: "Comercial",
       tarefa_vencida: "Operacional",
       daily_a_gerar: "Operacional",
       caixa_a_montar: "Operacional",
     });
     expect(tiposDosSetores(SETORES_DO_PERFIL.operacional)).toEqual(["tarefa_vencida", "daily_a_gerar", "caixa_a_montar"]);
-    expect(tiposDosSetores(SETORES_DO_PERFIL.consultor)).toEqual(["aniversario", "tarefa_vencida", "daily_a_gerar", "caixa_a_montar"]);
+    expect(tiposDosSetores(SETORES_DO_PERFIL.consultor)).toEqual(["aniversario", "pre_cadastro", "dados_para_faturar", "tarefa_vencida", "daily_a_gerar", "caixa_a_montar"]);
   });
 
   it("filtro: só o Diretor escolhe o setor; para os outros vale sempre 'para mim'", () => {
@@ -92,7 +94,7 @@ describe("avisos novos da central (spec §8.3)", () => {
     expect(perfisDoSetor("Gestão")).toEqual(["diretor", "fin_estrategico"]);
   });
 
-  it("próximo passo dos oito tipos novos", () => {
+  it("próximo passo dos tipos novos", () => {
     expect(PASSO_AVISO_CENTRAL).toEqual({
       tarefa_vencida: "Abrir as tarefas da viagem",
       daily_a_gerar: "Gerar o daily",
@@ -102,6 +104,8 @@ describe("avisos novos da central (spec §8.3)", () => {
       reembolso_pedir: "Pedir o reembolso ao fornecedor",
       reembolso_fornecedor: "Cobrar o fornecedor",
       reembolso_cliente: "Reembolsar o cliente",
+      pre_cadastro: "Completar o cadastro do cliente",
+      dados_para_faturar: "Cadastrar os documentos de quem viaja",
     });
   });
 });

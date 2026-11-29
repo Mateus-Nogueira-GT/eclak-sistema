@@ -32,6 +32,8 @@ export const TIPOS_AVISO_CENTRAL = [
   "reembolso_pedir",
   "reembolso_fornecedor",
   "reembolso_cliente",
+  "pre_cadastro",
+  "dados_para_faturar",
 ] as const;
 export type TipoAvisoCentral = (typeof TIPOS_AVISO_CENTRAL)[number];
 export type TipoAviso = TipoAvisoPainel | TipoAvisoCentral;
@@ -57,6 +59,8 @@ export const PASSO_AVISO_CENTRAL: Record<TipoAvisoCentral, string> = {
   reembolso_pedir: "Pedir o reembolso ao fornecedor",
   reembolso_fornecedor: "Cobrar o fornecedor",
   reembolso_cliente: "Reembolsar o cliente",
+  pre_cadastro: "Completar o cadastro do cliente",
+  dados_para_faturar: "Cadastrar os documentos de quem viaja",
 };
 
 /** Setor de cada tipo (spec §8.3): o que cita valor estratégico só em Gestão e Financeiro. */
@@ -73,6 +77,8 @@ export const SETOR_DO_TIPO: Record<TipoAviso, Setor> = {
   reembolso_fornecedor: "Financeiro",
   reembolso_cliente: "Financeiro",
   aniversario: "Comercial",
+  pre_cadastro: "Comercial",
+  dados_para_faturar: "Comercial",
   tarefa_vencida: "Operacional",
   daily_a_gerar: "Operacional",
   caixa_a_montar: "Operacional",
