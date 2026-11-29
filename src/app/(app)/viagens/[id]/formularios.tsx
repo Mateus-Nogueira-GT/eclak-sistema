@@ -187,7 +187,8 @@ export function FormCotacao({
         };
         setNovosFornecedores((l) => [...l, f]);
         setFornecedorId(id);
-        setComissao(nComissao.trim());
+        if (nComissao.trim()) setComissao(nComissao.trim());
+        if (aereo) setTarifa("");
         a.limparCampo("fornecedorId");
         setCadastrado(id);
         setPainelNovo(null);

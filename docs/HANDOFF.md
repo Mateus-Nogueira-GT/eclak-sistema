@@ -249,6 +249,9 @@ Rulings da tarefa do agendador (Task 7):
   - **C14.** Conciliadas fora da lista por padrão ("Incluir concluídas"); o consultor vê todas as viagens por padrão.
   - **C15.** O laranja da comparação usa o custo líquido (o que o preço usa), com o custo à vista ao lado.
   - **Decisões do desenho:** Viagens só em Comercial (efeito no menu das telas da viagem); grupos pelos 5 status; escolher viagem em Tarefas muda para "Todas"; custo líquido e à vista visíveis ao consultor e ao operacional na comparação.
+  - **D10.** O cadastro rápido de fornecedor pede só nome, tipos, modalidade, cidade e comissão; contato, plantão e observações ficam para o cadastro completo. *Custo de trocar:* mostrar o formulário inteiro no painel, reaproveitando os campos de `fornecedores/formulario.tsx`.
+  - **D11.** O laranja (`terracota`) vai no preço de apresentação (o que o cliente vê), não no preço do pacote. *Custo de trocar:* uma classe.
+  - **D12.** O filtro de período de Viagens é por sobreposição com a viagem, não por "início dentro do período". *Custo de trocar:* duas condições na query.
   - **R1.** Os helpers de teste `cotacao(...)` (integração e `tests/helpers/venda.ts`) criam um "Fornecedor Teste" quando não recebem `fornecedorId`; teste de "sem fornecedor" passa `fornecedorId: null` e espera a recusa. Sem custo para o produto.
   - **R2.** Em `aguardando_aprovacao` e `aprovado`, a gestão vê a margem líquida da versão (`margemDaVersao`, só para quem `veCamadaEstrategica`); Simulador e Comparação seguem o cálculo atual.
   - **R3.** Os valores ao cliente de uma versão saem de uma função única (`valoresAoClienteDaVersao`), usada pela proposta e pela ficha.

@@ -171,7 +171,7 @@ export function Painel({
         {gestao && (
           <Card className="p-6">
             <div className="flex items-center justify-between gap-2"><Eyebrow>Margem líquida</Eyebrow><SoGestao>Gestão</SoGestao></div>
-            {erroEst ? (
+            {erroEst && !(daVersao && ficha.margemDaVersao) ? (
               <>
                 <p className="mt-1.5 text-[20px] font-bold text-cinza">Indisponível</p>
                 <p className="mt-1 text-[13px] text-cinza">Não foi possível calcular com os Parâmetros vigentes. Fale com o Diretor.</p>
