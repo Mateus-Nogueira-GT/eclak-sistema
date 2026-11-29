@@ -18,7 +18,7 @@ import {
   excluirTarefa,
 } from "@/server/actions/tarefas";
 import type { TarefaEntrada } from "@/domain/tarefas";
-import { listarTarefas, tarefasDaViagem } from "@/server/queries/operacao";
+import { listarTarefas, tarefasDaViagem, viagensComTarefas } from "@/server/queries/operacao";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { souza, vendida, type Fixture } from "../helpers/venda";
 
@@ -255,6 +255,36 @@ describe("lista entre viagens", () => {
     const codigo = todas[0].viagem.codigo;
     expect(await comSessao(f.u.id, () => listarTarefas({ visao: "todas", situacao: "abertas", viagem: codigo.toLowerCase() }))).toHaveLength(6);
     expect(await comSessao(f.u.id, () => listarTarefas({ visao: "todas", situacao: "abertas", viagem: "ECL-9999" }))).toHaveLength(0);
+  });
+});
+
+describe("filtro por viagem", () => {
+  const buscar = (viagem: string) => comSessao(f.u.id, () => listarTarefas({ visao: "todas", situacao: "abertas", viagem }));
+
+  it("casa código parcial e nome do cliente sem acento nem caixa", async () => {
+    const [{ viagem }] = await buscar("");
+    const doCodigo = await buscar("ECL-0001");
+    expect(doCodigo.length).toBeGreaterThan(0);
+    expect(doCodigo.every((t) => t.viagem.id === viagem.id)).toBe(true);
+    expect(await buscar("souza")).toHaveLength(doCodigo.length);
+    expect(await buscar("SOUZÁ")).toHaveLength(doCodigo.length);
+    expect(await buscar("inexistente")).toEqual([]);
+  });
+
+  it("viagensComTarefas: só vendidas com tarefa, inicio desc, chaves exatas", async () => {
+    const c = await comSessao(f.u.id, () => salvarCliente({ ...souza, titular: { nome: "Ana Ribeiro" } }));
+    if (!c.ok) throw new Error(c.erro);
+    const pessoas = (await comSessao(f.u.id, () => obterCliente(c.id)))!.pessoas.map((p) => p.id);
+    const o = await comSessao(f.u.id, () => criarOrcamento({ clienteId: c.id, destino: "Portugal", inicio: "2027-05-01", fim: "2027-05-10", passageiros: pessoas }));
+    if (!o.ok) throw new Error(o.erro);
+    const lista = await comSessao(f.u.id, () => viagensComTarefas());
+    expect(lista.map((v) => v.id)).toEqual([f.viagemId]); // cotação não entra
+    expect(Object.keys(lista[0]).sort()).toEqual(["cliente", "codigo", "destino", "id", "inicio"]);
+    expect(lista[0]).toMatchObject({ destino: "Itália", inicio: "2027-08-14" });
+    expect(lista[0].codigo).toMatch(/^ECL-\d{4}-01$/);
+    // vendida sem tarefa (todas excluídas) sai da lista
+    await db.update(tarefas).set({ excluidoEm: new Date() }).where(eq(tarefas.viagemId, f.viagemId));
+    expect(await comSessao(f.u.id, () => viagensComTarefas())).toEqual([]);
   });
 });
 

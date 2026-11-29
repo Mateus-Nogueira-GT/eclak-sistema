@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { Badge, Card, cx, inputCls, Select, Tabs } from "@/components/ui";
-import { ROTULO_CATEGORIA } from "@/domain/tarefas";
+import { SeletorComBusca } from "@/components/seletor-com-busca";
+import { Badge, Card, cx, Select, Tabs } from "@/components/ui";
+import { dataBr, ROTULO_CATEGORIA } from "@/domain/tarefas";
 import { concluirTarefa, desfazerConclusao } from "@/server/actions/tarefas";
 import type { FiltroTarefas, TarefaDaLista } from "@/server/queries/operacao";
 import { nomeDoResponsavel, rotuloDia } from "../viagens/[id]/tarefas/formatos";
@@ -29,17 +30,25 @@ export function ListaTarefas({
   filtro,
   linhas,
   usuarios,
+  viagens,
   limite,
 }: {
   filtro: FiltroTarefas;
   linhas: TarefaDaLista[];
   usuarios: { id: string; nome: string }[];
+  viagens: { id: string; codigo: string; cliente: string; destino: string; inicio: string }[];
   limite: number;
 }) {
   const router = useRouter();
   const [pendente, iniciar] = useTransition();
-  const [busca, setBusca] = useState(filtro.viagem ?? "");
   const [erro, setErro] = useState<string | null>(null);
+
+  const opcoes = viagens.map((v) => ({
+    valor: v.codigo,
+    rotulo: `${v.codigo} · ${v.cliente} · ${v.destino} · ${dataBr(v.inicio)}`,
+    busca: [v.codigo, v.cliente, v.destino],
+  }));
+  const escolhida = viagens.find((v) => v.codigo.toLowerCase() === filtro.viagem?.toLowerCase());
 
   const ir = (mudar: Partial<FiltroTarefas>) => router.push(urlDe({ ...filtro, ...mudar }));
 
@@ -87,25 +96,32 @@ export function ListaTarefas({
             <option value="concluidas">Concluídas</option>
           </Select>
         </label>
-        <form
-          className="block"
-          onSubmit={(e) => {
-            e.preventDefault();
-            ir({ viagem: busca.trim() || undefined });
-          }}
-        >
-          <label className="block">
-            <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.06em] text-cinza">Viagem</span>
-            <input
-              className={`${inputCls} !w-[220px]`}
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-              onBlur={() => { if ((busca.trim() || undefined) !== filtro.viagem) ir({ viagem: busca.trim() || undefined }); }}
-              placeholder="Código, ex.: ECL-0001-01"
+        <div className="block">
+          <label htmlFor="filtro-viagem" className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.06em] text-cinza">Viagem</label>
+          <div className="w-[320px] max-w-full">
+            <SeletorComBusca
+              id="filtro-viagem"
+              opcoes={opcoes}
+              valor={escolhida?.codigo ?? null}
+              textoLivre={escolhida ? undefined : filtro.viagem}
+              vazio="Todas as viagens"
+              placeholder="Código ou nome do cliente"
+              aoEscolher={(v) => ir({ viagem: v ?? undefined, ...(v ? { visao: "todas" as const, responsavel: undefined } : {}) })}
             />
-          </label>
-        </form>
+          </div>
+        </div>
       </div>
+
+      {escolhida && (
+        <div className="mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+          <h2 className="text-[16px] font-semibold text-texto">
+            Tarefas da viagem <span className="num">{escolhida.codigo}</span> · {escolhida.cliente}
+          </h2>
+          <Link href={`/viagens/${escolhida.id}/tarefas`} className="text-[14px] font-semibold text-verde hover:underline">
+            Abrir a viagem
+          </Link>
+        </div>
+      )}
 
       {erro && (
         <p role="alert" className="mb-4 rounded-[5px] border border-ouro bg-ouro/15 px-4 py-3 text-[14px] text-texto">{erro}</p>

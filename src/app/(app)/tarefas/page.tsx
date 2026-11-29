@@ -1,5 +1,5 @@
 import { PageHeader } from "@/components/ui";
-import { LIMITE_LISTA_TAREFAS, listarTarefas, responsaveisPossiveis, type FiltroTarefas } from "@/server/queries/operacao";
+import { LIMITE_LISTA_TAREFAS, listarTarefas, responsaveisPossiveis, viagensComTarefas, type FiltroTarefas } from "@/server/queries/operacao";
 import { ListaTarefas } from "./lista";
 
 type Params = Record<string, string | string[] | undefined>;
@@ -18,14 +18,14 @@ function filtroDaUrl(sp: Params): FiltroTarefas {
 
 export default async function Pagina({ searchParams }: { searchParams: Promise<Params> }) {
   const filtro = filtroDaUrl(await searchParams);
-  const [linhas, usuarios] = await Promise.all([listarTarefas(filtro), responsaveisPossiveis()]);
+  const [linhas, usuarios, viagens] = await Promise.all([listarTarefas(filtro), responsaveisPossiveis(), viagensComTarefas()]);
   return (
     <div className="mx-auto max-w-[1640px]">
       <PageHeader
         title="Tarefas"
         subtitle="As tarefas de operação de todas as viagens vendidas, por prazo. Controle interno, não enviar ao cliente."
       />
-      <ListaTarefas key={JSON.stringify(filtro)} filtro={filtro} linhas={linhas} usuarios={usuarios} limite={LIMITE_LISTA_TAREFAS} />
+      <ListaTarefas key={JSON.stringify(filtro)} filtro={filtro} linhas={linhas} usuarios={usuarios} viagens={viagens} limite={LIMITE_LISTA_TAREFAS} />
     </div>
   );
 }

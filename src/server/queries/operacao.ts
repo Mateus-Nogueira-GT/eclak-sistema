@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { chavePasta } from "@/domain/drive";
@@ -336,7 +336,7 @@ export type FiltroTarefas = {
   /** Só em "todas": id do usuário, "customer_care" ou "ninguem". */
   responsavel?: string;
   situacao: "abertas" | "vencidas" | "concluidas";
-  /** Busca pelo código da viagem (ECL-0001-01, sem caixa). */
+  /** Código da viagem (parcial, sem caixa: ECL-0001) ou nome do cliente (sem acento nem caixa: ribeiro). */
   viagem?: string;
 };
 
@@ -367,7 +367,10 @@ export async function listarTarefas(filtro: FiltroTarefas): Promise<TarefaDaList
   else conds.push(isNull(tarefas.concluidaEm));
   if (filtro.situacao === "vencidas") conds.push(sql`${efetivo} < ${hoje}::date`);
   const busca = filtro.viagem?.trim();
-  if (busca) conds.push(sql`${codigo} ilike ${`%${busca.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}`);
+  if (busca) {
+    const padrao = `%${busca.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    conds.push(sql`(${codigo} ilike ${padrao} or extensions.unaccent(${clientes.grupo}) ilike extensions.unaccent(${padrao}))`);
+  }
 
   const linhas = await db
     .select({
@@ -391,6 +394,19 @@ export async function listarTarefas(filtro: FiltroTarefas): Promise<TarefaDaList
     ...tarefaLinha(l, l.inicio, hoje),
     viagem: { id: l.viagemId, codigo: formatarCodigoViagem(l.clienteCodigo, l.seq), destino: l.destino, inicio: l.inicio },
   }));
+}
+
+/** Viagens vendidas (não excluídas) com ao menos uma tarefa não excluída, por início decrescente: opções do filtro de /tarefas. */
+export async function viagensComTarefas(): Promise<{ id: string; codigo: string; cliente: string; destino: string; inicio: string }[]> {
+  await exigirPerfil();
+  const linhas = await db
+    .selectDistinct({ id: viagens.id, clienteCodigo: clientes.codigo, seq: viagens.seq, cliente: clientes.grupo, destino: viagens.destino, inicio: viagens.inicio })
+    .from(viagens)
+    .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
+    .innerJoin(tarefas, and(eq(tarefas.viagemId, viagens.id), isNull(tarefas.excluidoEm)))
+    .where(and(isNull(viagens.excluidoEm), eq(viagens.status, "vendida")))
+    .orderBy(desc(viagens.inicio), asc(clientes.codigo), asc(viagens.seq));
+  return linhas.map((l) => ({ id: l.id, codigo: formatarCodigoViagem(l.clienteCodigo, l.seq), cliente: l.cliente, destino: l.destino, inicio: l.inicio }));
 }
 
 /** Usuários ativos para o filtro de responsável da lista. */
