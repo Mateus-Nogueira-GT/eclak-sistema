@@ -1,15 +1,28 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useMemo, useState } from "react";
 import { Botao, Campo, Select, inputCls } from "@/components/ui";
+import { SeletorComBusca, type OpcaoSeletor } from "@/components/seletor-com-busca";
 import { MOEDAS, type Moeda } from "@/domain/cambio";
+import { lerPercentual } from "@/domain/dinheiro";
+import {
+  MODALIDADES,
+  ROTULO_MODALIDADE,
+  SERVICO_DO_ITEM,
+  TIPOS_SERVICO,
+  ordenarFornecedoresParaItem,
+  type Modalidade,
+  type TipoServico,
+} from "@/domain/fornecedores";
+import { salvarFornecedor } from "@/server/actions/fornecedores";
 import { TIPOS_ITEM_ENTRADA } from "@/domain/viagens-entrada";
 import { salvarCotacao, salvarItem } from "@/server/actions/viagens";
 import type { CotacaoFicha, ItemFicha } from "@/server/queries/viagens";
 import { pctParaCampo, reaisParaCampo } from "../formatos";
 import { useAcao } from "./acao";
 
-export type FornecedorOpcao = { id: string; nome: string; comissaoPct: string; tarifaFixa: bigint };
+export type FornecedorOpcao = { id: string; nome: string; comissaoPct: string; tarifaFixa: bigint; tipos: TipoServico[]; cidade: string | null };
 
 function Erro({ texto }: { texto?: string }) {
   return texto ? <span className="mt-1 block text-[12px] text-texto">{texto}</span> : null;
@@ -121,13 +134,70 @@ export function FormCotacao({
   const [moeda, setMoeda] = useState<Moeda>(cotacao?.moeda ?? "BRL");
   const [valor, setValor] = useState(cotacao ? reaisParaCampo(cotacao.valorOriginal) : "");
   const [fornecedorId, setFornecedorId] = useState(cotacao?.fornecedor?.id ?? "");
+  const [novosFornecedores, setNovosFornecedores] = useState<FornecedorOpcao[]>([]);
+  const [painelNovo, setPainelNovo] = useState<{ nome: string } | null>(null);
+  const [cadastrado, setCadastrado] = useState<string | null>(null);
+  const [nNome, setNNome] = useState("");
+  const [nTipos, setNTipos] = useState<TipoServico[]>([]);
+  const [nModalidade, setNModalidade] = useState<Modalidade | "">("");
+  const [nCidade, setNCidade] = useState("");
+  const [nComissao, setNComissao] = useState("");
+  const novo = useAcao();
   const [comissao, setComissao] = useState(cotacao ? pctParaCampo(cotacao.comissaoPct) : "");
   const [desconto, setDesconto] = useState(cotacao?.descontoAVistaPct ? pctParaCampo(cotacao.descontoAVistaPct) : "");
   const [tarifa, setTarifa] = useState(cotacao && cotacao.tarifaFixa > 0n ? reaisParaCampo(cotacao.tarifaFixa) : "");
 
+  const todos = useMemo(() => [...fornecedores, ...novosFornecedores.filter((n) => !fornecedores.some((f) => f.id === n.id))], [fornecedores, novosFornecedores]);
+  const opcoes = useMemo<OpcaoSeletor[]>(() => {
+    const { paraOItem, outros } = ordenarFornecedoresParaItem(item.tipo, todos);
+    const op = (f: FornecedorOpcao, grupo: string): OpcaoSeletor => ({ valor: f.id, rotulo: f.nome, busca: f.cidade ? [f.cidade] : [], grupo });
+    return [...paraOItem.map((f) => op(f, `Para ${item.tipo}`)), ...outros.map((f) => op(f, "Outros fornecedores"))];
+  }, [todos, item.tipo]);
+  // Fornecedor excluído do cadastro: não está nas opções, mas a cotação continua mostrando o nome.
+  const textoLivre = cotacao?.fornecedor && fornecedorId === cotacao.fornecedor.id && !todos.some((f) => f.id === fornecedorId)
+    ? `${cotacao.fornecedor.nome} (excluído do cadastro)`
+    : undefined;
+
+  function abrirPainel(texto: string) {
+    setNNome(texto);
+    setNTipos([SERVICO_DO_ITEM[item.tipo]]);
+    setNModalidade("");
+    setNCidade(item.cidade ?? "");
+    setNComissao("");
+    setCadastrado(null);
+    setPainelNovo({ nome: texto });
+  }
+
+  function cadastrarFornecedor() {
+    let id = "";
+    novo.executar(
+      async () => {
+        const r = await salvarFornecedor({ nome: nNome, tipos: nTipos, modalidade: (nModalidade || undefined) as Modalidade, cidade: nCidade, comissaoPct: nComissao });
+        if (r.ok) id = r.id;
+        return r;
+      },
+      () => {
+        const f: FornecedorOpcao = {
+          id,
+          nome: nNome.trim(),
+          comissaoPct: nComissao.trim() ? lerPercentual(nComissao) : "0.000",
+          tarifaFixa: 0n,
+          tipos: nTipos,
+          cidade: nCidade.trim() || null,
+        };
+        setNovosFornecedores((l) => [...l, f]);
+        setFornecedorId(id);
+        setComissao(nComissao.trim());
+        a.limparCampo("fornecedorId");
+        setCadastrado(id);
+        setPainelNovo(null);
+      },
+    );
+  }
+
   function escolherFornecedor(id: string) {
     setFornecedorId(id);
-    const f = fornecedores.find((x) => x.id === id);
+    const f = todos.find((x) => x.id === id);
     if (!f) return;
     setComissao(pctParaCampo(f.comissaoPct));
     if (aereo) setTarifa(f.tarifaFixa > 0n ? reaisParaCampo(f.tarifaFixa) : "");
@@ -171,11 +241,22 @@ export function FormCotacao({
           <Erro texto={a.campos.valor} />
         </Campo>
         <Campo label="Fornecedor" className="lg:col-span-2">
-          <Select value={fornecedorId} onChange={escolherFornecedor} className="w-full">
-            <option value="">Sem fornecedor (a informar)</option>
-            {fornecedores.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
-          </Select>
+          <SeletorComBusca
+            opcoes={opcoes}
+            valor={fornecedorId || null}
+            textoLivre={textoLivre}
+            placeholder="Escolha um fornecedor"
+            invalido={!!a.campos.fornecedorId}
+            aoEscolher={(v) => { if (v) { escolherFornecedor(v); setCadastrado(null); } }}
+            acao={{ rotulo: "+ Cadastrar fornecedor", aoEscolher: abrirPainel }}
+          />
           <Erro texto={a.campos.fornecedorId} />
+          {cadastrado && (
+            <span className="mt-1 block text-[12px] text-texto">
+              Fornecedor cadastrado. Complete contato e plantão em{" "}
+              <Link href={`/fornecedores/${cadastrado}`} className="font-semibold text-verde underline" target="_blank">Fornecedores</Link> quando puder.
+            </span>
+          )}
         </Campo>
         <Campo label="Comissão (%)">
           <input inputMode="decimal" placeholder="0" className={`${inputCls} ${marca("comissao")}`} value={comissao} onChange={(e) => { setComissao(e.target.value); a.limparCampo("comissao"); }} />
@@ -192,6 +273,53 @@ export function FormCotacao({
           </Campo>
         )}
       </div>
+      {painelNovo && (
+        <div className="mt-3 rounded-[6px] border border-linha bg-fundo p-3">
+          <p className="mb-2 text-[13.5px] font-bold text-texto">Novo fornecedor</p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Campo label="Nome">
+              <input className={inputCls} value={nNome} onChange={(e) => { setNNome(e.target.value); novo.limparCampo("nome"); }} />
+              <Erro texto={novo.campos.nome} />
+            </Campo>
+            <Campo label="Modalidade">
+              <Select value={nModalidade} onChange={(v) => { setNModalidade(v as Modalidade | ""); novo.limparCampo("modalidade"); }} className="w-full">
+                <option value="">Escolha</option>
+                {MODALIDADES.map((m) => <option key={m} value={m}>{ROTULO_MODALIDADE[m]}</option>)}
+              </Select>
+              <Erro texto={novo.campos.modalidade} />
+            </Campo>
+            <Campo label="Cidade">
+              <input className={inputCls} value={nCidade} onChange={(e) => setNCidade(e.target.value)} />
+              <Erro texto={novo.campos.cidade} />
+            </Campo>
+            <Campo label="Comissão (%)">
+              <input inputMode="decimal" placeholder="0" className={inputCls} value={nComissao} onChange={(e) => { setNComissao(e.target.value); novo.limparCampo("comissaoPct"); }} />
+              <Erro texto={novo.campos.comissaoPct} />
+            </Campo>
+          </div>
+          <fieldset className="mt-3">
+            <legend className="mb-1 text-[12.5px] font-semibold text-cinza">Tipos de serviço</legend>
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {TIPOS_SERVICO.map((t) => (
+                <label key={t} className="flex items-center gap-1.5 text-[13.5px] text-texto">
+                  <input
+                    type="checkbox"
+                    checked={nTipos.includes(t)}
+                    onChange={(e) => { setNTipos((l) => (e.target.checked ? [...l, t] : l.filter((x) => x !== t))); novo.limparCampo("tipos"); }}
+                  />
+                  {t}
+                </label>
+              ))}
+            </div>
+            <Erro texto={novo.campos.tipos} />
+          </fieldset>
+          <Aviso texto={novo.erro} />
+          <div className="mt-3 flex gap-2">
+            <Botao onClick={cadastrarFornecedor} disabled={novo.pendente}>Cadastrar fornecedor</Botao>
+            <Botao variante="fantasma" onClick={() => setPainelNovo(null)} disabled={novo.pendente}>Cancelar</Botao>
+          </div>
+        </div>
+      )}
       {moeda !== "BRL" && (
         <p className="mt-3 text-[12.5px] text-cinza">
           O câmbio aplicado é o dos Parâmetros vigentes (comercial mais o acréscimo) e fica gravado na cotação.

@@ -133,7 +133,7 @@ export default async function Pagina({ params }: { params: Promise<{ id: string 
         ficha={ficha}
         pessoas={pessoas}
         removidos={removidos}
-        fornecedores={fornecedores.map((f) => ({ id: f.id, nome: f.nome, comissaoPct: f.comissaoPct, tarifaFixa: f.tarifaFixa }))}
+        fornecedores={fornecedores.map((f) => ({ id: f.id, nome: f.nome, comissaoPct: f.comissaoPct, tarifaFixa: f.tarifaFixa, tipos: f.tipos, cidade: f.cidade }))}
         extras={extras}
         podeFecharVenda={podeAcessar(usuario.perfil, "/vendas")}
       />
