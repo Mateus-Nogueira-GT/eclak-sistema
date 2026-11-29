@@ -25,7 +25,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
       }));
       return (
         <div className="mx-auto max-w-[1180px]">
-          <PageHeader title="Novo orçamento" subtitle={`Cliente: ${c.grupo} (${c.codigo}). O código da viagem é gerado ao salvar.`} />
+          <PageHeader title="Nova viagem" subtitle={`Cliente: ${c.grupo} (${c.codigo}). O código da viagem é gerado ao salvar.`} />
           <FormularioOrcamento
             clienteId={c.id}
             pessoas={pessoas}
@@ -41,7 +41,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
   return (
     <div className="mx-auto max-w-[900px]">
       <PageHeader
-        title="Novo orçamento"
+        title="Nova viagem"
         subtitle={clienteId ? "Cliente não encontrado. Escolha outro." : "Escolha o cliente que vai viajar."}
       />
       <form method="get" className="mb-4 flex items-center gap-3">

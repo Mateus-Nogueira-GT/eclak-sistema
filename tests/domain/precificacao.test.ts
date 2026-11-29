@@ -7,6 +7,7 @@ import {
   custoAVista,
   custoLiquido,
   margemDaAprovacao,
+  menoresCustosLiquidos,
   precificar,
   precoDoPacote,
   resultadoDoPreco,
@@ -385,5 +386,37 @@ describe("validação do domínio", () => {
       expect(() => precificar([novo({})], d, R)).toThrow("Dias inválidos");
       expect(() => margemDaAprovacao(100000n, 50000n, { tipo: "pix", parcelas: 1 }, d, "por_dia", R)).toThrow("Dias inválidos");
     }
+  });
+});
+
+describe("menoresCustosLiquidos", () => {
+  const mk = (valor: bigint, com = "0.000", desc: string | null = null): ItemCalc => ({
+    id: "i", tipo: "Hotelaria", nome: "H", diarias: 2, valorFornecedor: valor, comissaoPct: com, descontoAVistaPct: desc,
+  });
+  it("vazio com menos de 2 cotações", () => {
+    expect(menoresCustosLiquidos([{ id: "a", item: mk(1000n) }]).size).toBe(0);
+    expect(menoresCustosLiquidos([]).size).toBe(0);
+  });
+  it("só a menor", () => {
+    const r = menoresCustosLiquidos([{ id: "a", item: mk(1000n) }, { id: "b", item: mk(900n) }]);
+    expect([...r]).toEqual(["b"]);
+  });
+  it("comissão entra: 1000 com 20% (800) vence 900 sem comissão", () => {
+    expect([...menoresCustosLiquidos([{ id: "a", item: mk(1000n, "20.000") }, { id: "b", item: mk(900n) }])]).toEqual(["a"]);
+  });
+  it("empate: todas as empatadas", () => {
+    const r = menoresCustosLiquidos([{ id: "a", item: mk(1000n) }, { id: "b", item: mk(1000n) }, { id: "c", item: mk(1500n) }]);
+    expect([...r].sort()).toEqual(["a", "b"]);
+  });
+  it("moeda estrangeira compara pelo valor em reais (valorBrl)", () => {
+    // 100 USD a 5,00 = 50000 centavos de real; 400 BRL = 40000: vence o de reais
+    const usd = mk(50000n);
+    expect([...menoresCustosLiquidos([{ id: "usd", item: usd }, { id: "brl", item: mk(40000n) }])]).toEqual(["brl"]);
+  });
+  it("desconto à vista não muda o vencedor", () => {
+    const a = mk(1000n, "0.000", "50.000"); // à vista 500
+    const b = mk(900n);
+    expect(custoAVista(a)).toBeLessThan(custoAVista(b));
+    expect([...menoresCustosLiquidos([{ id: "a", item: a }, { id: "b", item: b }])]).toEqual(["b"]);
   });
 });

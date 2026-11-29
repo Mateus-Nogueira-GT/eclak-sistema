@@ -53,8 +53,22 @@ export async function item(uid: string, viagemId: string, dados: Partial<ItemEnt
   return r.id;
 }
 
+const padrao = new Map<string, string>();
+
+/** "Fornecedor Teste" (comissionado, Operadora), criado uma vez por usuário: a cotação exige fornecedor cadastrado. */
+export async function fornecedorPadrao(uid: string): Promise<string> {
+  let id = padrao.get(uid);
+  if (!id) {
+    id = await fornecedor(uid, "Fornecedor Teste", "comissionado", ["Operadora"]);
+    padrao.set(uid, id);
+  }
+  return id;
+}
+
+/** Sem `fornecedorId` usa o fornecedor padrão; `fornecedorId: null` passa adiante de propósito (a ação recusa). */
 export async function cotacao(uid: string, itemId: string, dados: Record<string, unknown>) {
-  const r = await comSessao(uid, () => salvarCotacao(itemId, { moeda: "BRL", valor: "1.000,00", ...dados }));
+  const fornecedorId = dados.fornecedorId === undefined ? await fornecedorPadrao(uid) : dados.fornecedorId;
+  const r = await comSessao(uid, () => salvarCotacao(itemId, { moeda: "BRL", valor: "1.000,00", ...dados, fornecedorId } as never));
   if (!r.ok) throw new Error(r.erro);
   return r.id;
 }
@@ -85,6 +99,7 @@ export async function vendida(o: { florenca?: boolean; cartao?: "hotel" | "passe
   const palazzo = await fornecedor(u.id, "Palazzo Hotels", "comissionado", ["Hotelaria"]);
   const roma = await fornecedor(u.id, "Roma Tours", "net", ["Passeio guiado"]);
   const euro = await fornecedor(u.id, "Euro Transfer", "net", ["Transfer"]);
+  const aerea = await fornecedor(u.id, "Aérea Teste", "net", ["Aéreo"]);
   const hotel = await item(u.id, viagemId, { tipo: "Hotelaria", servico: "Palazzo Barocci", cidade: "Roma", diarias: 3 });
   await cotacao(u.id, hotel, { valor: "3.106,00", comissao: "4", descontoAVista: "4", fornecedorId: palazzo });
   const passeio = await item(u.id, viagemId, { servico: "Coliseu", cidade: "Roma" });
@@ -92,7 +107,7 @@ export async function vendida(o: { florenca?: boolean; cartao?: "hotel" | "passe
   const transfer = await item(u.id, viagemId, { tipo: "Transfer", servico: "Transfer FCO", cidade: "Roma" });
   await cotacao(u.id, transfer, { moeda: "EUR", valor: "1.000,00", fornecedorId: euro });
   const aereo = await item(u.id, viagemId, { tipo: "Aéreo", servico: "GRU-FCO" });
-  await cotacao(u.id, aereo, { valor: "8.000,00", comissao: "6" });
+  await cotacao(u.id, aereo, { valor: "8.000,00", comissao: "6", fornecedorId: aerea });
   // Opcional: o hotel de Florença do caso Ribeiro (4.100,00 net, sem desconto à vista).
   const florenca = o.florenca ? await item(u.id, viagemId, { tipo: "Hotelaria", servico: "Palazzo Lungarno Nove", cidade: "Florença", diarias: 3 }) : null;
   if (florenca) await cotacao(u.id, florenca, { valor: "4.100,00", fornecedorId: await fornecedor(u.id, "Lungarno Hotels", "net", ["Hotelaria"]) });

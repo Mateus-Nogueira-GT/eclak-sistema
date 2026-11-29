@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { lerPercentual, lerReais } from "./dinheiro";
+import type { TipoItem } from "./precificacao";
 
 export const TIPOS_SERVICO = [
   "Hotelaria",
@@ -74,3 +75,30 @@ export const FornecedorSchema = z.strictObject({
 
 export type FornecedorEntrada = z.input<typeof FornecedorSchema>;
 export type FornecedorValidado = z.output<typeof FornecedorSchema>;
+
+/** Tipo de serviço do fornecedor que atende cada tipo de item (mesmo nome, exceto Passeio). */
+export const SERVICO_DO_ITEM: Record<TipoItem, TipoServico> = {
+  Hotelaria: "Hotelaria",
+  Trem: "Trem",
+  Transfer: "Transfer",
+  Carro: "Carro",
+  Passeio: "Passeio guiado",
+  Ingresso: "Ingresso",
+  Seguro: "Seguro",
+  Outro: "Outro",
+  Taxa: "Taxa",
+  Aéreo: "Aéreo",
+};
+
+/** Separa os fornecedores do tipo do item (e operadoras) dos demais; cada grupo por nome. */
+export function ordenarFornecedoresParaItem<T extends { nome: string; tipos: TipoServico[] }>(
+  tipoItem: TipoItem,
+  lista: T[],
+): { paraOItem: T[]; outros: T[] } {
+  const servico = SERVICO_DO_ITEM[tipoItem];
+  const porNome = (a: T, b: T) => a.nome.localeCompare(b.nome, "pt-BR");
+  const paraOItem: T[] = [];
+  const outros: T[] = [];
+  for (const f of lista) (f.tipos.includes(servico) || f.tipos.includes("Operadora") ? paraOItem : outros).push(f);
+  return { paraOItem: paraOItem.sort(porNome), outros: outros.sort(porNome) };
+}

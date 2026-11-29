@@ -32,6 +32,7 @@ Os PRs #1 a #6 foram mergeados em `main` em ordem (merge commit, branches mantid
 | 6b Extrato OFX e conciliação | `claude/fatia-6b-conciliacao` | [#9](https://github.com/Mateus-Nogueira-GT/eclak-sistema/pull/9) (em `main` pelo #11, 24/11/2026) |
 | 6c Integrações (Trello, Drive, IA, agendador do daily) | `claude/fatia-6c-integracoes` | [#10](https://github.com/Mateus-Nogueira-GT/eclak-sistema/pull/10) (em `main` pelo #11, 24/11/2026) |
 | 5b Estoque, Caixa de experiência, Reembolsos e Avisos | `claude/fatia-5b` (parte de `main` em `b7b7b0f`, depois do #17) | PR a abrir com `--base main`; sem merge |
+| Etapa 1 — Ajustes de tela (call de 27/11/2026) | `claude/ajustes-1-telas` (parte de `claude/ajustes-call-2711`, 29/11/2026) | PR a abrir; sem migração; sem merge |
 
 **Integração da 5a com a 4b (feita em 23/11/2026).** A 5a foi construída sobre `main` sem a 4b, e as duas fatias criaram migrações com os mesmos números. Em vez de renomear, as migrações da 5a foram apagadas num commit, `main` (com a 4b) foi mergeada na branch da 5a e as migrações foram **regeneradas** depois das da 4b (0035_operacao e 0036_operacao_rls), com o SQL custom de RLS, índices parciais e CHECKs colado sem mudança. Motivo: o `drizzle-kit migrate` registra no banco só o `created_at` da última migração aplicada e **pula as entradas do journal mais antigas que ela**, então uma migração renumerada mas com data antiga nunca rodaria num banco que já tem a 4b. Quem tinha banco local da 5a antiga precisa de `npx supabase db reset && npm run db:migrate`.
 
@@ -133,6 +134,8 @@ tests/domain, tests/integracao (integração roda contra Supabase local e TRUNCA
 ### Perfis e acesso
 `diretor`, `consultor`, `operacional`, `fin_operacional`, `fin_estrategico`. Mapa de rotas em `src/domain/perfis.ts` (`ROTAS_POR_PERFIL`, `podeAcessar`). **Camada estratégica** (custo, margem, compensação, imposto, rateio, ponte): só diretor e os dois financeiros (`veCamadaEstrategica`), **montada só para esses perfis no servidor** (nunca calcular e esconder). Aprovar precificação: só diretor. Baixas e conciliação: diretor e financeiros. Fechar venda: consultor, operacional, diretor. Clientes e fornecedores: todos.
 
+**Tela inicial por perfil (29/11/2026, Etapa 1).** É o primeiro item de cada lista em `ROTAS_POR_PERFIL`, usado pela raiz `/` e pelo logo. Consultor e operacional: `/viagens`. Financeiro operacional: `/financeiro/lancamentos`. Diretor e financeiro estratégico: `/visao-geral` (sem mudança). Viagens saiu de "Operação" e ficou só em "Comercial"; por isso `/viagens/<id>/tarefas`, `/roteiro` e `/dailies` acendem "Comercial" no menu de cima. O acesso das rotas não mudou.
+
 ## 5. O que cada fatia entrega
 
 **Fatia 1 — Base.** Login (Supabase Auth, sessão por cookie), proxy com bloqueio por perfil, convite por e-mail + `/auth/confirmar` + `/definir-senha` + "Esqueci minha senha" + reenviar convite; Admin › Usuários (só Diretor; nunca fica sem Diretor ativo); Admin › Parâmetros **versionados** com histórico (valores iniciais da tela do protótipo; a versão inicial vale "desde sempre"; câmbio USD/EUR/GBP/CHF com data, mantido à mão); Fornecedores; auditoria; seed local; configuração do Railway.
@@ -233,6 +236,29 @@ Rulings da tarefa do agendador (Task 7):
 - **Avisos** (`/avisos`, os cinco perfis, e o sino no topo com o contador "para mim"): os sete avisos da Visão geral saíram para `src/server/avisos/` (uma função por aviso, cada uma com `exigirPerfil`; a Visão geral mostra o mesmo de antes) e a central soma tarefa vencida, daily a gerar, aniversário na viagem, estoque abaixo do mínimo, caixa a montar e os três de reembolso, cada um com chave estável, setor e próximo passo. Setores e quem recebe: spec §8.2 (o financeiro operacional passa a receber parcela, comissão, pagar e conciliação). Dispensar com justificativa de 10 a 500 caracteres (caixa negativo não dispensa), aba "Dispensados" (90 dias) e "Desfazer dispensa" (quem dispensou ou o Diretor); comunicados para um setor ou Geral, resolvidos por quem recebe ou quem criou. Contador por Server Action com 60 s de memória por pessoa.
 - **Seed** (`scripts/seed-5b.ts`): 11 produtos do protótipo com o saldo do protótipo nas duas filiais, cada saldo vindo de uma entrada com conta a pagar (o Caderno em MT no cartão corporativo); caixa confirmada na Família Ribeiro (MT) e em rascunho na Família Teixeira (viagem vendida nova do seed, RS, embarque em 20 dias); três reembolsos (Pedir ao fornecedor e Reembolsar o cliente na Ribeiro; Concluído na viagem conciliada dos Vasconcelos); dois comunicados (Operacional e Geral).
 
+**Etapa 1 — Ajustes de tela** (branch `claude/ajustes-1-telas`, 29/11/2026; **sem migração**). Desenho `docs/superpowers/specs/2026-11-29-ajustes-1-telas-design.md` (§12 tem as decisões a conferir), plano `docs/superpowers/plans/2026-11-29-ajustes-1-telas.md`. Vem da call de 27/11/2026 com o Augusto.
+- **Viagens primeiro** (`/viagens`): lista agrupada pelos 5 status do orçamento (o status derivado é só etiqueta dentro de "Vendida"), com filtros na URL (`busca`, `status`, `consultor`, `de`, `ate`, `encerradas=1`); período por sobreposição; "Incluir concluídas" mostra as conciliadas; valor inválido na URL cai no padrão. `/viagens/novo` só ganhou o título "Nova viagem". `listarOrcamentos()` sem filtro (chat) devolve o mesmo de antes.
+- **Seletor com busca** (`src/components/seletor-com-busca.tsx`): busca sem acento e por código (`normalizarBusca`, `src/domain/busca.ts`). Usado em `/tarefas` (viagem por código ou nome do cliente; o link mantém o filtro e a visão passa a "Todas") e no fornecedor da cotação.
+- **Três números no topo da viagem:** preço do pacote, margem líquida (só gestão) e preço de apresentação (laranja `terracota`, com as quatro formas). Consultor e operacional não recebem margem, imposto, taxa, compensação, custo fixo, preço por item nem base do preço, em nenhuma prop. Em `aguardando_aprovacao` e `aprovado` os números vêm da versão (`valoresAoClienteDaVersao`, a mesma função da proposta, então batem com o PDF); em `em_edicao` e `devolvido`, do cálculo atual. A ficha ganhou `referencia.origem` e `numeroVersao`.
+- **Fornecedor obrigatório:** a cotação e o envio para aprovação exigem fornecedor cadastrado, aéreo incluído; fornecedor excluído trava o envio; a taxa de roteiro automática é isenta; cotação legada sem fornecedor ainda pode escolher ou remover. Atalho de cadastro rápido de fornecedor dentro do formulário da cotação, sem perder o que foi digitado.
+- **Comparação lado a lado** das cotações de cada item, com o menor custo líquido em laranja e o custo à vista ao lado (C15). Para consultor e operacional só por cotação, sem totais.
+- **Para o Mateus conferir (Etapa 1):**
+  - **C9.** Aéreo exige fornecedor; excluído trava o envio. As versões antigas seguem o fluxo atual: o Paris do seed (em `aguardando_aprovacao`, sem fornecedor) é recusado se for reenviado, como previsto.
+  - **C10.** Os três números seguem a versão em `aguardando_aprovacao` e `aprovado`. O PDF mostra uma forma só; as quatro formas na ficha são tratadas como preço de apresentação.
+  - **C11.** Financeiro operacional abre em Lançamentos; consultor e operacional em Viagens; Diretor e financeiro estratégico em Visão geral.
+  - **C14.** Conciliadas fora da lista por padrão ("Incluir concluídas"); o consultor vê todas as viagens por padrão.
+  - **C15.** O laranja da comparação usa o custo líquido (o que o preço usa), com o custo à vista ao lado.
+  - **Decisões do desenho:** Viagens só em Comercial (efeito no menu das telas da viagem); grupos pelos 5 status; escolher viagem em Tarefas muda para "Todas"; custo líquido e à vista visíveis ao consultor e ao operacional na comparação.
+  - **D10.** O cadastro rápido de fornecedor pede só nome, tipos, modalidade, cidade e comissão; contato, plantão e observações ficam para o cadastro completo. *Custo de trocar:* mostrar o formulário inteiro no painel, reaproveitando os campos de `fornecedores/formulario.tsx`.
+  - **D11.** O laranja (`terracota`) vai no preço de apresentação (o que o cliente vê), não no preço do pacote. *Custo de trocar:* uma classe.
+  - **D12.** O filtro de período de Viagens é por sobreposição com a viagem, não por "início dentro do período". *Custo de trocar:* duas condições na query.
+  - **R1.** Os helpers de teste `cotacao(...)` (integração e `tests/helpers/venda.ts`) criam um "Fornecedor Teste" quando não recebem `fornecedorId`; teste de "sem fornecedor" passa `fornecedorId: null` e espera a recusa. Sem custo para o produto.
+  - **R2.** Em `aguardando_aprovacao` e `aprovado`, a gestão vê a margem líquida da versão (`margemDaVersao`, só para quem `veCamadaEstrategica`); Simulador e Comparação seguem o cálculo atual.
+  - **R3.** Os valores ao cliente de uma versão saem de uma função única (`valoresAoClienteDaVersao`), usada pela proposta e pela ficha.
+  - **R4.** A busca sem acento do navegador é `normalizarBusca`.
+  - **Ruling do T8:** o teste `vendas.test.ts` (aéreo) manteve um fornecedor líquido "Aérea Teste" para preservar os números financeiros; a recusa do aéreo sem fornecedor é testada em `aprovacoes.test.ts`.
+- **Pendências menores (não bloqueiam):** o painel de erro do seletor pode ficar velho depois de cancelar e reabrir; o sufixo da margem usa `margemDaVersao`, não `daVersao`; o detalhamento na visão da versão usa o cálculo atual; o destaque do Simulador (índice 2) cai na Compensação, como antes; o helper `cotacao` está repetido em 4 testes; a comparação tem `try/catch` silencioso nos menores; `<dd>` vazio quando não há desconto; o filtro compacto remove "ecl" em qualquer posição.
+
 ## 6. Decisões tomadas (todas)
 
 Do Mateus:
@@ -283,7 +309,7 @@ Do Claude (registradas nos planos, conferir com o Mateus):
 - 6x com antecipação por interpolação linear (7,7367%). Desde 24/11/2026 é só referência no simulador (Augusto: a antecipação não é automática).
 - Preço pelo **pior custo** de cada item; a cotação escolhida gera a "margem extra".
 - Editar cotação estrangeira mantém o câmbio gravado (só muda se trocar a moeda).
-- Clientes é a tela inicial de todos os perfis.
+- ~~Clientes é a tela inicial de todos os perfis.~~ **Superada (29/11/2026):** cada perfil tem a sua (consultor e operacional em `/viagens`, financeiro operacional em `/financeiro/lancamentos`, Diretor e financeiro estratégico em `/visao-geral`). Ver §4 e a Etapa 1 em §5.
 - Semáforo de margem: "No alvo" / "Abaixo do alvo" / "Abaixo da referência" (alvo e referência são 19% nos Parâmetros atuais).
 - Taxas das parcelas = rateio das taxas aprovadas; só a taxa efetiva de parcela recebida muda a margem real.
 - Desconto à vista do fornecedor entra na margem real quando pago.

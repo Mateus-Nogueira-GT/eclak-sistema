@@ -6,10 +6,14 @@ import {
   custosDoSnapshot,
   envioSchema,
   formaSchema,
+  itensComCotacaoSemFornecedor,
+  MSG_SEM_FORNECEDOR,
   MSG_SEM_ANTECIPACAO,
   resultadoDaVersao,
   rotuloForma,
+  type CotacaoLida,
   type CotacaoSnapshot,
+  type ItemLido,
   type ItemSnapshot,
   type Snapshot,
 } from "@/domain/aprovacoes";
@@ -198,5 +202,62 @@ describe("ajuste do Diretor por cotação", () => {
     expect(s).toEqual(simulado);
     expect(servidor).toMatchObject({ custo: cliente.custo.toString(), final: cliente.final.toString(), finalPct: cliente.finalPct, antes: cliente.antes.toString() });
     expect(s.itens[1].precificada.id).toBe(eur.id);
+  });
+});
+
+describe("itensComCotacaoSemFornecedor", () => {
+  const cl = (x: Partial<CotacaoLida> = {}): CotacaoLida => ({
+    id: "c",
+    fornecedorId: "f1",
+    fornecedor: "Fornecedor",
+    fornecedorExcluido: false,
+    moeda: "BRL",
+    valorOriginal: 100000n,
+    cambioComercial: null,
+    cambioAplicado: null,
+    cambioData: null,
+    valorBrl: 100000n,
+    comissaoPct: "0.000",
+    descontoAVistaPct: null,
+    tarifaFixa: 0n,
+    escolhida: true,
+    ...x,
+  });
+  const il = (servico: string, cotacoes: CotacaoLida[], x: Partial<ItemLido> = {}): ItemLido => ({
+    id: servico,
+    ordem: 1,
+    tipo: "Passeio",
+    cidade: null,
+    servico,
+    checkin: null,
+    checkout: null,
+    diarias: null,
+    automatico: false,
+    cotacoes,
+    ...x,
+  });
+
+  it("item automático sem fornecedor não conta", () => {
+    const taxa = il("Taxa de roteiro", [cl({ fornecedorId: null, fornecedor: null })], { tipo: "Taxa", automatico: true });
+    expect(itensComCotacaoSemFornecedor([taxa])).toEqual([]);
+  });
+
+  it("aéreo sem fornecedor conta", () => {
+    const aereo = il("GRU-FCO", [cl({ fornecedorId: null, fornecedor: null })], { tipo: "Aéreo" });
+    expect(itensComCotacaoSemFornecedor([aereo])).toEqual(["GRU-FCO"]);
+  });
+
+  it("fornecedor excluído conta, com o sufixo", () => {
+    const passeio = il("Coliseu", [cl({ fornecedorExcluido: true })]);
+    expect(itensComCotacaoSemFornecedor([passeio])).toEqual(["Coliseu (fornecedor excluído do cadastro)"]);
+  });
+
+  it("item sem cotação não conta; item com fornecedor não conta; ordem preservada", () => {
+    const itens = [il("Sem cotação", []), il("Ok", [cl()]), il("A", [cl(), cl({ fornecedorId: null })]), il("B", [cl({ fornecedorId: null })])];
+    expect(itensComCotacaoSemFornecedor(itens)).toEqual(["A", "B"]);
+  });
+
+  it("mensagem de recusa", () => {
+    expect(MSG_SEM_FORNECEDOR(["Passeio", "GRU-FCO"])).toBe("Escolha o fornecedor cadastrado das cotações de: Passeio, GRU-FCO.");
   });
 });

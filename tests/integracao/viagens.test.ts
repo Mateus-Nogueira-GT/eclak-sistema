@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq, isNull } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
+import { rotuloForma, type ResultadoVersao } from "@/domain/aprovacoes";
 import { REGRAS_INICIAIS } from "@/domain/regras";
 import { db } from "@/server/db/client";
-import { auditoria, cotacoes, itensViagem, versoesPrecificacao, viagens } from "@/server/db/schema";
+import { auditoria, cotacoes, fornecedores, itensViagem, usuarios, versoesPrecificacao, viagens } from "@/server/db/schema";
 import { salvarCliente, type ClienteEntrada } from "@/server/actions/clientes";
 import { salvarRegras } from "@/server/actions/regras";
+import { aprovarComAjuste, enviarParaAprovacao } from "@/server/actions/aprovacoes";
 import {
   alterarOrcamento,
   criarOrcamento,
@@ -19,8 +21,16 @@ import {
 } from "@/server/actions/viagens";
 import { obterCliente } from "@/server/queries/clientes";
 import { regrasVigentes } from "@/server/queries/regras";
-import { listarOrcamentos, obterPrecificacao, type CamadaEstrategica } from "@/server/queries/viagens";
+import {
+  consultoresDasViagens,
+  listarOrcamentos,
+  obterPrecificacao,
+  obterProposta,
+  type CamadaEstrategica,
+  type FichaPrecificacao,
+} from "@/server/queries/viagens";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
+import { fornecedorPadrao } from "../helpers/venda";
 
 const souza: ClienteEntrada = {
   tipo: "familia",
@@ -71,7 +81,8 @@ async function item(uid: string, viagemId: string, dados: Partial<ItemEntrada> =
 }
 
 async function cotacao(uid: string, itemId: string, dados: Record<string, unknown> = {}, cotacaoId?: string) {
-  const r = await comSessao(uid, () => salvarCotacao(itemId, { moeda: "BRL", valor: "1.000,00", ...dados }, cotacaoId));
+  const fornecedorId = dados.fornecedorId === undefined ? await fornecedorPadrao(uid) : dados.fornecedorId;
+  const r = await comSessao(uid, () => salvarCotacao(itemId, { moeda: "BRL", valor: "1.000,00", ...dados, fornecedorId } as never, cotacaoId));
   if (!r.ok) throw new Error(r.erro);
   return r.id;
 }
@@ -215,7 +226,8 @@ describe("itens e cotações", () => {
     const [editada] = await db.select().from(cotacoes).where(eq(cotacoes.id, c1));
     expect(editada).toMatchObject({ cambioAplicado: "6.1582", valorBrl: 615820n, comissaoPct: "4.000" });
     // editar sem informar a moeda é recusado e nada muda (não vira reais)
-    const semMoeda = await comSessao(u.id, () => salvarCotacao(i, { valor: "2.000,00" } as never, c1));
+    const fornPadrao = await fornecedorPadrao(u.id);
+    const semMoeda = await comSessao(u.id, () => salvarCotacao(i, { valor: "2.000,00", fornecedorId: fornPadrao } as never, c1));
     expect(semMoeda).toMatchObject({ ok: false, erro: "Escolha a moeda", campos: { moeda: "Escolha a moeda" } });
     const [intacta] = await db.select().from(cotacoes).where(eq(cotacoes.id, c1));
     expect(intacta).toEqual(editada);
@@ -223,6 +235,51 @@ describe("itens e cotações", () => {
     const c3 = await cotacao(u.id, i, { valor: "R$ 2.500,50" });
     const [brl] = await db.select().from(cotacoes).where(eq(cotacoes.id, c3));
     expect(brl).toMatchObject({ moeda: "BRL", valorOriginal: 250050n, valorBrl: 250050n, cambioComercial: null, cambioAplicado: null, cambioData: null });
+  });
+
+  it("fornecedor obrigatório e cadastrado; cotação antiga sem fornecedor ainda pode ser escolhida e removida", async () => {
+    const { u, clienteId, pessoas } = await cenario();
+    const { id } = await novoOrcamento(u.id, clienteId, pessoas);
+    const i = await item(u.id, id);
+    const MSG = "Escolha um fornecedor cadastrado";
+    const recusa = { ok: false, erro: MSG, campos: { fornecedorId: MSG } };
+    expect(await comSessao(u.id, () => salvarCotacao(i, { moeda: "BRL", valor: "1,00" } as never))).toEqual(recusa);
+    expect(await comSessao(u.id, () => salvarCotacao(i, { moeda: "BRL", valor: "1,00", fornecedorId: null } as never))).toEqual(recusa);
+    expect(await comSessao(u.id, () => salvarCotacao(i, { moeda: "BRL", valor: "1,00", fornecedorId: "" }))).toEqual(recusa);
+    expect(await comSessao(u.id, () => salvarCotacao(i, { moeda: "BRL", valor: "1,00", fornecedorId: "x" }))).toEqual(recusa);
+    expect(await db.select().from(cotacoes).where(eq(cotacoes.itemId, i))).toHaveLength(0);
+
+    // fornecedor excluído do cadastro: não encontrado
+    const f = await fornecedorPadrao(u.id);
+    await db.update(fornecedores).set({ excluidoEm: new Date() }).where(eq(fornecedores.id, f));
+    expect(await comSessao(u.id, () => salvarCotacao(i, { moeda: "BRL", valor: "1,00", fornecedorId: f }))).toEqual({
+      ok: false,
+      erro: "Fornecedor não encontrado",
+    });
+    expect(await db.select().from(cotacoes).where(eq(cotacoes.itemId, i))).toHaveLength(0);
+  });
+
+  it("cotação antiga sem fornecedor (legado): editar exige fornecedor; escolher e remover seguem valendo", async () => {
+    const { u, clienteId, pessoas } = await cenario();
+    const { id } = await novoOrcamento(u.id, clienteId, pessoas);
+    const i = await item(u.id, id);
+    const a = await cotacao(u.id, i, { valor: "100,00" });
+    const b = await cotacao(u.id, i, { valor: "120,00" });
+    await db.update(cotacoes).set({ fornecedorId: null }).where(eq(cotacoes.itemId, i));
+    const MSG = "Escolha um fornecedor cadastrado";
+    expect(await comSessao(u.id, () => salvarCotacao(i, { moeda: "BRL", valor: "90,00" } as never, a))).toEqual({
+      ok: false,
+      erro: MSG,
+      campos: { fornecedorId: MSG },
+    });
+    expect(await comSessao(u.id, () => salvarCotacao(i, { moeda: "BRL", valor: "90,00", fornecedorId: null } as never, a))).toMatchObject({ ok: false, erro: MSG });
+    const [intacta] = await db.select().from(cotacoes).where(eq(cotacoes.id, a));
+    expect(intacta).toMatchObject({ valorOriginal: 10000n, fornecedorId: null });
+    expect(await comSessao(u.id, () => escolherCotacao(b))).toEqual({ ok: true });
+    expect(await comSessao(u.id, () => removerCotacao(b))).toEqual({ ok: true });
+    // escolhendo o fornecedor, a edição passa
+    const fornPadrao = await fornecedorPadrao(u.id);
+    expect(await comSessao(u.id, () => salvarCotacao(i, { moeda: "BRL", valor: "90,00", fornecedorId: fornPadrao }, a))).toEqual({ ok: true, id: a });
   });
 
   it("validação de item e cotação", async () => {
@@ -239,10 +296,11 @@ describe("itens e cotações", () => {
       erro: "Orçamento não encontrado",
     });
     const i = await item(u.id, id);
+    const fornecedorId = await fornecedorPadrao(u.id);
     for (const valor of ["", "abc", "-5,00", "1,234"]) {
-      expect(await comSessao(u.id, () => salvarCotacao(i, { moeda: "BRL", valor }))).toMatchObject({ ok: false, erro: "Valor inválido" });
+      expect(await comSessao(u.id, () => salvarCotacao(i, { moeda: "BRL", valor, fornecedorId }))).toMatchObject({ ok: false, erro: "Valor inválido" });
     }
-    expect(await comSessao(u.id, () => salvarCotacao("00000000-0000-0000-0000-000000000000", { moeda: "BRL", valor: "1,00" }))).toEqual({
+    expect(await comSessao(u.id, () => salvarCotacao("00000000-0000-0000-0000-000000000000", { moeda: "BRL", valor: "1,00", fornecedorId }))).toEqual({
       ok: false,
       erro: "Item não encontrado",
     });
@@ -284,12 +342,14 @@ describe("itens e cotações", () => {
     expect(t).toMatchObject({ automatico: true, servico: "Taxa de roteiro" });
     const ct = await db.select().from(cotacoes).where(eq(cotacoes.itemId, t.id));
     expect(ct.map((x) => [x.moeda, x.valorBrl, x.escolhida])).toEqual([["BRL", 25000n, true]]);
+    expect(ct[0].fornecedorId).toBeNull(); // a taxa automática nasce sem fornecedor
     // continua uma só ao salvar mais
     await item(u.id, id, { servico: "Passeio 7" });
     expect(await taxa()).toHaveLength(1);
     expect(await comSessao(u.id, () => salvarItem(id, { tipo: "Outro", servico: "Mudar" }, t.id))).toEqual({ ok: false, erro: AUTOMATICA });
     expect(await comSessao(u.id, () => removerItem(t.id))).toEqual({ ok: false, erro: AUTOMATICA });
-    expect(await comSessao(u.id, () => salvarCotacao(t.id, { moeda: "BRL", valor: "1,00" }))).toEqual({ ok: false, erro: AUTOMATICA });
+    const fornPadrao = await fornecedorPadrao(u.id);
+    expect(await comSessao(u.id, () => salvarCotacao(t.id, { moeda: "BRL", valor: "1,00", fornecedorId: fornPadrao }))).toEqual({ ok: false, erro: AUTOMATICA });
     expect(await comSessao(u.id, () => removerCotacao(ct[0].id))).toEqual({ ok: false, erro: AUTOMATICA });
     // remove dois: fica com 5 → a taxa sai (exclusão lógica)
     expect(await comSessao(u.id, () => removerItem(ids[0]))).toEqual({ ok: true });
@@ -340,7 +400,8 @@ describe("itens e cotações", () => {
     expect(await comSessao(u.id, () => salvarItem(id, { tipo: "Passeio", servico: "Novo" }))).toEqual(recusa);
     expect(await comSessao(u.id, () => salvarItem(id, { tipo: "Passeio", servico: "Novo" }, i))).toEqual(recusa);
     expect(await comSessao(u.id, () => removerItem(i))).toEqual(recusa);
-    expect(await comSessao(u.id, () => salvarCotacao(i, { moeda: "BRL", valor: "1,00" }))).toEqual(recusa);
+    const fornPadrao = await fornecedorPadrao(u.id);
+    expect(await comSessao(u.id, () => salvarCotacao(i, { moeda: "BRL", valor: "1,00", fornecedorId: fornPadrao }))).toEqual(recusa);
     expect(await comSessao(u.id, () => removerCotacao(c))).toEqual(recusa);
     expect(await comSessao(u.id, () => escolherCotacao(c))).toEqual(recusa);
     const f = (await comSessao(u.id, () => obterPrecificacao(id)))!;
@@ -523,5 +584,212 @@ describe("precificação", () => {
     expect(await comSessao(u.id, () => obterPrecificacao("x"))).toBeNull();
     expect(await comSessao(u.id, () => obterPrecificacao("00000000-0000-0000-0000-000000000000"))).toBeNull();
     expect(REGRAS_INICIAIS.taxaRoteiro.minimoItens).toBe(6);
+  });
+});
+
+describe("lista de viagens: filtros", () => {
+  beforeEach(limparBanco);
+
+  async function dois() {
+    const a = await cenario();
+    const b = await cenario("consultor", { ...souza, titular: { nome: "Paula Lima" }, acompanhantes: [], telefone: "(66) 9 9222-3333" });
+    await db.update(usuarios).set({ nome: "Ana Consultora" }).where(eq(usuarios.id, a.u.id));
+    await db.update(usuarios).set({ nome: "Bruno Consultor" }).where(eq(usuarios.id, b.u.id));
+    return { a, b };
+  }
+  const ids = async (f?: Parameters<typeof listarOrcamentos>[0]) => {
+    const { u } = await cenario("diretor", { ...souza, titular: { nome: "Diretor Leitor" }, acompanhantes: [], telefone: "(66) 9 9333-4444" });
+    return (await comSessao(u.id, () => listarOrcamentos(f))).map((x) => x.id);
+  };
+
+  it("consultor, período por sobreposição, conciliadas e combinações", async () => {
+    const { a, b } = await dois();
+    const v1 = await novoOrcamento(a.u.id, a.clienteId, a.pessoas, { destino: "Paris", inicio: "2027-05-10", fim: "2027-05-20" });
+    const v2 = await novoOrcamento(a.u.id, a.clienteId, a.pessoas, { destino: "Roma", inicio: "2027-08-01", fim: "2027-08-10" });
+    const v3 = await novoOrcamento(b.u.id, b.clienteId, b.pessoas, { destino: "Paris", inicio: "2027-05-12", fim: "2027-05-15" });
+    await db.update(viagens).set({ status: "vendida", conciliadaEm: new Date() }).where(eq(viagens.id, v2.id));
+    const v4 = await novoOrcamento(a.u.id, a.clienteId, a.pessoas, { destino: "Lima", inicio: "2027-09-01", fim: "2027-09-05" });
+    await db.update(viagens).set({ status: "vendida" }).where(eq(viagens.id, v4.id));
+
+    const todos = await ids();
+    expect(todos.sort()).toEqual([v1.id, v2.id, v3.id, v4.id].sort());
+    expect((await ids({})).join()).toBe((await ids()).join());
+
+    expect((await ids({ consultorId: a.u.id })).sort()).toEqual([v1.id, v2.id, v4.id].sort());
+    expect(await ids({ consultorId: b.u.id })).toEqual([v3.id]);
+    expect((await ids({ consultorId: "nao-e-uuid" })).sort()).toEqual(todos.sort());
+
+    expect(await ids({ de: "2027-05-20", ate: "2027-05-20" })).toEqual([v1.id]);
+    expect((await ids({ de: "2027-05-20" })).sort()).toEqual([v1.id, v2.id, v4.id].sort());
+    expect(await ids({ de: "2027-05-21", ate: "2027-07-01" })).toEqual([]);
+    expect((await ids({ ate: "2027-05-10" })).sort()).toEqual([v1.id]);
+    expect(await ids({ ate: "2027-05-09" })).toEqual([]);
+    expect((await ids({ de: "2027-05-21" })).sort()).toEqual([v2.id, v4.id].sort());
+    // de > ate: ignora os dois
+    expect((await ids({ de: "2027-12-01", ate: "2027-01-01" })).sort()).toEqual(todos.sort());
+    // data inválida ignorada
+    expect((await ids({ de: "2027-02-31" })).sort()).toEqual(todos.sort());
+
+    const sem = await ids({ incluirConciliadas: false });
+    expect(sem).not.toContain(v2.id);
+    expect(sem).toContain(v4.id);
+    expect(sem).toHaveLength(3);
+    expect(await ids({ incluirConciliadas: false, busca: "Paris", consultorId: a.u.id, de: "2027-05-01", ate: "2027-05-31" })).toEqual([v1.id]);
+  });
+
+  it("consultoresDasViagens: distintos, inclui desativado, exclui quem não tem viagem, por nome", async () => {
+    const { a, b } = await dois();
+    const sem = await criarUsuarioTeste("consultor");
+    await db.update(usuarios).set({ nome: "Zeca Sem Viagem" }).where(eq(usuarios.id, sem.id));
+    await novoOrcamento(b.u.id, b.clienteId, b.pessoas);
+    await novoOrcamento(a.u.id, a.clienteId, a.pessoas);
+    await novoOrcamento(a.u.id, a.clienteId, a.pessoas);
+    await db.update(usuarios).set({ ativo: false }).where(eq(usuarios.id, b.u.id));
+    const r = await comSessao(a.u.id, () => consultoresDasViagens());
+    expect(r).toEqual([
+      { id: a.u.id, nome: "Ana Consultora" },
+      { id: b.u.id, nome: "Bruno Consultor" },
+    ]);
+  });
+});
+
+describe("três números", () => {
+  beforeEach(limparBanco);
+
+  const CHAVES_REFERENCIA = ["forma", "numeroVersao", "opcoes", "origem", "porPessoa", "precoCliente", "precoPacote", "taxaServico"];
+  // Chaves estratégicas que a ficha nunca entrega a consultor e operacional, em nenhum nível.
+  const PROIBIDAS = ["margemLiquida", "margemLiquidaPct", "imposto", "taxaPct", "taxas", "compensacao", "custo", "custoAVista", "final", "finalPct"];
+
+  /** Consultor e operacional: sem camada estratégica, sem margem da versão, sem chave proibida em nenhum nível. */
+  function semEstrategico(ficha: FichaPrecificacao) {
+    expect("estrategico" in ficha).toBe(false);
+    expect("margemDaVersao" in ficha).toBe(false);
+    const k = chaves(ficha);
+    for (const proibida of PROIBIDAS) expect(k.has(proibida), proibida).toBe(false);
+    expect(Object.keys(ficha.referencia!).sort()).toEqual(CHAVES_REFERENCIA);
+  }
+
+  async function viagemCotada() {
+    const { u, clienteId, pessoas } = await cenario();
+    const op = await criarUsuarioTeste("operacional");
+    const d = await criarUsuarioTeste("diretor");
+    const { id } = await novoOrcamento(u.id, clienteId, pessoas);
+    const hotel = await item(u.id, id, { tipo: "Hotelaria", servico: "Palazzo Barocci", cidade: "Roma", diarias: 3 });
+    await cotacao(u.id, hotel, { valor: "3.106,00", comissao: "4", descontoAVista: "4" });
+    await cotacao(u.id, hotel, { valor: "3.300,00" });
+    const passeio = await item(u.id, id, { servico: "Coliseu" });
+    await cotacao(u.id, passeio, { valor: "500,00" });
+    return { u, op, d, id, passeio };
+  }
+
+  it("em edição: preço do pacote, taxa de serviço e as 4 formas da proposta, do cálculo atual; nada estratégico", async () => {
+    const { u, op, d, id } = await viagemCotada();
+    const diretor = (await comSessao(d.id, () => obterPrecificacao(id)))!;
+    const e = diretor.estrategico as CamadaEstrategica;
+    const ref = e.precificacao.porForma[2];
+    expect("margemDaVersao" in diretor).toBe(false);
+
+    for (const quem of [u.id, op.id]) {
+      const ficha = (await comSessao(quem, () => obterPrecificacao(id)))!;
+      semEstrategico(ficha);
+      const r = ficha.referencia!;
+      expect(r).toMatchObject({
+        forma: "Crédito 2x a 6x (referência)",
+        precoCliente: ref.precoCliente.toString(),
+        precoPacote: ref.preco.toString(),
+        taxaServico: (19n * 15000n).toString(),
+        origem: "calculo",
+        numeroVersao: null,
+      });
+      expect(r.taxaServico).toBe(ref.taxaServico.toString());
+      expect(r.opcoes).toHaveLength(4);
+      for (const o of r.opcoes) expect(Object.keys(o).sort()).toEqual(["porPessoa", "precoCliente", "precoPacote", "rotulo"]);
+      expect(r.opcoes.map((o) => o.rotulo)).toEqual([
+        "Pix / cartão direto no fornecedor",
+        "Crédito 1x",
+        "Crédito 2x a 6x (referência)",
+        "Crédito 7x a 10x",
+      ]);
+      expect(r.opcoes.some((o) => o.rotulo.includes("antecipação"))).toBe(false);
+      const formas = [0, 1, 2, 3].map((i) => e.precificacao.porForma[i]);
+      expect(r.opcoes.map((o) => [o.precoPacote, o.precoCliente, o.porPessoa])).toEqual(
+        formas.map((f) => [f.preco.toString(), f.precoCliente.toString(), ((f.precoCliente + 1n) / 2n).toString()]),
+      );
+    }
+  });
+
+  it("enviada e aprovada com preço do Diretor: os números da versão, iguais aos da proposta; margem da versão só para a gestão", async () => {
+    const { u, op, d, id, passeio } = await viagemCotada();
+    const formula = ((await comSessao(d.id, () => obterPrecificacao(id)))!.estrategico as CamadaEstrategica).precificacao.porForma[2].preco;
+    // Diretor envia com preço informado e forma fora da referência: difere do cálculo atual.
+    const env = await comSessao(d.id, () => enviarParaAprovacao(id, { forma: { tipo: "boleto", parcelas: 4 }, preco: "50.000,00", alteracao: "" }));
+    if (!env.ok) throw new Error(env.erro);
+    const [v1] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, env.id));
+    const r1 = v1.resultado as ResultadoVersao;
+    for (const quem of [u.id, op.id]) {
+      const ficha = (await comSessao(quem, () => obterPrecificacao(id)))!;
+      expect(ficha.status).toBe("aguardando_aprovacao");
+      semEstrategico(ficha);
+      expect(ficha.referencia).toEqual({
+        forma: rotuloForma({ tipo: "boleto", parcelas: 4 }),
+        precoCliente: r1.precoCliente,
+        porPessoa: r1.porPessoa,
+        precoPacote: "5000000",
+        taxaServico: r1.taxaServico,
+        opcoes: [],
+        origem: "versao",
+        numeroVersao: 1,
+      });
+    }
+    const dAguardando = (await comSessao(d.id, () => obterPrecificacao(id)))!;
+    expect(dAguardando.margemDaVersao).toEqual({ final: r1.final, finalPct: r1.finalPct });
+
+    // Aprovada com ajuste: nova versão (V2) com preço do Diretor, diferente da fórmula.
+    const aj = await comSessao(d.id, () => aprovarComAjuste(env.id, { preco: "7.000,01", forma: { tipo: "credito", parcelas: 6 } }));
+    if (!aj.ok) throw new Error(aj.erro);
+    const [v2] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, aj.id));
+    const r2 = v2.resultado as ResultadoVersao;
+    expect(v2.preco).toBe(700001n);
+    expect(v2.preco).not.toBe(formula);
+    const p = await comSessao(u.id, () => obterProposta(id));
+    if (!p.ok) throw new Error(p.erro);
+    for (const quem of [u.id, op.id]) {
+      const ficha = (await comSessao(quem, () => obterPrecificacao(id)))!;
+      expect(ficha.status).toBe("aprovado");
+      semEstrategico(ficha);
+      expect(ficha.referencia).toEqual({
+        forma: p.proposta.forma,
+        precoCliente: p.proposta.total.toString(),
+        porPessoa: p.proposta.porPessoa.toString(),
+        precoPacote: "700001",
+        taxaServico: p.proposta.taxaServico.toString(),
+        opcoes: [],
+        origem: "versao",
+        numeroVersao: 2,
+      });
+    }
+    const dAprovado = (await comSessao(d.id, () => obterPrecificacao(id)))!;
+    expect(dAprovado.margemDaVersao).toEqual({ final: r2.final, finalPct: r2.finalPct });
+    expect(dAprovado.margemDaVersao!.finalPct).not.toBe(r1.finalPct);
+
+    // Versão antiga, sem os valores ao cliente gravados: a ficha recalcula como a proposta.
+    const antigo: ResultadoVersao = { ...r2 };
+    delete antigo.taxaServico;
+    delete antigo.precoCliente;
+    delete antigo.porPessoa;
+    await db.update(versoesPrecificacao).set({ resultado: antigo }).where(eq(versoesPrecificacao.id, v2.id));
+    const pAntiga = await comSessao(u.id, () => obterProposta(id));
+    if (!pAntiga.ok) throw new Error(pAntiga.erro);
+    expect(pAntiga.proposta).toEqual(p.proposta);
+    const fAntiga = (await comSessao(u.id, () => obterPrecificacao(id)))!;
+    expect(fAntiga.referencia).toMatchObject({ precoCliente: p.proposta.total.toString(), porPessoa: p.proposta.porPessoa.toString(), taxaServico: p.proposta.taxaServico.toString() });
+
+    // Editada depois da aprovação: volta ao cálculo atual.
+    await item(u.id, id, { servico: "Coliseu noturno" }, passeio);
+    const editada = (await comSessao(u.id, () => obterPrecificacao(id)))!;
+    expect(editada.status).toBe("em_edicao");
+    expect(editada.referencia).toMatchObject({ origem: "calculo", numeroVersao: null });
+    expect(editada.referencia!.opcoes).toHaveLength(4);
+    expect("margemDaVersao" in (await comSessao(d.id, () => obterPrecificacao(id)))!).toBe(false);
   });
 });

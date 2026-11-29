@@ -153,11 +153,8 @@ const percentual = <T extends string | null>(vazio: T) =>
 
 /** Cotação. Não há campo de câmbio: o servidor usa o dos Parâmetros vigentes. */
 export const cotacaoSchema = z.strictObject({
-  fornecedorId: z
-    .string({ error: "Fornecedor não encontrado" })
-    .regex(UUID, "Fornecedor não encontrado")
-    .nullish()
-    .transform((v) => v ?? null),
+  /** Obrigatório: a cotação sempre nasce com um fornecedor cadastrado (a taxa automática é criada pelo servidor). */
+  fornecedorId: z.string({ error: "Escolha um fornecedor cadastrado" }).regex(UUID, "Escolha um fornecedor cadastrado"),
   /** Obrigatória (também na edição): sem ela o valor seria lido em reais e o câmbio se perderia. */
   moeda: z.enum(MOEDAS, { error: "Escolha a moeda" }),
   valor: dinheiro(false),
