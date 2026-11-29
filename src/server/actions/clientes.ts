@@ -7,6 +7,7 @@ import { clienteSchema, MSG_PESSOA_ALHEIA } from "@/domain/clientes-entrada";
 import type { Filial } from "@/domain/perfis";
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
+import { agregado } from "@/server/clientes/agregado";
 import { db } from "@/server/db/client";
 import { clientes, pessoas } from "@/server/db/schema";
 
@@ -49,25 +50,6 @@ const LOCK_CPF = 727_001;
 
 type ClienteLinha = typeof clientes.$inferSelect;
 type PessoaLinha = typeof pessoas.$inferSelect;
-
-/** Agregado auditado: cliente (sem id/datas de controle) + pessoas ativas (com id). */
-function agregado(c: ClienteLinha, ps: PessoaLinha[]) {
-  const omitidos = new Set(["id", "criadoEm", "atualizadoEm"]);
-  return {
-    ...Object.fromEntries(Object.entries(c).filter(([k]) => !omitidos.has(k))),
-    pessoas: ps.map((p) => ({
-      id: p.id,
-      ordem: p.ordem,
-      titular: p.titular,
-      nome: p.nome,
-      parentesco: p.parentesco,
-      nascimento: p.nascimento,
-      cpf: p.cpf,
-      passaporte: p.passaporte,
-      validadePassaporte: p.validadePassaporte,
-    })),
-  };
-}
 
 /** Pessoas ativas (não removidas) do cliente, na ordem. */
 const ativasDe = (clienteId: string) => and(eq(pessoas.clienteId, clienteId), isNull(pessoas.removidoEm));
