@@ -94,6 +94,11 @@ export function FormularioCliente({
   function salvar() {
     setMsg(null);
     setConflito(false);
+    if (v.tipo === "") {
+      setErros({ tipo: "Escolha o tipo" });
+      setMsg("Corrija os campos indicados");
+      return;
+    }
     iniciar(async () => {
       const r = await salvarCliente(paraEntrada(v), id, atualizadoEm);
       if (r.ok) {

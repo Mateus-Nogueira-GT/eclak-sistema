@@ -13,6 +13,8 @@ type EmUso = Extract<Resposta, { telefoneEmUso: unknown }>["telefoneEmUso"][numb
 
 type Acompanhante = { chave: string; nome: string };
 
+const MSG_CAMPOS = "Corrija os campos indicados";
+
 let proximaChave = 0;
 const novaChave = () => `acomp-${++proximaChave}`;
 
@@ -74,7 +76,7 @@ export function FormularioViagemClienteNovo({ filial: filialInicial, nome: nomeI
         setEmUso(null);
         const campos = "campos" in r && r.campos ? r.campos : {};
         setErros(campos);
-        setMsg(Object.keys(campos).length > 0 ? "Corrija os campos indicados" : r.erro);
+        setMsg(Object.keys(campos).length > 0 ? MSG_CAMPOS : r.erro);
       }
     });
   }
@@ -90,13 +92,15 @@ export function FormularioViagemClienteNovo({ filial: filialInicial, nome: nomeI
 
   const marca = (k: string) => (erros[k] ? "!border-ouro bg-ouro/15" : "");
   const erro = (k: string) => (erros[k] ? <span className="mt-1 block text-[12px] text-texto">{erros[k]}</span> : null);
+  // "Corrija os campos indicados" some quando o último campo marcado é corrigido.
+  const aviso = msg === MSG_CAMPOS && Object.keys(erros).length === 0 ? null : msg;
   const umaPalavra = nome.trim() !== "" && nome.trim().split(/\s+/).length === 1;
 
   return (
     <div className="space-y-5">
-      {msg && (
+      {aviso && (
         <div role="alert" className="rounded-[5px] border border-ouro bg-ouro/15 px-4 py-3 text-[14px] text-texto">
-          {msg}
+          {aviso}
         </div>
       )}
 

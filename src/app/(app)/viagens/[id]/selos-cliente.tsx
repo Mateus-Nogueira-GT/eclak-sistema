@@ -1,5 +1,5 @@
 import { Badge, BotaoLink } from "@/components/ui";
-import { temFaltas, textoDasFaltas } from "@/domain/clientes";
+import { faltasComNomes, temFaltas } from "@/domain/clientes";
 import type { cadastroDaViagem } from "@/server/queries/viagens";
 
 type Cadastro = NonNullable<Awaited<ReturnType<typeof cadastroDaViagem>>>;
@@ -11,7 +11,8 @@ type Cadastro = NonNullable<Awaited<ReturnType<typeof cadastroDaViagem>>>;
  */
 export function SelosDoCliente({ cadastro, criada }: { cadastro: Cadastro | null; criada: string | null }) {
   if (!cadastro) return null;
-  const faltas = cadastro.faltas && temFaltas(cadastro.faltas) ? textoDasFaltas(cadastro.faltas) : null;
+  const comNomes = cadastro.faltas && temFaltas(cadastro.faltas) ? faltasComNomes(cadastro.faltas) : null;
+  const faltas = comNomes ? comNomes.charAt(0).toUpperCase() + comNomes.slice(1) : null;
   if (!cadastro.preCadastro && !faltas) return null;
   const ficha = `/clientes/${cadastro.clienteId}`;
   return (
