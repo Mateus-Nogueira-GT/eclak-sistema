@@ -2,6 +2,8 @@ import "server-only";
 import { and, asc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import {
   alertasDoCliente,
+  faltasComNomes,
+  textoDasFaltas,
   type ViagemAlerta,
   formatarCodigoCliente,
   formatarCpf,
@@ -11,8 +13,10 @@ import {
   type TipoCliente,
 } from "@/domain/clientes";
 import type { Filial } from "@/domain/perfis";
+import { formatarCodigoViagem } from "@/domain/viagens";
 import { ehUuid } from "@/server/acesso";
 import { exigirPerfil } from "@/server/auth";
+import { viagensComFaltas } from "@/server/clientes/faltas";
 import { db } from "@/server/db/client";
 import { clientes, pessoas, viagemPassageiros, viagens } from "@/server/db/schema";
 
@@ -45,6 +49,12 @@ export type ClienteFicha = {
   pessoas: PessoaFicha[];
   alertas: AlertaCliente[];
   excluidoEm: string | null;
+  /** Tipo e filial ainda no padrão do atalho "Cliente novo": ninguém revisou o cadastro. */
+  preCadastro: boolean;
+  /** Viagens vendidas não conciliadas com dados para faturar faltando (a mesma leitura de `salvarCliente`). */
+  faltasPorViagem: { viagemId: string; viagem: string; texto: string; comNomes: string }[];
+  /** Pessoas ativas que não são passageiras de uma viagem vendida do cliente que ainda não terminou. */
+  foraDaViagem: { pessoa: string; viagem: string }[];
 };
 
 export type ClienteLista = {
@@ -58,6 +68,7 @@ export type ClienteLista = {
   telefone: string;
   email: string | null;
   alertas: AlertaCliente[];
+  preCadastro: boolean;
 };
 
 /** Escapa curingas do LIKE para a busca ser literal. */
@@ -109,7 +120,7 @@ const CODIGO = /^\s*ECL-?\s*(\d{1,6})\s*$/i;
  * não contam. Exige login.
  */
 export async function listarClientes(
-  filtro: { busca?: string; tipo?: TipoCliente; aviso?: "documentos" | "aniversario" } = {},
+  filtro: { busca?: string; tipo?: TipoCliente; aviso?: "documentos" | "aniversario" | "pre_cadastro" } = {},
 ): Promise<ClienteLista[]> {
   await exigirPerfil();
   const condicoes = [isNull(clientes.excluidoEm)];
@@ -133,6 +144,7 @@ export async function listarClientes(
     condicoes.push(sql`(${sql.join(partes, sql` or `)})`);
   }
   if (filtro.tipo) condicoes.push(eq(clientes.tipo, filtro.tipo));
+  if (filtro.aviso === "pre_cadastro") condicoes.push(eq(clientes.preCadastro, true));
 
   const linhas = await db
     .select()
@@ -160,6 +172,7 @@ export async function listarClientes(
       telefone: formatarTelefone(c.telefone),
       email: c.email,
       alertas,
+      preCadastro: c.preCadastro,
     });
   }
   return lista;
@@ -199,5 +212,37 @@ export async function obterCliente(id: string): Promise<ClienteFicha | null> {
     })),
     alertas: alertasDoCliente({ tipo: c.tipo, pessoas: ps }, hoje, (await viagensParaAlerta([c.id], hoje)).get(c.id)),
     excluidoEm: c.excluidoEm ? c.excluidoEm.toISOString() : null,
+    preCadastro: c.preCadastro,
+    faltasPorViagem: (await viagensComFaltas(db, c.id)).map((v) => ({
+      viagemId: v.viagemId,
+      viagem: v.viagem,
+      texto: textoDasFaltas(v.faltas) ?? "",
+      comNomes: faltasComNomes(v.faltas) ?? "",
+    })),
+    foraDaViagem: await foraDaViagem(c.id, c.codigo, ps, hoje),
   };
+}
+
+/** Uma linha por pessoa ativa e viagem `vendida` (não excluída, `fim >= hoje`) em que ela não é passageira. */
+async function foraDaViagem(
+  clienteId: string,
+  codigoCliente: number,
+  ativas: { id: string; nome: string }[],
+  hoje: string,
+): Promise<{ pessoa: string; viagem: string }[]> {
+  const vs = await db
+    .select({ id: viagens.id, seq: viagens.seq })
+    .from(viagens)
+    .where(and(eq(viagens.clienteId, clienteId), eq(viagens.status, "vendida"), gte(viagens.fim, hoje), isNull(viagens.excluidoEm)))
+    .orderBy(asc(viagens.inicio), asc(viagens.seq));
+  if (vs.length === 0) return [];
+  const pax = await db
+    .select({ viagemId: viagemPassageiros.viagemId, pessoaId: viagemPassageiros.pessoaId })
+    .from(viagemPassageiros)
+    .where(inArray(viagemPassageiros.viagemId, vs.map((v) => v.id)));
+  return vs.flatMap((v) => {
+    const naViagem = new Set(pax.filter((p) => p.viagemId === v.id).map((p) => p.pessoaId));
+    const viagem = formatarCodigoViagem(codigoCliente, v.seq);
+    return ativas.filter((p) => !naViagem.has(p.id)).map((p) => ({ pessoa: p.nome, viagem }));
+  });
 }

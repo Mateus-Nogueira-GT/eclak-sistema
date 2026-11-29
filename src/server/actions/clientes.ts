@@ -2,12 +2,13 @@
 
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { formatarCodigoCliente, hojeEmCuiaba, nomeDoGrupo, type TipoCliente } from "@/domain/clientes";
+import { formatarCodigoCliente, hojeEmCuiaba, nomeDoGrupo, textoDasFaltas, type TipoCliente } from "@/domain/clientes";
 import { clienteSchema, MSG_PESSOA_ALHEIA } from "@/domain/clientes-entrada";
 import type { Filial } from "@/domain/perfis";
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { agregado } from "@/server/clientes/agregado";
+import { viagensComFaltas } from "@/server/clientes/faltas";
 import { db } from "@/server/db/client";
 import { clientes, pessoas } from "@/server/db/schema";
 
@@ -48,6 +49,9 @@ const CONCORRENCIA: Falha = {
 /** Chave fixa do advisory lock que serializa a checagem de CPF entre transações. */
 const LOCK_CPF = 727_001;
 
+/** Cliente gravado; `faltasPorViagem`: viagens vendidas não conciliadas com dados para faturar faltando. */
+export type ClienteSalvo = { ok: true; id: string; codigo: string; faltasPorViagem: { viagem: string; texto: string }[] };
+
 type ClienteLinha = typeof clientes.$inferSelect;
 type PessoaLinha = typeof pessoas.$inferSelect;
 
@@ -73,7 +77,7 @@ export async function salvarCliente(
   dados: ClienteEntrada,
   id?: string,
   atualizadoEmEsperado?: string,
-): Promise<{ ok: true; id: string; codigo: string } | Falha> {
+): Promise<ClienteSalvo | Falha> {
   return comPerfil([], (usuario) => salvar(usuario.id, dados, id, atualizadoEmEsperado));
 }
 
@@ -82,7 +86,7 @@ async function salvar(
   dados: ClienteEntrada,
   id?: string,
   atualizadoEmEsperado?: string,
-): Promise<{ ok: true; id: string; codigo: string } | Falha> {
+): Promise<ClienteSalvo | Falha> {
   const p = clienteSchema().safeParse(dados);
   if (!p.success) {
     const issue = p.error.issues[0];
@@ -133,6 +137,7 @@ async function salvar(
       await tx.execute(sql`select pg_advisory_xact_lock(${LOCK_CPF})`);
 
       let antes: ReturnType<typeof agregado> | null = null;
+      let eraPreCadastro = false;
       let psAntes: PessoaLinha[] = [];
       if (id !== undefined) {
         const [atual] = await tx
@@ -148,6 +153,7 @@ async function salvar(
         const doCliente = new Set(psAntes.map((x) => x.id));
         if (idsInformados.some((x) => !doCliente.has(x))) return PESSOA_ALHEIA;
         antes = agregado(atual, psAntes);
+        eraPreCadastro = atual.preCadastro;
       }
 
       // CPF já usado por outra pessoa ativa de outro cliente não excluído.
@@ -183,7 +189,8 @@ async function salvar(
       } else {
         [linha] = await tx
           .update(clientes)
-          .set({ ...campos, atualizadoEm: agora })
+          // Salvar o formulário completo encerra o pré-cadastro (nunca o reabre).
+          .set({ ...campos, ...(eraPreCadastro ? { preCadastro: false } : {}), atualizadoEm: agora })
           .where(eq(clientes.id, id))
           .returning();
         clienteId = id;
@@ -222,7 +229,8 @@ async function salvar(
 
   revalidatePath("/clientes");
   revalidatePath(`/clientes/${r.id}`);
-  return { ok: true, id: r.id, codigo: formatarCodigoCliente(r.codigo) };
+  const faltasPorViagem = (await viagensComFaltas(db, r.id)).map((v) => ({ viagem: v.viagem, texto: textoDasFaltas(v.faltas) ?? "" }));
+  return { ok: true, id: r.id, codigo: formatarCodigoCliente(r.codigo), faltasPorViagem };
 }
 
 /** Exclusão lógica. Só o Diretor. */
