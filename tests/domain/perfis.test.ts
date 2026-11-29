@@ -88,4 +88,13 @@ describe("perfis", () => {
     expect(podeAcessar("fin_operacional", "/financeiro/relatorios")).toBe(true);
     expect(podeAcessar("consultor", "/financeiro/relatorios")).toBe(false);
   });
+  it("tela inicial por perfil", () => {
+    expect(ROTAS_POR_PERFIL.consultor[0]).toBe("/viagens");
+    expect(ROTAS_POR_PERFIL.operacional[0]).toBe("/viagens");
+    expect(ROTAS_POR_PERFIL.fin_operacional[0]).toBe("/financeiro/lancamentos");
+    expect(ROTAS_POR_PERFIL.diretor[0]).toBe("/visao-geral");
+    expect(ROTAS_POR_PERFIL.fin_estrategico[0]).toBe("/visao-geral");
+    expect(podeAcessar("fin_operacional", "/financeiro/caixa")).toBe(true);
+    expect(podeAcessar("fin_operacional", "/clientes")).toBe(true);
+  });
 });
