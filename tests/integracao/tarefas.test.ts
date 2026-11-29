@@ -5,7 +5,7 @@ vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSup
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { somarDias } from "@/domain/venda";
 import { db } from "@/server/db/client";
-import { auditoria, tarefas } from "@/server/db/schema";
+import { auditoria, tarefas, viagens } from "@/server/db/schema";
 import { salvarCliente } from "@/server/actions/clientes";
 import { criarOrcamento } from "@/server/actions/viagens";
 import { obterCliente } from "@/server/queries/clientes";
@@ -282,9 +282,14 @@ describe("filtro por viagem", () => {
     expect(Object.keys(lista[0]).sort()).toEqual(["cliente", "codigo", "destino", "id", "inicio"]);
     expect(lista[0]).toMatchObject({ destino: "Itália", inicio: "2027-08-14" });
     expect(lista[0].codigo).toMatch(/^ECL-\d{4}-01$/);
+    // segunda viagem vendida com tarefas, início anterior: vem depois (inicio desc)
+    const antiga = await vendida();
+    await db.update(viagens).set({ inicio: "2027-01-10" }).where(eq(viagens.id, antiga.viagemId));
+    const duas = await comSessao(f.u.id, () => viagensComTarefas());
+    expect(duas.map((v) => v.id)).toEqual([f.viagemId, antiga.viagemId]);
     // vendida sem tarefa (todas excluídas) sai da lista
     await db.update(tarefas).set({ excluidoEm: new Date() }).where(eq(tarefas.viagemId, f.viagemId));
-    expect(await comSessao(f.u.id, () => viagensComTarefas())).toEqual([]);
+    expect((await comSessao(f.u.id, () => viagensComTarefas())).map((v) => v.id)).toEqual([antiga.viagemId]);
   });
 });
 
