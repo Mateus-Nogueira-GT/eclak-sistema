@@ -4,12 +4,12 @@ import { useState, type ReactNode } from "react";
 import { Badge, Botao, Card, CardHeader, Eyebrow } from "@/components/ui";
 import { Grade } from "@/components/kit";
 import { formatarPercentual, formatarReais } from "@/domain/dinheiro";
-import { FORMAS_SIMULADOR } from "@/domain/precificacao";
+import { FORMAS_SIMULADOR, menoresCustosLiquidos } from "@/domain/precificacao";
 import { escolherCotacao } from "@/server/actions/viagens";
 import type { FichaPrecificacao, ItemFicha } from "@/server/queries/viagens";
 import { formatarMoeda, pct1 } from "../formatos";
 import { useAcao } from "./acao";
-import { custosDaCotacao, estrategicoOk } from "./vendas";
+import { calcDaCotacao, custosDaCotacao, estrategicoOk, NomeFornecedor } from "./vendas";
 
 type Est = NonNullable<ReturnType<typeof estrategicoOk>>;
 const formas = FORMAS_SIMULADOR.map((f) => f.rotulo);
@@ -31,62 +31,98 @@ function indicePior(item: ItemFicha): number {
   return pior;
 }
 
-export function Comparacao({ ficha, editavel }: { ficha: FichaPrecificacao; editavel: boolean }) {
+const SUBTITULO_GESTAO = "Várias cotações para o mesmo item. O preço usa o pior custo; a escolhida define o custo esperado.";
+const SUBTITULO_CONSULTOR = "Várias cotações para o mesmo item. Escolha a que vai ser contratada.";
+
+function Dado({ rotulo, ajuda, children, className = "" }: { rotulo: string; ajuda?: string; children: ReactNode; className?: string }) {
+  return (
+    <div className={className}>
+      <dt className="text-[11px] font-bold uppercase tracking-[0.06em] text-cinza" title={ajuda}>{rotulo}</dt>
+      <dd className="num mt-0.5 text-[14px] text-texto">{children}</dd>
+      {ajuda && <p className="mt-0.5 text-[11.5px] text-cinza">{ajuda}</p>}
+    </div>
+  );
+}
+
+export function Comparacao({ ficha, editavel, fornecedores }: { ficha: FichaPrecificacao; editavel: boolean; fornecedores: { id: string; cidade: string | null }[] }) {
   const est = estrategicoOk(ficha);
+  const gestao = Boolean(ficha.estrategico);
   const a = useAcao();
   const itens = ficha.itens.filter((i) => !i.automatico && i.cotacoes.length > 0);
   const precificados = new Map(est?.precificacao.itens.map((x) => [x.id, x]) ?? []);
-  const rows: ReactNode[][] = [];
-  const destaque: boolean[] = [];
-  for (const i of itens) {
-    const pior = indicePior(i);
-    const custos = i.cotacoes.map((c) => custosDaCotacao(i, c)?.liquido ?? 0n);
-    const melhor = custos.reduce((m, c, k) => (c < custos[m] ? k : m), 0);
-    i.cotacoes.forEach((c, k) => {
-      const cu = est ? custosDaCotacao(i, c) : null;
-      const x = precificados.get(i.id);
-      const situacao = i.cotacoes.length === 1 ? "Única" : k === pior ? "Pior custo" : k === melhor ? "Melhor custo" : "Intermediária";
-      const escolha = c.escolhida ? (
-        <Badge key="e" tom="grafite">Escolhida</Badge>
-      ) : editavel ? (
-        <Botao key="b" variante="fantasma" className="!px-2 !py-1 !text-[12.5px]" disabled={a.pendente} onClick={() => a.executar(() => escolherCotacao(c.id))}>Escolher</Botao>
-      ) : (
-        ""
-      );
-      rows.push([
-        k === 0 ? <b key="h" className="font-semibold">{i.servico}</b> : "",
-        c.fornecedor?.nome ?? "A informar",
-        formatarMoeda(c.valorOriginal, c.moeda),
-        formatarPercentual(c.comissaoPct),
-        ...(est
-          ? [
-              cu ? reais(cu.liquido) : "",
-              cu ? reais(cu.avista) : "",
-              k === pior && x ? reais(x.venda) : "",
-              k === pior && x ? reais(x.valorFinal) : "",
-              <Badge key="s" tom={situacao === "Melhor custo" ? "agua" : situacao === "Pior custo" ? "ouro" : "cinza"}>{situacao}</Badge>,
-              escolha,
-            ]
-          : [escolha]),
-      ]);
-      destaque.push(false);
-    });
-  }
+  const cidadeDe = new Map(fornecedores.map((f) => [f.id, f.cidade]));
   return (
     <Card>
-      <CardHeader eyebrow="Várias cotações para o mesmo item. O preço usa o pior custo; a escolhida define o custo esperado." title="Comparação de fornecedores" />
+      <CardHeader eyebrow={gestao ? SUBTITULO_GESTAO : SUBTITULO_CONSULTOR} title="Comparação de fornecedores" />
       {a.erro && <p role="alert" className="mx-6 mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13px] text-texto">{a.erro}</p>}
-      {rows.length === 0 ? (
+      {itens.length === 0 ? (
         <p className="px-6 pb-5 pt-3 text-[14px] text-cinza">Nenhum item cotado ainda.</p>
       ) : (
-        <Grade
-          className="mt-3"
-          estrategicoDe={est ? 4 : undefined}
-          right={est ? [2, 3, 4, 5, 6, 7] : [2, 3]}
-          head={["Item", "Fornecedor", "Valor forn.", "Comissão", ...(est ? ["Custo líquido", "Custo à vista", "Venda", "Preço do item", "Situação", "Escolha"] : ["Escolha"])]}
-          rows={rows}
-          destaque={(i) => destaque[i]}
-        />
+        <div className="space-y-6 px-6 pb-5 pt-4">
+          {itens.map((i) => {
+            let menores = new Set<string>();
+            try {
+              menores = menoresCustosLiquidos(i.cotacoes.map((c) => ({ id: c.id, item: calcDaCotacao(i, c) })));
+            } catch {
+              menores = new Set();
+            }
+            const x = precificados.get(i.id);
+            const base = gestao && x ? i.cotacoes[indicePior(i)] : null;
+            return (
+              <section key={i.id} aria-label={i.servico}>
+                <h3 className="mb-2 text-[14px] font-bold text-texto">{i.servico}</h3>
+                <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))" }}>
+                  {i.cotacoes.map((c) => {
+                    const cu = custosDaCotacao(i, c);
+                    const menor = menores.has(c.id);
+                    const ehBase = base?.id === c.id;
+                    const cidade = c.fornecedor ? cidadeDe.get(c.fornecedor.id) : null;
+                    return (
+                      <article key={c.id} className={`flex flex-col rounded-[6px] bg-white p-4 ${menor ? "border-2 border-terracota" : "border border-linha"}`}>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[14px] font-bold text-texto"><NomeFornecedor nome={c.fornecedor?.nome} /></p>
+                            {cidade && <p className="text-[12.5px] text-cinza">{cidade}</p>}
+                          </div>
+                          {menor && <span className="shrink-0 text-[11px] font-bold uppercase tracking-[0.06em] text-terracota">Menor custo</span>}
+                        </div>
+                        {ehBase && (
+                          <p className="mt-1 inline-flex items-center gap-1.5 text-[12px] text-texto">
+                            <span aria-hidden className="inline-block h-2 w-2 rounded-full bg-ouro" />
+                            Base do preço
+                          </p>
+                        )}
+                        <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2">
+                          <Dado rotulo="Valor na moeda">{formatarMoeda(c.valorOriginal, c.moeda)}</Dado>
+                          <Dado rotulo="Valor em reais">{reais(c.valorBrl)}</Dado>
+                          <Dado rotulo="Comissão">{formatarPercentual(c.comissaoPct)}</Dado>
+                          <Dado rotulo="Desconto à vista">{c.descontoAVistaPct ? formatarPercentual(c.descontoAVistaPct) : ""}</Dado>
+                          <Dado rotulo="Custo líquido" ajuda="Valor em reais menos a comissão.">
+                            <span className={`text-[16px] font-bold ${menor ? "text-terracota" : "text-verde"}`}>{cu ? reais(cu.liquido) : ""}</span>
+                          </Dado>
+                          <Dado rotulo="Custo à vista" ajuda="Se a ECLAK pagar à vista.">{cu ? reais(cu.avista) : ""}</Dado>
+                          {ehBase && x && (
+                            <>
+                              <Dado rotulo="Venda">{reais(x.venda)}</Dado>
+                              <Dado rotulo="Preço do item">{reais(x.valorFinal)}</Dado>
+                            </>
+                          )}
+                        </dl>
+                        <div className="mt-auto pt-3">
+                          {c.escolhida ? (
+                            <Badge tom="grafite">Escolhida</Badge>
+                          ) : editavel ? (
+                            <Botao variante="fantasma" className="!px-2 !py-1 !text-[12.5px]" disabled={a.pendente} onClick={() => a.executar(() => escolherCotacao(c.id))}>Escolher</Botao>
+                          ) : null}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
+        </div>
       )}
       {est && (
         <div className="grid grid-cols-1 gap-4 border-t border-linha px-6 py-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -170,8 +206,8 @@ export function PorProduto({ ficha, est }: { ficha: FichaPrecificacao; est: Est 
     rows.push([
       i.tipo,
       <b key="s" className="font-semibold">{i.servico}</b>,
-      pior?.fornecedor?.nome ?? "A informar",
-      escolhida?.fornecedor?.nome ?? "A informar",
+      <NomeFornecedor key="p" nome={pior?.fornecedor?.nome} />,
+      <NomeFornecedor key="f" nome={escolhida?.fornecedor?.nome} />,
       ...x.precoPorForma.map(reais),
     ]);
   }

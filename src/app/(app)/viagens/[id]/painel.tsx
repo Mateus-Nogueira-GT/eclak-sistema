@@ -293,7 +293,7 @@ export function Painel({
       {enviando && !aguardando && <Envio key={ficha.atualizadoEm} ficha={ficha} onFechar={() => setEnviando(false)} />}
 
       {aba === "vendas" && <Vendas ficha={ficha} fornecedores={fornecedores} limiteDiaria={extras?.limiteDiaria ?? null} editavel={editavel} />}
-      {aba === "comparacao" && <Comparacao ficha={ficha} editavel={editavel} />}
+      {aba === "comparacao" && <Comparacao ficha={ficha} editavel={editavel} fornecedores={fornecedores} />}
       {est && aba === "simulador" && <Simulador ficha={ficha} est={est} />}
       {est && aba === "avista" && <Avista est={est} />}
       {est && aba === "produto" && <PorProduto ficha={ficha} est={est} />}
