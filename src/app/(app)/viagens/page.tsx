@@ -73,6 +73,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
                   </Td>
                   <Td>
                     <Link href={`/clientes/${o.clienteId}`} className="hover:text-verde">{o.cliente}</Link>
+                    {o.preCadastro && <Badge tom="ouro" className="ml-2">Pré-cadastro</Badge>}
                   </Td>
                   <Td>{o.destino}</Td>
                   <Td className="num whitespace-nowrap text-[13px]">{dataBr(o.inicio)} a {dataBr(o.fim)}</Td>

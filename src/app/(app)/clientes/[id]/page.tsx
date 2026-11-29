@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Armchair, BedDouble, Cake, Mail, Pencil, Phone, Plus, ShieldAlert, StickyNote, UtensilsCrossed } from "lucide-react";
+import { ArrowLeft, Armchair, BedDouble, Cake, ClipboardPen, Mail, Pencil, Phone, Plus, ShieldAlert, StickyNote, UtensilsCrossed } from "lucide-react";
 import { Badge, Card, CardHeader, Eyebrow, Td, Th } from "@/components/ui";
 import { NOMES_TIPO_CLIENTE, hojeEmCuiaba, idade } from "@/domain/clientes";
 import { exigirPerfil } from "@/server/auth";
@@ -8,9 +8,11 @@ import { obterCliente } from "@/server/queries/clientes";
 import { ExcluirCliente } from "./acoes";
 
 const dataBr = (iso: string) => iso.split("-").reverse().join("/");
+const minusculaInicial = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 
-export default async function Pagina({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+export default async function Pagina({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ salvo?: string | string[] }> }) {
+  const [{ id }, sp] = await Promise.all([params, searchParams]);
+  const salvo = (Array.isArray(sp.salvo) ? sp.salvo[0] : sp.salvo) === "1";
   const usuario = await exigirPerfil();
   const c = await obterCliente(id);
   if (!c || c.excluidoEm) notFound();
@@ -56,6 +58,31 @@ export default async function Pagina({ params }: { params: Promise<{ id: string 
           {usuario.perfil === "diretor" && <ExcluirCliente id={c.id} />}
         </div>
       </div>
+
+      {c.preCadastro && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-ouro bg-ouro/15 px-5 py-4">
+          <p className="flex items-center gap-2 text-[14px] font-semibold text-texto"><ClipboardPen size={17} /> Pré-cadastro: escolha o tipo e revise os dados do cliente.</p>
+          <Link
+            href={`/clientes/${c.id}/editar`}
+            className="inline-flex items-center rounded-[5px] bg-verde px-3.5 py-2 text-[14px] font-semibold text-white hover:bg-[#254B5C]"
+          >
+            Completar cadastro
+          </Link>
+        </div>
+      )}
+
+      {(c.faltasPorViagem.length > 0 || c.foraDaViagem.length > 0) && (
+        <div className="mb-5 space-y-1.5 rounded-[6px] border border-ouro bg-ouro/15 px-5 py-4 text-[14px] text-texto">
+          {c.faltasPorViagem.map((f) => (
+            <p key={f.viagemId} role={salvo ? "status" : undefined}>
+              {salvo ? `Salvo. Para faturar a viagem ${f.viagem}, ainda ${minusculaInicial(f.texto)}.` : `Para faturar a viagem ${f.viagem}, ${f.comNomes}.`}
+            </p>
+          ))}
+          {c.foraDaViagem.map((f, i) => (
+            <p key={`${f.viagem}-${i}`}>{f.pessoa} não está na viagem {f.viagem}. Para incluir, registre uma negociação.</p>
+          ))}
+        </div>
+      )}
 
       {docs.length > 0 && (
         <div className="mb-5 rounded-[6px] border border-ouro bg-ouro/15 px-5 py-4">

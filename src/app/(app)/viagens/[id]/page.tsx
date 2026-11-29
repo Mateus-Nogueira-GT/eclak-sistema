@@ -14,10 +14,11 @@ import { regrasVigentes } from "@/server/queries/regras";
 import { cabecalhoDaViagem } from "@/server/queries/operacao";
 import { reembolsosDaViagem } from "@/server/queries/reembolsos";
 import { obterViagemVendida } from "@/server/queries/vendas";
-import { obterPrecificacao } from "@/server/queries/viagens";
+import { cadastroDaViagem, obterPrecificacao } from "@/server/queries/viagens";
 import { ReembolsosDaViagem } from "../../financeiro/reembolsos/reembolsos";
 import { CaixaExperiencia } from "./caixa-experiencia";
 import { Painel, type Extras } from "./painel";
+import { SelosDoCliente } from "./selos-cliente";
 import { Trilha } from "./trilha";
 import { ViagemVendidaView } from "./viagem-vendida";
 
@@ -47,12 +48,14 @@ function BlocoEmbarque({ avisos }: { avisos: { texto: string }[] }) {
   );
 }
 
-export default async function Pagina({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+export default async function Pagina({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ criada?: string | string[] }> }) {
+  const [{ id }, sp] = await Promise.all([params, searchParams]);
   const usuario = await exigirPerfil();
   const ficha = await obterPrecificacao(id);
   if (!ficha) notFound();
-  const avisos = await avisosDeEmbarque(ficha);
+  const [avisos, cadastro] = await Promise.all([avisosDeEmbarque(ficha), cadastroDaViagem(id)]);
+  const criada = (Array.isArray(sp.criada) ? sp.criada[0] : sp.criada) === "1" ? ficha.codigo : null;
+  const selos = <SelosDoCliente cadastro={cadastro} criada={criada} />;
 
   if (ficha.status === "vendida") {
     const vendida = await obterViagemVendida(id);
@@ -73,6 +76,7 @@ export default async function Pagina({ params }: { params: Promise<{ id: string 
       const margemAlteradaPorReembolso = margemAlteradaDepoisDaConciliacao(vendida.conciliadaEm, reembolsos);
       return (
         <div className="mx-auto max-w-[1240px]">
+          {selos}
           <BlocoEmbarque avisos={avisos} />
           {cabecalho && <Trilha viagem={cabecalho} ativa="viagem" />}
           <ViagemVendidaView
@@ -128,6 +132,7 @@ export default async function Pagina({ params }: { params: Promise<{ id: string 
 
   return (
     <div className="mx-auto max-w-[1240px]">
+      {selos}
       <BlocoEmbarque avisos={avisos} />
       <Painel
         ficha={ficha}
