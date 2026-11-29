@@ -6,7 +6,7 @@ import { converter } from "@/domain/cambio";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { arredondar } from "@/domain/decimal";
 import { db } from "@/server/db/client";
-import { auditoria, comissoes, contasPagar, pagamentosFornecedor, parcelasReceber, viagens } from "@/server/db/schema";
+import { auditoria, comissoes, contasPagar, pagamentosFornecedor, parcelasReceber, pessoas, viagens } from "@/server/db/schema";
 import {
   atualizarPrevisto,
   baixarPagamento,
@@ -24,6 +24,7 @@ import {
   registrarComissao,
 } from "@/server/actions/financeiro-viagem";
 import { desativarContaBancaria } from "@/server/actions/financeiro";
+import { completarVenda } from "@/server/actions/vendas";
 import { ErroAcesso } from "@/server/auth";
 import { margensVendidas, obterVendaOperacional, obterViagemVendida } from "@/server/queries/vendas";
 import { listarOrcamentos } from "@/server/queries/viagens";
@@ -762,6 +763,29 @@ describe("obterViagemVendida", () => {
     expect(f.venda).toMatchObject({ faturaNome: null, faturaDocumento: null, conferidaEm: null, conferidaPor: null, faturaEmitida: false });
     const lista = await comSessao(x.fin.id, () => listarOrcamentos());
     expect(lista[0].vendaACompletar).toBe(true);
+  });
+
+  it("titular com CPF preenche a conferência; conferida, a ficha traz quem conferiu pelo nome", async () => {
+    const x = await vendida({ aCompletar: true });
+    const [{ clienteId }] = await db.select({ clienteId: viagens.clienteId }).from(viagens).where(eq(viagens.id, x.viagemId));
+    await db.update(pessoas).set({ cpf: "52998224725" }).where(and(eq(pessoas.clienteId, clienteId), eq(pessoas.titular, true)));
+    const antes = (await ficha(x.fin.id, x.viagemId))!;
+    expect(antes.venda).toMatchObject({
+      titularNome: "Marcos Souza", titularDocumento: "529.982.247-25",
+      faturaNome: null, faturaDocumento: null, conferidaEm: null, conferidaPor: null,
+    });
+    const r = await comSessao(x.fin.id, () =>
+      completarVenda(x.vendaId, {
+        faturaNome: antes.venda.titularNome!, faturaDocumento: antes.venda.titularDocumento!,
+        parcelas: x.parcelas.map((p) => ({ id: p.id, vencimento: p.vencimento })),
+      }),
+    );
+    expect(r.ok).toBe(true);
+    const depois = (await ficha(x.fin.id, x.viagemId))!;
+    expect(depois.venda).toMatchObject({
+      faturaNome: "Marcos Souza", faturaDocumento: "529.982.247-25",
+      conferidaEm: expect.any(Date), conferidaPor: "Teste fin_operacional", faturaEmitida: false,
+    });
   });
 
   it("conciliada aparece como concluída na lista e na ficha operacional dos dois perfis", async () => {

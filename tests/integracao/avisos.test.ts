@@ -445,6 +445,17 @@ describe("venda a completar (etapa 2 dos ajustes, §6.6)", () => {
     );
     expect(depois.linhas.filter((l) => l.origem === "parcela").map((l) => [l.id, l.vendaACompletar])).toEqual([[x.parcelas[0].id, false]]);
   }, 90_000);
+
+  it("na central, a venda a completar vem antes dos avisos financeiros (parcela vencida)", async () => {
+    const aCompletar = await vendida({ aCompletar: true });
+    const conferida = await vendida();
+    await db.update(parcelasReceber).set({ vencimento: somarDias(HOJE, -3) }).where(eq(parcelasReceber.id, conferida.parcelas[0].id));
+    const tipos = (await abertos(aCompletar.fin.id)).map((a) => a.tipo);
+    expect(tipos).toContain("parcela");
+    expect(tipos.indexOf("venda_a_completar")).toBeGreaterThanOrEqual(0);
+    expect(tipos.indexOf("venda_a_completar")).toBeLessThan(tipos.indexOf("parcela"));
+    expect((await doTipo(aCompletar.fin.id, "venda_a_completar")).map((a) => a.chave)).toEqual([`venda_a_completar:${aCompletar.vendaId}`]);
+  }, 120_000);
 });
 
 describe("dispensa", () => {

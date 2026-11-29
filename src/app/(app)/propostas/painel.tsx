@@ -278,7 +278,7 @@ function ComFinanceiro({ p }: { p: Extract<PropostaLista, { estado: "vendida" }>
     <Card>
       <CardHeader
         title="Venda registrada"
-        eyebrow={p.vendidaEm ? `Venda confirmada em ${dataCurta(p.vendidaEm)}.` : undefined}
+        eyebrow={p.vendidaEm ? `Registrada em ${dataCurta(p.vendidaEm)}.` : undefined}
       />
       <div className="px-6 pb-6 pt-4">
         <div className="grid grid-cols-1 gap-x-8 gap-y-2 text-[14px] text-texto sm:grid-cols-2">

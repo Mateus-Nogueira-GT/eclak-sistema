@@ -46,6 +46,8 @@ export async function parcelasAtuais(leitor: Leitor, vendaIds: string[]): Promis
  * pela fila (`vendasParaFaturar`) e pelos dois núcleos abaixo, que passam a `tx` depois de `travarViagem`. Esta etapa
  * lê `vendas`; a etapa 3 acrescenta aqui o titular e os passageiros (`for share` na transação) e a etapa 4 a
  * negociação a conferir. Venda que não existe não volta no mapa: quem chama trata a ausência como recusa.
+ * O `leitor` não diz se há transação: a etapa 3 pode ler as pessoas `for share` sempre, porque fora da transação
+ * (a fila, em autocommit) a trava acaba com a própria consulta e não prende nada.
  */
 export async function motivosDasVendas(leitor: Leitor, vendaIds: string[]): Promise<Map<string, BloqueioFatura[]>> {
   const mapa = new Map<string, BloqueioFatura[]>();

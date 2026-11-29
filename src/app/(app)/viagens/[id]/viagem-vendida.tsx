@@ -333,15 +333,15 @@ function FormConferencia({ v }: { v: ViagemVendida }) {
             <p>Parcela {p.numero}/{p.totalParcelas} · {formatarReais(p.valor)} · {p.rotuloMeio}</p>
             {p.status === "a_receber" ? (
               <Campo label={`Vencimento da parcela ${p.numero}`}>
-                <input className={inputCls} type="date" required min={venda.aceiteEm} value={datas[p.id] ?? p.vencimento}
+                <input className={`${inputCls} ${marca(acao, "parcelas")}`} type="date" required min={venda.aceiteEm} value={datas[p.id] ?? p.vencimento}
                   onChange={(e) => setDatas({ ...datas, [p.id]: e.target.value })} />
               </Campo>
             ) : <p>{dataBr(p.vencimento)} · {p.status === "recebida" ? "Recebida" : "Cancelada"}</p>}
           </div>
         ))}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Campo label="Fatura em nome de"><input className={inputCls} required maxLength={200} value={nome} onChange={(e) => setNome(e.target.value)} /></Campo>
-          <Campo label="CPF ou CNPJ da fatura"><input className={inputCls} required inputMode="numeric" value={documento} onChange={(e) => setDocumento(e.target.value)} /></Campo>
+          <Campo label="Fatura em nome de"><input className={`${inputCls} ${marca(acao, "faturaNome")}`} required maxLength={200} value={nome} onChange={(e) => setNome(e.target.value)} /></Campo>
+          <Campo label="CPF ou CNPJ da fatura"><input className={`${inputCls} ${marca(acao, "faturaDocumento")}`} required inputMode="numeric" value={documento} onChange={(e) => setDocumento(e.target.value)} /></Campo>
           {venda.cartaoDireto && <CampoFornecedorCartao opcoes={venda.cartaoDireto.opcoes} valor={fornecedor} aoMudar={setFornecedor} className={`w-full ${marca(acao, "fornecedorCartaoId")}`} />}
         </div>
         <Erro acao={acao} />

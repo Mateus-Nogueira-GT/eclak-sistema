@@ -62,7 +62,7 @@ import {
 } from "@/server/db/schema";
 import { regrasDaVersao } from "@/server/queries/regras";
 
-/** Estado da proposta no Fechamento da venda. */
+/** Estado da proposta na tela de Propostas (o aceite do cliente). */
 export type EstadoProposta = "aguardando" | "vendida" | "ajustes";
 
 /** Só dados operacionais (o que o cliente viu): nada de custo, imposto ou margem. */
@@ -103,7 +103,7 @@ function formaDaProposta({ tipo, parcelas, antecipado }: FormaPagamento): FormaP
 
 /**
  * Propostas: viagens `aprovado` (aguardando a resposta do cliente), `vendida` nos últimos 30 dias e
- * `em_edicao` com pedido de ajustes do cliente. Qualquer perfil logado. Mais recentes primeiro.
+ * `em_edicao` com pedido de ajustes do cliente. Os perfis de `PERFIS_VENDA` (os cinco). Mais recentes primeiro.
  */
 export async function listarPropostas(): Promise<PropostaLista[]> {
   await exigirPerfil(...PERFIS_VENDA);
@@ -761,7 +761,9 @@ export async function margensVendidas(viagemIds: string[]): Promise<Map<string, 
 
 /**
  * Viagem vendida: cabeçalho, status derivado (hoje em Cuiabá), resumo (vendido, recebido, a receber, pago a
- * fornecedores, a pagar), parcelas, contas com pagamentos e comissão, comissões e divergências. Apenas os perfis financeiros. `null` se não existe ou não está vendida.
+ * fornecedores, a pagar), parcelas, contas com pagamentos e comissão, comissões e divergências.
+ * Apenas os perfis financeiros (consultor e operacional usam `obterVendaOperacional`).
+ * `null` se não existe ou não está vendida.
  */
 export async function obterViagemVendida(viagemId: string): Promise<ViagemVendida | null> {
   const usuario = await exigirPerfil(...PERFIS_FINANCEIRO);
@@ -787,6 +789,8 @@ export async function obterViagemVendida(viagemId: string): Promise<ViagemVendid
     .leftJoin(faturas, eq(faturas.vendaId, vendas.id))
     .leftJoin(pessoas, and(eq(pessoas.clienteId, clientes.id), eq(pessoas.titular, true), isNull(pessoas.removidoEm)))
     .where(and(eq(viagens.id, viagemId), isNull(viagens.excluidoEm), eq(viagens.status, "vendida")))
+    // Nada garante um só titular ativo por cliente: com mais de um, o primeiro da ordem do cadastro preenche a conferência.
+    .orderBy(asc(pessoas.ordem), asc(pessoas.id))
     .limit(1);
   if (!l) return null;
   const { v, venda, versao } = l;
