@@ -1,7 +1,15 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { rotuloForma } from "@/domain/aprovacoes";
-import { MSG_JA_ATUALIZADA, msgJaTemFatura, parcelasMudaram, type ParcelaRetrato } from "@/domain/faturas";
+import {
+  MSG_JA_ATUALIZADA,
+  mensagemDoBloqueio,
+  motivosParaNaoFaturar,
+  msgJaTemFatura,
+  parcelasMudaram,
+  type BloqueioFatura,
+  type ParcelaRetrato,
+} from "@/domain/faturas";
 import type { FormaPagamento } from "@/domain/precificacao";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { registrarAuditoria } from "@/server/auditoria";
@@ -33,6 +41,30 @@ export async function parcelasAtuais(leitor: Leitor, vendaIds: string[]): Promis
   return mapa;
 }
 
+/**
+ * Bloqueios da fatura de cada venda (spec §6.8): o único caminho de leitura da regra `motivosParaNaoFaturar`, usado
+ * pela fila (`vendasParaFaturar`) e pelos dois núcleos abaixo, que passam a `tx` depois de `travarViagem`. Esta etapa
+ * lê `vendas`; a etapa 3 acrescenta aqui o titular e os passageiros (`for share` na transação) e a etapa 4 a
+ * negociação a conferir. Venda que não existe não volta no mapa: quem chama trata a ausência como recusa.
+ */
+export async function motivosDasVendas(leitor: Leitor, vendaIds: string[]): Promise<Map<string, BloqueioFatura[]>> {
+  const mapa = new Map<string, BloqueioFatura[]>();
+  if (vendaIds.length === 0) return mapa;
+  const linhas = await leitor
+    .select({ id: vendas.id, conferidaEm: vendas.conferidaEm, faturaNome: vendas.faturaNome, faturaDocumento: vendas.faturaDocumento })
+    .from(vendas)
+    .where(inArray(vendas.id, vendaIds));
+  for (const { id, ...situacao } of linhas) mapa.set(id, motivosParaNaoFaturar(situacao));
+  return mapa;
+}
+
+/** Recusa pela regra da fatura, com a mensagem do primeiro bloqueio; `null` = pode faturar. */
+async function recusaDaRegra(tx: Transacao, vendaId: string): Promise<Falha | null> {
+  const bloqueios = (await motivosDasVendas(tx, [vendaId])).get(vendaId);
+  if (!bloqueios) return VENDA_NAO_ENCONTRADA;
+  return bloqueios.length > 0 ? falha(mensagemDoBloqueio(bloqueios[0])) : null;
+}
+
 /** Retrato atual da venda: nome e documento da fatura, viagem, total, forma (rótulo) e parcelas não canceladas. */
 async function retratoDaVenda(tx: Transacao, vendaId: string): Promise<DadosFatura> {
   const [v] = await tx
@@ -51,6 +83,8 @@ async function retratoDaVenda(tx: Transacao, vendaId: string): Promise<DadosFatu
     .innerJoin(viagens, eq(viagens.id, vendas.viagemId))
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
     .where(eq(vendas.id, vendaId));
+  // Só depois de `motivosDasVendas` liberar: a venda conferida sempre tem nome e documento (CHECK no banco).
+  if (v.nome === null || v.documento === null) throw new Error("Venda sem nome ou documento da fatura");
   const parcelas = (await parcelasAtuais(tx, [vendaId])).get(vendaId)!;
   const canceladas = await tx
     .select({ numero: parcelasReceber.numero, total: parcelasReceber.totalParcelas, valor: parcelasReceber.valor })
@@ -75,7 +109,8 @@ async function retratoDaVenda(tx: Transacao, vendaId: string): Promise<DadosFatu
 export type Emitida = { ok: true; numero: number; viagemId: string };
 
 /**
- * Emite a fatura da venda: trava a viagem, recusa se a venda já tem fatura, lê o contador `for update`, grava a
+ * Emite a fatura da venda: trava a viagem, recusa se a venda já tem fatura ou se a regra da fatura a bloqueia
+ * (`motivosDasVendas`), lê o contador `for update`, grava a
  * fatura com esse número e a versão 1 (retrato), avança o contador e audita. Recusas voltam como `Falha` antes de
  * qualquer escrita.
  */
@@ -85,6 +120,9 @@ export async function emitirFaturaNa(tx: Transacao, usuarioId: string, vendaId: 
   if (!(await travarViagem(tx, venda.viagemId))) return VENDA_NAO_ENCONTRADA;
   const [existente] = await tx.select({ numero: faturas.numero }).from(faturas).where(eq(faturas.vendaId, vendaId));
   if (existente) return falha(msgJaTemFatura(existente.numero));
+  // A regra da fatura antes do contador: venda bloqueada não consome número.
+  const recusa = await recusaDaRegra(tx, vendaId);
+  if (recusa) return recusa;
   const dados = await retratoDaVenda(tx, vendaId);
 
   const [c] = await tx.select({ proximo: faturasContador.proximo }).from(faturasContador).where(eq(faturasContador.id, 1)).for("update");
@@ -100,7 +138,10 @@ export async function emitirFaturaNa(tx: Transacao, usuarioId: string, vendaId: 
 
 export type Reemitida = { ok: true; numero: number; versao: number; viagemId: string };
 
-/** Nova versão (`max + 1`) com o retrato atual e o mesmo número; recusa se o retrato da última já está em dia. */
+/**
+ * Nova versão (`max + 1`) com o retrato atual e o mesmo número; recusa se a regra da fatura bloqueia a venda ou se o
+ * retrato da última já está em dia.
+ */
 export async function reemitirFaturaNa(tx: Transacao, usuarioId: string, faturaId: string): Promise<Reemitida | Falha> {
   const [achada] = await tx
     .select({ viagemId: vendas.viagemId })
@@ -110,6 +151,9 @@ export async function reemitirFaturaNa(tx: Transacao, usuarioId: string, faturaI
   if (!achada) return FATURA_NAO_ENCONTRADA;
   if (!(await travarViagem(tx, achada.viagemId))) return FATURA_NAO_ENCONTRADA;
   const [f] = await tx.select().from(faturas).where(eq(faturas.id, faturaId)).for("update");
+  // A regra da fatura antes de comparar o retrato: um motivo das etapas 3 e 4 também barra a reemissão.
+  const recusa = await recusaDaRegra(tx, f.vendaId);
+  if (recusa) return recusa;
   const [ultima] = await tx
     .select({ versao: faturasVersoes.versao, dados: faturasVersoes.dados })
     .from(faturasVersoes)

@@ -19,10 +19,12 @@ import { aprovarRoteiro, criarRoteiro } from "@/server/actions/roteiros";
 import { criarOrcamento } from "@/server/actions/viagens";
 import { obterCliente } from "@/server/queries/clientes";
 import { concluirTarefa, criarTarefa } from "@/server/actions/tarefas";
-import { avisosComerciais, avisosDaCentral, avisosDeEstoque, avisosDeReembolsos, avisosDispensados, avisosOperacionais } from "@/server/avisos";
+import { avisosComerciais, avisosDaCentral, avisosDeEstoque, avisosDeReembolsos, avisosDeVendas, avisosDispensados, avisosOperacionais } from "@/server/avisos";
+import { completarVenda } from "@/server/actions/vendas";
+import { listarLancamentos } from "@/server/queries/financeiro";
 import { ErroAcesso } from "@/server/auth";
 import { db } from "@/server/db/client";
-import { auditoria, avisosComunicados, dailies, avisosDispensados as tabelaDispensados, categoriasFinanceiras, parcelasReceber, pessoas, reembolsos, viagemPassageiros, viagens } from "@/server/db/schema";
+import { auditoria, avisosComunicados, clientes, dailies, avisosDispensados as tabelaDispensados, categoriasFinanceiras, parcelasReceber, pessoas, reembolsos, vendas, viagemPassageiros, viagens } from "@/server/db/schema";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { cotacao, item, souza, vendida, type Fixture } from "../helpers/venda";
 
@@ -149,7 +151,8 @@ describe("quem pode chamar cada função de avisos", () => {
   it("cada função recusa os perfis que não recebem o setor dela", async () => {
     const casos: [() => Promise<unknown>, Perfil[]][] = [
       [avisosOperacionais, ["fin_operacional", "fin_estrategico"]],
-      [avisosComerciais, ["operacional", "fin_operacional", "fin_estrategico"]],
+      [avisosComerciais, ["fin_operacional", "fin_estrategico"]],
+      [avisosDeVendas, ["consultor", "operacional"]],
       [avisosDeEstoque, ["consultor", "operacional"]],
       [avisosDeReembolsos, ["consultor", "operacional"]],
     ];
@@ -216,7 +219,7 @@ describe("avisos novos da central", () => {
     expect(avisos.map((a) => a.chave)).toEqual([`daily_a_gerar:${x.viagemId}:${AMANHA}`]);
   }, 60_000);
 
-  it("aniversario: passageiro faz aniversário durante a viagem (nos próximos 60 dias); Comercial: consultor e diretor", async () => {
+  it("aniversario: passageiro faz aniversário durante a viagem (nos próximos 60 dias); Comercial: consultor, operacional e diretor", async () => {
     const inicio = somarDias(HOJE, 30);
     await moverViagem(x.viagemId, inicio, somarDias(inicio, 6));
     const [julia] = await db
@@ -239,7 +242,9 @@ describe("avisos novos da central", () => {
       dispensavel: true,
     });
     expect((await doTipo(us.diretor.id, "aniversario")).map((v) => v.chave)).toEqual([a.chave]);
-    expect(await doTipo(us.operacional.id, "aniversario")).toEqual([]);
+    // C12: o operacional recebe o setor Comercial.
+    expect((await doTipo(us.operacional.id, "aniversario")).map((v) => v.chave)).toEqual([a.chave]);
+    expect(await doTipo(us.fin_operacional.id, "aniversario")).toEqual([]);
     // Viagem em andamento (começou anteontem) com o aniversário amanhã: aparece.
     await moverViagem(x.viagemId, somarDias(HOJE, -2), somarDias(HOJE, 4));
     await db.update(pessoas).set({ nascimento: `1990${AMANHA.slice(4)}` }).where(eq(pessoas.id, julia.id));
@@ -345,7 +350,7 @@ describe("avisos novos da central", () => {
       fin_estrategico: ["Financeiro", "Gestão"],
       fin_operacional: ["Financeiro"],
       consultor: ["Comercial", "Operacional"],
-      operacional: ["Operacional"],
+      operacional: ["Comercial", "Operacional"],
     });
     // O caixa negativo não é dispensável.
     expect((await abertos(us.diretor.id)).find((a) => a.chave === "caixa")).toMatchObject({ dispensavel: false });
@@ -369,6 +374,77 @@ describe("avisos novos da central", () => {
     expect(operacional.abertos.map((a) => a.chave)).toEqual([`tarefa_vencida:${x.viagemId}`]);
     expect(operacional.comunicados.map((c) => c.setor)).toEqual(["Operacional"]);
   }, 60_000);
+});
+
+describe("venda a completar (etapa 2 dos ajustes, §6.6)", () => {
+  beforeEach(limparBanco);
+
+  it("um aviso por venda para os três perfis do financeiro, não dispensável; some depois da conferência", async () => {
+    const x = await vendida({ aCompletar: true });
+    const us = await usuariosDa(x);
+    const [v] = await db
+      .select({ total: vendas.total, grupo: clientes.grupo, codigo: clientes.codigo, seq: viagens.seq })
+      .from(vendas)
+      .innerJoin(viagens, eq(viagens.id, vendas.viagemId))
+      .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
+      .where(eq(vendas.id, x.vendaId));
+    const esperado: AvisoCentral = {
+      chave: `venda_a_completar:${x.vendaId}`,
+      tipo: "venda_a_completar",
+      titulo: "Venda a completar: ECL-0001-01",
+      detalhe: `${v.grupo} · aceite em 20/11/2026 · Boleto em 2x · ${formatarReais(v.total)}`,
+      passo: "Conferir vencimentos e dados da fatura",
+      setor: "Financeiro",
+      href: `/viagens/${x.viagemId}`,
+      dispensavel: false,
+    };
+    for (const perfil of ["diretor", "fin_estrategico", "fin_operacional"] as const) expect(await doTipo(us[perfil].id, "venda_a_completar")).toEqual([esperado]);
+    for (const perfil of ["consultor", "operacional"] as const) expect(await doTipo(us[perfil].id, "venda_a_completar")).toEqual([]);
+
+    expect(await comSessao(x.fin.id, () => dispensarAviso(esperado.chave, "O comercial já está vendo"))).toEqual({ ok: false, erro: "Este aviso não pode ser dispensado" });
+    expect(await db.select().from(tabelaDispensados)).toEqual([]);
+    // O consultor nem recebe o aviso.
+    expect(await comSessao(x.u.id, () => dispensarAviso(esperado.chave, "O comercial já está vendo"))).toEqual({ ok: false, erro: "Aviso não encontrado" });
+
+    ok(await comSessao(x.fin.id, () => completarVenda(x.vendaId, { faturaNome: "Marcos Souza", faturaDocumento: "529.982.247-25", parcelas: x.parcelas.map((p) => ({ id: p.id, vencimento: p.vencimento })) })));
+    expect(await doTipo(x.fin.id, "venda_a_completar")).toEqual([]);
+  }, 90_000);
+
+  it("da mais antiga para a mais nova, sem viagem excluída", async () => {
+    const a = await vendida({ aCompletar: true });
+    const b = await vendida({ aCompletar: true });
+    const c = await vendida({ aCompletar: true });
+    await db.update(vendas).set({ aceiteEm: "2026-11-21" }).where(eq(vendas.id, a.vendaId));
+    await db.update(viagens).set({ excluidoEm: new Date() }).where(eq(viagens.id, c.viagemId));
+    expect((await doTipo(a.fin.id, "venda_a_completar")).map((x) => x.chave)).toEqual([`venda_a_completar:${b.vendaId}`, `venda_a_completar:${a.vendaId}`]);
+  }, 120_000);
+
+  it("item 28: o aviso de parcela vencida ignora a venda a completar; a lista única mantém a linha com o selo", async () => {
+    const x = await vendida({ aCompletar: true });
+    const vencida = somarDias(HOJE, -3);
+    await db.update(parcelasReceber).set({ vencimento: vencida }).where(eq(parcelasReceber.id, x.parcelas[0].id));
+    expect(await doTipo(x.fin.id, "parcela")).toEqual([]);
+    const lista = await comSessao(x.fin.id, () =>
+      listarLancamentos({ lado: "receber", de: "2000-01-01", ate: "2099-12-31", base: "vencimento", situacao: "vencida", pagina: 1 } as Parameters<typeof listarLancamentos>[0]),
+    );
+    expect(lista.linhas.filter((l) => l.origem === "parcela").map((l) => [l.id, l.vendaACompletar])).toEqual([[x.parcelas[0].id, true]]);
+
+    // Conferida com a mesma data vencida: o aviso de parcela passa a contá-la, e o selo some da lista.
+    ok(
+      await comSessao(x.fin.id, () =>
+        completarVenda(x.vendaId, {
+          faturaNome: "Marcos Souza",
+          faturaDocumento: "529.982.247-25",
+          parcelas: [{ id: x.parcelas[0].id, vencimento: vencida }, { id: x.parcelas[1].id, vencimento: x.parcelas[1].vencimento }],
+        }),
+      ),
+    );
+    expect((await doTipo(x.fin.id, "parcela")).map((a) => a.titulo)).toEqual(["1 parcela de cliente vencida"]);
+    const depois = await comSessao(x.fin.id, () =>
+      listarLancamentos({ lado: "receber", de: "2000-01-01", ate: "2099-12-31", base: "vencimento", situacao: "vencida", pagina: 1 } as Parameters<typeof listarLancamentos>[0]),
+    );
+    expect(depois.linhas.filter((l) => l.origem === "parcela").map((l) => [l.id, l.vendaACompletar])).toEqual([[x.parcelas[0].id, false]]);
+  }, 90_000);
 });
 
 describe("dispensa", () => {

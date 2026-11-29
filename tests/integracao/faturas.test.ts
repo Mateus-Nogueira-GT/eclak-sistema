@@ -5,15 +5,18 @@ vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSup
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { ErroAcesso } from "@/server/auth";
 import { db } from "@/server/db/client";
-import { auditoria, faturas, faturasContador, faturasVersoes, lancamentosFinanceiros, vendas } from "@/server/db/schema";
+import { auditoria, clientes, faturas, faturasContador, faturasVersoes, lancamentosFinanceiros, vendas, viagens } from "@/server/db/schema";
 import { definirProximoNumeroFatura, emitirFatura, reemitirFatura } from "@/server/actions/faturas";
 import { baixarParcela, cancelarParcela, desfazerBaixaParcela } from "@/server/actions/financeiro-viagem";
-import { emitirFaturaNa } from "@/server/financeiro/faturas";
+import { completarVenda } from "@/server/actions/vendas";
+import { emitirFaturaNa, motivosDasVendas } from "@/server/financeiro/faturas";
 import { listarFaturas, obterFatura, proximoNumeroFatura, vendasParaFaturar } from "@/server/queries/faturas";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { contaBancaria, vendida, type Fixture } from "../helpers/venda";
 
 const SEM_PERMISSAO = { ok: false, erro: "Sem permissão" };
+const MSG_A_COMPLETAR = "Venda a completar: confira vencimentos e dados da fatura antes de emitir";
+const A_COMPLETAR = [{ motivo: "venda_a_completar", detalhe: null }];
 
 const contador = async () => (await db.select().from(faturasContador))[0].proximo;
 const vendaDe = async (x: Fixture) => (await db.select().from(vendas).where(eq(vendas.viagemId, x.viagemId)))[0].id;
@@ -108,13 +111,58 @@ describe("emitirFatura", () => {
     expect(await comSessao(x.fin.id, () => emitirFatura(v))).toEqual({ ok: true, numero: 1405 });
   }, 60_000);
 
-  it("consultor não emite nem consulta", async () => {
+  it("consultor e operacional não emitem nem consultam", async () => {
     const x = await vendida();
     const v = await vendaDe(x);
-    expect(await comSessao(x.u.id, () => emitirFatura(v))).toEqual(SEM_PERMISSAO);
-    await expect(comSessao(x.u.id, () => listarFaturas())).rejects.toBeInstanceOf(ErroAcesso);
-    await expect(comSessao(x.u.id, () => vendasParaFaturar())).rejects.toBeInstanceOf(ErroAcesso);
+    for (const u of [x.u, await criarUsuarioTeste("operacional")]) {
+      expect(await comSessao(u.id, () => emitirFatura(v))).toEqual(SEM_PERMISSAO);
+      await expect(comSessao(u.id, () => listarFaturas())).rejects.toBeInstanceOf(ErroAcesso);
+      await expect(comSessao(u.id, () => vendasParaFaturar())).rejects.toBeInstanceOf(ErroAcesso);
+    }
     expect(await contador()).toBe(1405);
+  }, 60_000);
+});
+
+describe("bloqueio da fatura (etapa 2 dos ajustes, §6.8)", () => {
+  it("venda a completar: a fila mostra o bloqueio, a emissão é recusada sem mexer no contador; conferida, emite 1405", async () => {
+    const x = await vendida({ aCompletar: true });
+    const [cliente] = await db.select({ id: clientes.id }).from(clientes).innerJoin(viagens, eq(viagens.clienteId, clientes.id)).where(eq(viagens.id, x.viagemId));
+    expect(await comSessao(x.fin.id, () => vendasParaFaturar())).toMatchObject([{ vendaId: x.vendaId, clienteId: cliente.id, faturaNome: null, bloqueios: A_COMPLETAR }]);
+    expect(await motivosDasVendas(db, [x.vendaId])).toEqual(new Map([[x.vendaId, A_COMPLETAR]]));
+
+    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: false, erro: MSG_A_COMPLETAR });
+    // O núcleo recusa sozinho (qualquer caminho futuro, como o lote, passa por ele).
+    expect(await db.transaction((tx) => emitirFaturaNa(tx, x.fin.id, x.vendaId))).toEqual({ ok: false, erro: MSG_A_COMPLETAR });
+    expect(await contador()).toBe(1405);
+    expect(await db.select().from(faturas)).toEqual([]);
+    expect(await db.select().from(auditoria).where(eq(auditoria.tabela, "faturas"))).toEqual([]);
+
+    const r = await comSessao(x.fin.id, () =>
+      completarVenda(x.vendaId, { faturaNome: "Marcos Souza", faturaDocumento: "529.982.247-25", parcelas: x.parcelas.map((p) => ({ id: p.id, vencimento: p.vencimento })) }),
+    );
+    expect(r).toEqual({ ok: true });
+    expect(await comSessao(x.fin.id, () => vendasParaFaturar())).toMatchObject([{ vendaId: x.vendaId, faturaNome: "Marcos Souza", bloqueios: [] }]);
+    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: true, numero: 1405 });
+    expect(await contador()).toBe(1406);
+  }, 60_000);
+
+  it("a reemissão passa pela regra antes de comparar o retrato: bloqueio forçado recusa sem gravar versão", async () => {
+    const x = await vendida();
+    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: true, numero: 1405 });
+    const [f] = await db.select().from(faturas).where(eq(faturas.vendaId, x.vendaId));
+    // Fatura desatualizada: sem o bloqueio, a reemissão gravaria a versão 2.
+    expect(await comSessao(x.fin.id, () => cancelarParcela(x.parcelas[1].id, "Cliente pagou à parte"))).toEqual({ ok: true });
+    // Nenhum motivo desta etapa alcança uma venda com fatura pelos fluxos normais (desfazerConferencia recusa):
+    // força o motivo direto no banco, como farão as etapas 3 e 4 por outros caminhos.
+    const [antes] = await db.select().from(vendas).where(eq(vendas.id, x.vendaId));
+    await db.update(vendas).set({ conferidaEm: null, conferidaPor: null }).where(eq(vendas.id, x.vendaId));
+    expect(await comSessao(x.fin.id, () => reemitirFatura(f.id))).toEqual({ ok: false, erro: MSG_A_COMPLETAR });
+    expect(await db.select().from(faturasVersoes).where(eq(faturasVersoes.faturaId, f.id))).toHaveLength(1);
+    expect(await db.select().from(auditoria).where(eq(auditoria.tabela, "faturas_versoes"))).toHaveLength(1);
+    expect(await contador()).toBe(1406);
+
+    await db.update(vendas).set({ conferidaEm: antes.conferidaEm, conferidaPor: antes.conferidaPor }).where(eq(vendas.id, x.vendaId));
+    expect(await comSessao(x.fin.id, () => reemitirFatura(f.id))).toEqual({ ok: true, numero: 1405, versao: 2 });
   }, 60_000);
 });
 
@@ -175,12 +223,13 @@ describe("reemitirFatura", () => {
     expect(f!.dados.parcelas).toEqual([{ numero: 2, total: 2, vencimento: x.parcelas[1].vencimento, valor: x.parcelas[1].valor.toString() }]);
   }, 60_000);
 
-  it("consultor não reemite", async () => {
+  it("consultor e operacional não reemitem", async () => {
     const x = await vendida();
     const v = await vendaDe(x);
     await comSessao(x.fin.id, () => emitirFatura(v));
     const [f] = await db.select().from(faturas);
     expect(await comSessao(x.u.id, () => reemitirFatura(f.id))).toEqual(SEM_PERMISSAO);
+    expect(await comSessao((await criarUsuarioTeste("operacional")).id, () => reemitirFatura(f.id))).toEqual(SEM_PERMISSAO);
   }, 60_000);
 });
 

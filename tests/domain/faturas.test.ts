@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { ROTULO_SITUACAO_PARCELA, numeroFaturaSchema, parcelasMudaram, situacaoDaParcela, totaisDaFatura, type ParcelaRetrato } from "@/domain/faturas";
+import {
+  MSG_BLOQUEIO_FATURA,
+  ROTULO_BLOQUEIO_FATURA,
+  ROTULO_SITUACAO_PARCELA,
+  mensagemDoBloqueio,
+  motivosParaNaoFaturar,
+  numeroFaturaSchema,
+  parcelasMudaram,
+  podeFaturar,
+  situacaoDaParcela,
+  totaisDaFatura,
+  type ParcelaRetrato,
+  type SituacaoParaFaturar,
+} from "@/domain/faturas";
 
 const p = (numero: number, vencimento: string, valor: string, total = 2): ParcelaRetrato => ({ numero, total, vencimento, valor });
 
@@ -56,5 +69,37 @@ describe("situacaoDaParcela (achado 7: situação na impressão)", () => {
     expect(situacaoDaParcela({ status: "a_receber", vencimento: hoje }, hoje)).toBe("vence_hoje");
     expect(situacaoDaParcela({ status: "a_receber", vencimento: "2026-11-23" }, hoje)).toBe("a_vencer");
     expect(ROTULO_SITUACAO_PARCELA).toEqual({ recebida: "Recebida", cancelada: "Cancelada", vencida: "Vencida", vence_hoje: "Vence hoje", a_vencer: "A vencer" });
+  });
+});
+
+describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
+  const conferida: SituacaoParaFaturar = { conferidaEm: new Date("2026-11-21T12:00:00Z"), faturaNome: "Marcos Souza", faturaDocumento: "52998224725" };
+
+  it("conferida com nome e documento: pode faturar", () => {
+    expect(motivosParaNaoFaturar(conferida)).toEqual([]);
+    expect(podeFaturar(conferida)).toBe(true);
+  });
+
+  it("não conferida: venda a completar, sem detalhe", () => {
+    const s = { conferidaEm: null, faturaNome: null, faturaDocumento: null };
+    expect(motivosParaNaoFaturar(s)).toEqual([{ motivo: "venda_a_completar", detalhe: null }]);
+    expect(podeFaturar(s)).toBe(false);
+  });
+
+  it("conferida mas sem nome ou sem documento (defesa além do CHECK): venda a completar", () => {
+    expect(motivosParaNaoFaturar({ ...conferida, faturaNome: null })).toEqual([{ motivo: "venda_a_completar", detalhe: null }]);
+    expect(motivosParaNaoFaturar({ ...conferida, faturaDocumento: null })).toEqual([{ motivo: "venda_a_completar", detalhe: null }]);
+  });
+
+  it("rótulo e mensagem do motivo", () => {
+    expect(ROTULO_BLOQUEIO_FATURA).toEqual({ venda_a_completar: "Venda a completar" });
+    expect(MSG_BLOQUEIO_FATURA).toEqual({ venda_a_completar: "Venda a completar: confira vencimentos e dados da fatura antes de emitir" });
+  });
+
+  it("mensagemDoBloqueio: o começo e, com detalhe, o detalhe depois de dois-pontos", () => {
+    expect(mensagemDoBloqueio({ motivo: "venda_a_completar", detalhe: null })).toBe("Venda a completar: confira vencimentos e dados da fatura antes de emitir");
+    expect(mensagemDoBloqueio({ motivo: "venda_a_completar", detalhe: "falta o documento" })).toBe(
+      "Venda a completar: confira vencimentos e dados da fatura antes de emitir: falta o documento",
+    );
   });
 });

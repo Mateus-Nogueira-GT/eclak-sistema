@@ -22,6 +22,7 @@ import { avisosFinanceiros } from "./financeiros";
 import { avisosDeGestao } from "./gestao";
 import { avisosComerciais, avisosOperacionais } from "./operacao";
 import { avisosDeReembolsos } from "./reembolsos";
+import { avisosDeVendas } from "./vendas";
 
 // Central de avisos (fatia 5b, spec §8 e §14): os automáticos de cada setor, menos os dispensados, e os comunicados
 // abertos. Calculado sempre na hora. Cada setor chama só as funções que o perfil pode chamar (a lista de setores já é
@@ -62,6 +63,7 @@ async function automaticos(setores: Setor[]): Promise<AvisoCentral[]> {
   const tem = (s: Setor) => setores.includes(s);
   const listas = await Promise.all([
     tem("Gestão") ? avisosDeGestao() : nenhum,
+    tem("Financeiro") ? avisosDeVendas() : nenhum,
     tem("Financeiro") ? avisosFinanceiros() : nenhum,
     tem("Financeiro") ? avisosDeEstoque() : nenhum,
     tem("Financeiro") ? avisosDeReembolsos() : nenhum,
