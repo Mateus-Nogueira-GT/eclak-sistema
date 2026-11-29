@@ -39,6 +39,7 @@ function cot(o: Cot): CotacaoLida {
     id: novoId(),
     fornecedorId: null,
     fornecedor: null,
+    fornecedorExcluido: false,
     moeda: "BRL",
     valorOriginal: o.valorBrl,
     cambioComercial: null,

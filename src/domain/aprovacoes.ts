@@ -116,6 +116,8 @@ export type CotacaoLida = {
   id: string;
   fornecedorId: string | null;
   fornecedor: string | null;
+  /** O fornecedor da cotação foi excluído do cadastro depois de cotado. */
+  fornecedorExcluido: boolean;
   moeda: Moeda;
   valorOriginal: bigint;
   cambioComercial: string | null;
@@ -173,6 +175,22 @@ export function itensDoSnapshot(itens: ItemLido[]): ItemSnapshot[] | { erro: str
     const escolhida = cotacoes.findIndex((c) => c.escolhida);
     return { ...i, cotacoes: snaps, precificada: pior, escolhida: escolhida === -1 ? pior : snaps[escolhida] };
   });
+}
+
+export const MSG_SEM_FORNECEDOR = (servicos: string[]) => `Escolha o fornecedor cadastrado das cotações de: ${servicos.join(", ")}.`;
+
+/**
+ * Serviços (itens não automáticos, aéreo incluído) com cotação ativa sem fornecedor cadastrado: sem `fornecedorId`
+ * ou com o fornecedor excluído do cadastro (esse sai com o sufixo). Item sem cotação não entra (já tem recusa própria).
+ */
+export function itensComCotacaoSemFornecedor(itens: ItemLido[]): string[] {
+  const r: string[] = [];
+  for (const i of itens) {
+    if (i.automatico) continue;
+    if (i.cotacoes.some((c) => !c.fornecedorId)) r.push(i.servico);
+    else if (i.cotacoes.some((c) => c.fornecedorExcluido)) r.push(`${i.servico} (fornecedor excluído do cadastro)`);
+  }
+  return r;
 }
 
 /** Maior custo líquido (com o ajuste do item); empate fica com a primeira (a mais antiga). */
