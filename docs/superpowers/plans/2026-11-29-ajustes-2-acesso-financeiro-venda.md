@@ -16,6 +16,7 @@
 - O primeiro vencimento provisório é aceite + 7 dias. O cronograma mensal preserva o total e as taxas aprovadas.
 - Conferida é uma situação derivada. Vendas anteriores recebem `conferida_em = criado_em`, sem autor. A view preserva vencimentos provisórios e usa o grupo do cliente como alternativa para pessoa.
 - A etapa 2 registra `venda_a_completar`. As etapas 3 e 4 completam `motivosDasVendas` e `motivosParaNaoFaturar`. A etapa 5 consome os motivos e define o tratamento de faturas canceladas.
+- A caixa de experiência usa uma mensagem genérica de bloqueio nas operações para consultor e operacional, em linha com o booleano de somente leitura da ficha. O financeiro continua vendo a razão.
 - O aceite valida um objeto estrito. A conferência valida os IDs e a ordem real das parcelas sob a trava. O schema padrão exige de uma a dez parcelas. Sob a trava, quando todas já tiverem sido recebidas ou canceladas, a action aceita lista vazia para gravar os dados da fatura e preserva o primeiro vencimento. Isso mantém faturável a venda com Pix integral baixado antes da conferência.
 
 ## Global Constraints
@@ -57,7 +58,7 @@
 
 - [ ] Adicionar testes de recusa e chaves exatas para os dois perfis, inclusive chat, status e saídas CSV/impressão.
 - [ ] Rodar testes de perfis para confirmar o comportamento anterior.
-- [ ] Mover a tela para `/propostas`, ajustar navegação e revalidações. Implementar as projeções, bifurcar a ficha no servidor e montar a conferência no ramo financeiro. Passar só o booleano da caixa de experiência. Proteger as demais superfícies do inventário §4.
+- [ ] Mover a tela para `/propostas`, ajustar navegação e revalidações. Implementar as projeções, bifurcar a ficha no servidor e montar a conferência no ramo financeiro. Passar só o booleano da caixa de experiência. Em `src/server/actions/caixa-experiencia.ts`, usar mensagem genérica no bloqueio por conciliação para ambos os perfis comerciais e cobrir salvar, confirmar e cancelar. Proteger as demais superfícies do inventário §4.
 - [ ] Rodar testes de perfis e conferir caminhos remanescentes por referências. Conferir HTML autenticado e viewport 1440/390 na validação final.
 - [ ] Commitar e revisar a fronteira entre servidor, cliente e ferramentas do chat.
 
@@ -73,6 +74,19 @@
 - [ ] Commitar e revisar os contratos das etapas 3 a 5.
 
 ### Task 4 — Aceitação e handoff
+
+**Cobertura a confrontar com o inventário §4.** Os testes chamam os caminhos permitidos para detectar chaves ou valores indevidos. Nos demais, verificam recusa antes do trabalho financeiro.
+
+- 1–4 e 10: rota e navegação, resposta direta pelo proxy, tela de Propostas e atalho de resposta na ficha aprovada.
+- 5–9: chaves exatas de proposta e venda operacional, recusa da ficha financeira e HTML autenticado do aceite e da ficha.
+- 11–13: projeção de status, badge “Concluída” e precificação sem camada estratégica.
+- 14, 19 e 24: proposta e impressões abertas só com a informação autorizada. HTML sem parâmetros de precificação.
+- 15–16: resumo e busca do chat, por ambos os perfis comerciais.
+- 17, 28: avisos por perfil, exclusão da parcela provisória do aviso de vencidos e presença na lista única.
+- 18, 21–22 e 26: rotas, CSV, queries e Server Actions financeiras recusam os dois perfis, inclusive a conferência, fatura e reembolso.
+- 20: caixa sem custos, HTML e respostas de escrita sem a situação de pagamento.
+- 23, 25, 27: aceite comum aos cinco perfis e resposta só com identificador. Cotações retêm os campos aprovados. Tarefa criada mantém a chave e os dados operacionais.
+- 29–30: tarefas, roteiros, dailies, trilha e consultas por código sem dados financeiros.
 
 - [ ] Mapear os 30 pontos do inventário a testes de recusa, projeção ou verificação autenticada da superfície, incluindo os casos em que preço de proposta e valores de cotação são autorizados.
 - [ ] Rodar lint, typecheck, domínio e integração completa protegida pela trava, incluindo a suíte RLS. Fazer build e conferir o seed e as páginas com consultor, operacional e financeiro em 1440 e 390.
