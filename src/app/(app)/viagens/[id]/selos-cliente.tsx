@@ -30,7 +30,7 @@ export function SelosDoCliente({ cadastro, criada }: { cadastro: Cadastro | null
             <span className="text-[13.5px] text-texto">{faltas}</span>
           </span>
         )}
-        <BotaoLink href={ficha}>Abrir a ficha do cliente</BotaoLink>
+        {!cadastro.clienteExcluido && <BotaoLink href={ficha}>Abrir a ficha do cliente</BotaoLink>}
       </div>
     </div>
   );

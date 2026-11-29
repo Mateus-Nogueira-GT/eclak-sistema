@@ -3,6 +3,7 @@ import {
   alertasDoCliente,
   dataEmCuiaba,
   cpfValido,
+  termoEhCpf,
   formatarCodigoCliente,
   formatarCpf,
   formatarTelefone,
@@ -303,5 +304,15 @@ describe("faltas para faturar", () => {
     expect(faltasComNomes({ cpfTitular: true, semPassaporte: ["Ana", "Pedro", "Lia"] })).toBe("falta o CPF do titular e o passaporte de Ana, Pedro e Lia");
     expect(faltasComNomes({ cpfTitular: true, semPassaporte: [] })).toBe("falta o CPF do titular");
     expect(faltasComNomes({ cpfTitular: false, semPassaporte: [] })).toBeNull();
+  });
+});
+
+describe("termoEhCpf", () => {
+  it("CPF com máscara ou 11 dígitos válidos; telefone e nome não", () => {
+    expect(termoEhCpf("529.982.247-25")).toBe(true);
+    expect(termoEhCpf(" 52998224725 ")).toBe(true);
+    expect(termoEhCpf("66991234567")).toBe(false);
+    expect(termoEhCpf("(66) 9 9123-4567")).toBe(false);
+    expect(termoEhCpf("Ana")).toBe(false);
   });
 });

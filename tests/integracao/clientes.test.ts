@@ -554,6 +554,37 @@ describe("pré-cadastro: completar e faltas por viagem", () => {
     expect((await ficha(u.id, clienteId)).faltasPorViagem).toEqual([]);
   });
 
+  describe("foraDaViagem: só pessoa nova depois da venda", () => {
+    const comLia = (uid: string, id: string) =>
+      entrada(uid, id, (f) => ({
+        titular: { id: f.pessoas[0].id, nome: f.pessoas[0].nome },
+        acompanhantes: [...f.pessoas.slice(1).map((p) => ({ id: p.id, nome: p.nome })), { nome: "Lia Prado" }],
+      }));
+
+    it("quem já estava no cadastro na venda e não viaja não entra; quem entrou depois entra", async () => {
+      const { u, clienteId, viagemId } = await preCadastro();
+      const ana = (await db.select().from(pessoas).where(eq(pessoas.nome, "Ana Prado")))[0];
+      await db.delete(viagemPassageiros).where(eq(viagemPassageiros.pessoaId, ana.id));
+      await db.update(viagens).set({ status: "vendida", vendidaEm: new Date() }).where(eq(viagens.id, viagemId));
+      expect((await ficha(u.id, clienteId)).foraDaViagem).toEqual([]);
+
+      const e = await comLia(u.id, clienteId);
+      expect(await comSessao(u.id, () => salvarCliente(e.dados, clienteId, e.atualizadoEm))).toMatchObject({ ok: true });
+      expect((await ficha(u.id, clienteId)).foraDaViagem).toEqual([{ pessoa: "Lia Prado", viagem: "ECL-0001-01" }]);
+    });
+
+    it("sem retrato do cadastro até a venda (ou sem vendida_em), não lista ninguém", async () => {
+      const { u, clienteId, viagemId } = await preCadastro();
+      await db.update(viagens).set({ status: "vendida", vendidaEm: new Date(Date.now() - 86_400_000) }).where(eq(viagens.id, viagemId));
+      const e = await comLia(u.id, clienteId);
+      expect(await comSessao(u.id, () => salvarCliente(e.dados, clienteId, e.atualizadoEm))).toMatchObject({ ok: true });
+      expect((await ficha(u.id, clienteId)).foraDaViagem).toEqual([]);
+
+      await db.update(viagens).set({ vendidaEm: null }).where(eq(viagens.id, viagemId));
+      expect((await ficha(u.id, clienteId)).foraDaViagem).toEqual([]);
+    });
+  });
+
   it("listarClientes: aviso pre_cadastro e preCadastro na lista e na ficha", async () => {
     const { u, clienteId } = await preCadastro();
     await criar(u.id);

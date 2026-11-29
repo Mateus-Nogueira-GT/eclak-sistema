@@ -283,18 +283,18 @@ async function passageirosDe(viagemIds: string[]) {
  */
 export async function cadastroDaViagem(
   viagemId: string,
-): Promise<{ clienteId: string; preCadastro: boolean; faltas: FaltasParaFaturar | null } | null> {
+): Promise<{ clienteId: string; preCadastro: boolean; clienteExcluido: boolean; faltas: FaltasParaFaturar | null } | null> {
   await exigirPerfil();
   if (!ehUuid(viagemId)) return null;
   const [v] = await db
-    .select({ clienteId: viagens.clienteId, status: viagens.status, conciliadaEm: viagens.conciliadaEm, preCadastro: clientes.preCadastro })
+    .select({ clienteId: viagens.clienteId, status: viagens.status, conciliadaEm: viagens.conciliadaEm, preCadastro: clientes.preCadastro, clienteExcluidoEm: clientes.excluidoEm })
     .from(viagens)
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
     .where(and(eq(viagens.id, viagemId), isNull(viagens.excluidoEm)))
     .limit(1);
   if (!v) return null;
   const faltas = v.status === "vendida" && !v.conciliadaEm ? ((await faltasDasViagens(db, [viagemId])).get(viagemId) ?? null) : null;
-  return { clienteId: v.clienteId, preCadastro: v.preCadastro, faltas };
+  return { clienteId: v.clienteId, preCadastro: v.preCadastro, clienteExcluido: v.clienteExcluidoEm !== null, faltas };
 }
 
 /**

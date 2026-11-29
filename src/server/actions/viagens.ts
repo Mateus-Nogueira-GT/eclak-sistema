@@ -190,6 +190,8 @@ export async function criarViagemComClienteNovo(
         const chave = i.path.map(String).join(".");
         if (!(chave in campos)) campos[chave] = i.message;
       }
+      // Mensagem só na linha: o agregado da lista repetiria o mesmo texto.
+      if (Object.keys(campos).some((k) => k.startsWith("cliente.acompanhantes."))) delete campos["cliente.acompanhantes"];
       return { ok: false, erro: p.error.issues[0].message, campos } satisfies Falha;
     }
     let r;

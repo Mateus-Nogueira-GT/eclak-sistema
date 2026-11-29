@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Plus, Search } from "lucide-react";
 import { Badge, Card, PageHeader } from "@/components/ui";
+import { termoEhCpf } from "@/domain/clientes";
 import { exigirPerfil } from "@/server/auth";
 import { listarClientes, obterCliente } from "@/server/queries/clientes";
 import { FormularioOrcamento } from "../formulario";
@@ -14,10 +15,11 @@ const dataIso = (v: string) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : "");
 const campoCls = "w-full rounded-[5px] border border-[#C9CDD1] bg-white px-3 py-2 text-[14px] text-texto outline-none focus:border-verde";
 const SUBTITULO = "Escolha o cliente ou cadastre só o nome e o telefone.";
 
-/** Link do "Abrir a viagem com um cliente novo": só dígitos (com ou sem máscara) vão para o telefone; o resto, para o nome. */
+/** Link do "Abrir a viagem com um cliente novo": só dígitos (com ou sem máscara) vão para o telefone; o resto, para o nome. CPF não vira telefone nem nome. */
 function hrefClienteNovo(busca: string) {
   const t = busca.trim();
   const q = new URLSearchParams({ novo: "1" });
+  if (termoEhCpf(t)) return `/viagens/novo?${q.toString()}`;
   if (t && /\d/.test(t) && /^[\d\s()+.-]+$/.test(t)) q.set("telefone", t.replace(/\D/g, ""));
   else if (t) q.set("nome", t);
   return `/viagens/novo?${q.toString()}`;

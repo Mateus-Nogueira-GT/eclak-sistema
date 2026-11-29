@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { Trash2 } from "lucide-react";
 import { Badge, Botao, Campo, Card, CardHeader, Select, inputCls } from "@/components/ui";
 import { FILIAIS, type Filial } from "@/domain/perfis";
@@ -37,6 +37,8 @@ export function FormularioViagemClienteNovo({ filial: filialInicial, nome: nomeI
   const [msg, setMsg] = useState<string | null>(null);
   const [emUso, setEmUso] = useState<EmUso[] | null>(null);
   const [pendente, iniciar] = useTransition();
+  // `pendente` só vale depois do render: um segundo clique antes dele criaria outro cliente.
+  const emVoo = useRef(false);
 
   function limpar(...chaves: string[]) {
     setErros((e) => {
@@ -53,6 +55,8 @@ export function FormularioViagemClienteNovo({ filial: filialInicial, nome: nomeI
   }
 
   function salvar(mesmoAssim: boolean) {
+    if (emVoo.current) return;
+    emVoo.current = true;
     setMsg(null);
     if (!mesmoAssim) setEmUso(null);
     const dados = {
@@ -65,7 +69,12 @@ export function FormularioViagemClienteNovo({ filial: filialInicial, nome: nomeI
       ...(mesmoAssim ? { mesmoAssim: true } : {}),
     };
     iniciar(async () => {
-      const r = await criarViagemComClienteNovo(dados);
+      let r: Resposta;
+      try {
+        r = await criarViagemComClienteNovo(dados);
+      } finally {
+        emVoo.current = false;
+      }
       if (r.ok) {
         router.push(`/viagens/${r.viagemId}?criada=1`);
         router.refresh();
@@ -148,7 +157,7 @@ export function FormularioViagemClienteNovo({ filial: filialInicial, nome: nomeI
 
         <fieldset className="mx-6 mt-5">
           <legend className="mb-2 text-[11px] font-bold uppercase tracking-[0.06em] text-cinza">Quem mais viaja (opcional)</legend>
-          {erros["cliente.acompanhantes"] && <p className="mb-2 text-[12px] text-texto">{erros["cliente.acompanhantes"]}</p>}
+          {erros["cliente.acompanhantes"] && !Object.keys(erros).some((k) => k.startsWith("cliente.acompanhantes.")) && <p className="mb-2 text-[12px] text-texto">{erros["cliente.acompanhantes"]}</p>}
           <div className="space-y-2">
             {acompanhantes.map((a, i) => {
               const k = `cliente.acompanhantes.${i}.nome`;

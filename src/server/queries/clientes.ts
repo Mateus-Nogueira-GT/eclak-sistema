@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import {
   alertasDoCliente,
   type ViagemAlerta,
@@ -16,7 +16,7 @@ import { ehUuid } from "@/server/acesso";
 import { exigirPerfil } from "@/server/auth";
 import { viagensComFaltas } from "@/server/clientes/faltas";
 import { db } from "@/server/db/client";
-import { clientes, pessoas, viagemPassageiros, viagens } from "@/server/db/schema";
+import { auditoria, clientes, pessoas, viagemPassageiros, viagens } from "@/server/db/schema";
 
 export type PessoaFicha = {
   id: string;
@@ -216,7 +216,11 @@ export async function obterCliente(id: string): Promise<ClienteFicha | null> {
   };
 }
 
-/** Uma linha por pessoa ativa e viagem `vendida` (não excluída, `fim >= hoje`) em que ela não é passageira. */
+/**
+ * Uma linha por pessoa ativa e viagem `vendida` (não excluída, `fim >= hoje`) em que ela não é passageira
+ * e que é pessoa nova: não estava no cadastro na hora da venda (último retrato da auditoria em `vendida_em`).
+ * Sem `vendida_em` ou sem retrato até a venda, a viagem não lista ninguém.
+ */
 async function foraDaViagem(
   clienteId: string,
   codigoCliente: number,
@@ -224,7 +228,7 @@ async function foraDaViagem(
   hoje: string,
 ): Promise<{ pessoa: string; viagem: string }[]> {
   const vs = await db
-    .select({ id: viagens.id, seq: viagens.seq })
+    .select({ id: viagens.id, seq: viagens.seq, vendidaEm: viagens.vendidaEm })
     .from(viagens)
     .where(and(eq(viagens.clienteId, clienteId), eq(viagens.status, "vendida"), gte(viagens.fim, hoje), isNull(viagens.excluidoEm)))
     .orderBy(asc(viagens.inicio), asc(viagens.seq));
@@ -233,9 +237,21 @@ async function foraDaViagem(
     .select({ viagemId: viagemPassageiros.viagemId, pessoaId: viagemPassageiros.pessoaId })
     .from(viagemPassageiros)
     .where(inArray(viagemPassageiros.viagemId, vs.map((v) => v.id)));
-  return vs.flatMap((v) => {
+  const linhas: { pessoa: string; viagem: string }[] = [];
+  for (const v of vs) {
+    if (!v.vendidaEm) continue;
+    const [retrato] = await db
+      .select({ depois: auditoria.depois })
+      .from(auditoria)
+      .where(and(eq(auditoria.tabela, "clientes"), eq(auditoria.registroId, clienteId), sql`${auditoria.em} <= (select ${viagens.vendidaEm} from ${viagens} where ${viagens.id} = ${v.id})`))
+      .orderBy(desc(auditoria.em), desc(auditoria.id))
+      .limit(1);
+    const listadas = (retrato?.depois as { pessoas?: { id?: string }[] } | null | undefined)?.pessoas;
+    if (!Array.isArray(listadas)) continue;
+    const naVenda = new Set(listadas.map((p) => p.id));
     const naViagem = new Set(pax.filter((p) => p.viagemId === v.id).map((p) => p.pessoaId));
     const viagem = formatarCodigoViagem(codigoCliente, v.seq);
-    return ativas.filter((p) => !naViagem.has(p.id)).map((p) => ({ pessoa: p.nome, viagem }));
-  });
+    for (const p of ativas) if (!naViagem.has(p.id) && !naVenda.has(p.id)) linhas.push({ pessoa: p.nome, viagem });
+  }
+  return linhas;
 }

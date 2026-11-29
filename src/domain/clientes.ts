@@ -25,6 +25,13 @@ export function cpfValido(digitos: string): boolean {
   return calc(9) === Number(digitos[9]) && calc(10) === Number(digitos[10]);
 }
 
+/** O termo digitado na busca é um CPF: máscara `000.000.000-00` ou 11 dígitos que passam em `cpfValido`. */
+export function termoEhCpf(termo: string): boolean {
+  const t = termo.trim();
+  if (/^\d{3}\.\d{3}\.\d{3}-\d{2}$/.test(t)) return true;
+  return /^\d{11}$/.test(t) && cpfValido(t);
+}
+
 export function formatarCpf(digitos: string): string {
   if (digitos.length !== 11) return digitos;
   return `${digitos.slice(0, 3)}.${digitos.slice(3, 6)}.${digitos.slice(6, 9)}-${digitos.slice(9)}`;
