@@ -552,7 +552,8 @@ describe("pedidos e versões", () => {
     expect(doConsultor.versoes[1]).toMatchObject({ enviadoPor: "Teste consultor", decididoPor: "Teste diretor" });
     expect(doConsultor.versoes.every((x) => !("preco" in x))).toBe(true);
     const { referencia, ...semReferencia } = doConsultor;
-    expect(referencia).toMatchObject({ forma: "Crédito 2x a 6x (referência)" });
+    // aguardando_aprovacao: os números vêm da versão enviada (C10), não do cálculo na forma de referência
+    expect(referencia).toMatchObject({ forma: "Cartão em 6x", origem: "versao", numeroVersao: 2, opcoes: [] });
     const s = json(semReferencia);
     expect(s).not.toContain('"preco');
     expect(s).not.toContain('"custo');

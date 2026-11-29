@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq, isNull } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
+import { rotuloForma, type ResultadoVersao } from "@/domain/aprovacoes";
 import { REGRAS_INICIAIS } from "@/domain/regras";
 import { db } from "@/server/db/client";
 import { auditoria, cotacoes, itensViagem, usuarios, versoesPrecificacao, viagens } from "@/server/db/schema";
 import { salvarCliente, type ClienteEntrada } from "@/server/actions/clientes";
 import { salvarRegras } from "@/server/actions/regras";
+import { aprovarComAjuste, enviarParaAprovacao } from "@/server/actions/aprovacoes";
 import {
   alterarOrcamento,
   criarOrcamento,
@@ -19,7 +21,14 @@ import {
 } from "@/server/actions/viagens";
 import { obterCliente } from "@/server/queries/clientes";
 import { regrasVigentes } from "@/server/queries/regras";
-import { consultoresDasViagens, listarOrcamentos, obterPrecificacao, type CamadaEstrategica } from "@/server/queries/viagens";
+import {
+  consultoresDasViagens,
+  listarOrcamentos,
+  obterPrecificacao,
+  obterProposta,
+  type CamadaEstrategica,
+  type FichaPrecificacao,
+} from "@/server/queries/viagens";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 
 const souza: ClienteEntrada = {
@@ -589,5 +598,146 @@ describe("lista de viagens: filtros", () => {
       { id: a.u.id, nome: "Ana Consultora" },
       { id: b.u.id, nome: "Bruno Consultor" },
     ]);
+  });
+});
+
+describe("três números", () => {
+  beforeEach(limparBanco);
+
+  const CHAVES_REFERENCIA = ["forma", "numeroVersao", "opcoes", "origem", "porPessoa", "precoCliente", "precoPacote", "taxaServico"];
+  // Chaves estratégicas que a ficha nunca entrega a consultor e operacional, em nenhum nível.
+  const PROIBIDAS = ["margemLiquida", "margemLiquidaPct", "imposto", "taxaPct", "taxas", "compensacao", "custo", "custoAVista", "final", "finalPct"];
+
+  /** Consultor e operacional: sem camada estratégica, sem margem da versão, sem chave proibida em nenhum nível. */
+  function semEstrategico(ficha: FichaPrecificacao) {
+    expect("estrategico" in ficha).toBe(false);
+    expect("margemDaVersao" in ficha).toBe(false);
+    const k = chaves(ficha);
+    for (const proibida of PROIBIDAS) expect(k.has(proibida), proibida).toBe(false);
+    expect(Object.keys(ficha.referencia!).sort()).toEqual(CHAVES_REFERENCIA);
+  }
+
+  async function viagemCotada() {
+    const { u, clienteId, pessoas } = await cenario();
+    const op = await criarUsuarioTeste("operacional");
+    const d = await criarUsuarioTeste("diretor");
+    const { id } = await novoOrcamento(u.id, clienteId, pessoas);
+    const hotel = await item(u.id, id, { tipo: "Hotelaria", servico: "Palazzo Barocci", cidade: "Roma", diarias: 3 });
+    await cotacao(u.id, hotel, { valor: "3.106,00", comissao: "4", descontoAVista: "4" });
+    await cotacao(u.id, hotel, { valor: "3.300,00" });
+    const passeio = await item(u.id, id, { servico: "Coliseu" });
+    await cotacao(u.id, passeio, { valor: "500,00" });
+    return { u, op, d, id, passeio };
+  }
+
+  it("em edição: preço do pacote, taxa de serviço e as 4 formas da proposta, do cálculo atual; nada estratégico", async () => {
+    const { u, op, d, id } = await viagemCotada();
+    const diretor = (await comSessao(d.id, () => obterPrecificacao(id)))!;
+    const e = diretor.estrategico as CamadaEstrategica;
+    const ref = e.precificacao.porForma[2];
+    expect("margemDaVersao" in diretor).toBe(false);
+
+    for (const quem of [u.id, op.id]) {
+      const ficha = (await comSessao(quem, () => obterPrecificacao(id)))!;
+      semEstrategico(ficha);
+      const r = ficha.referencia!;
+      expect(r).toMatchObject({
+        forma: "Crédito 2x a 6x (referência)",
+        precoCliente: ref.precoCliente.toString(),
+        precoPacote: ref.preco.toString(),
+        taxaServico: (19n * 15000n).toString(),
+        origem: "calculo",
+        numeroVersao: null,
+      });
+      expect(r.taxaServico).toBe(ref.taxaServico.toString());
+      expect(r.opcoes).toHaveLength(4);
+      for (const o of r.opcoes) expect(Object.keys(o).sort()).toEqual(["porPessoa", "precoCliente", "precoPacote", "rotulo"]);
+      expect(r.opcoes.map((o) => o.rotulo)).toEqual([
+        "Pix / cartão direto no fornecedor",
+        "Crédito 1x",
+        "Crédito 2x a 6x (referência)",
+        "Crédito 7x a 10x",
+      ]);
+      expect(r.opcoes.some((o) => o.rotulo.includes("antecipação"))).toBe(false);
+      const formas = [0, 1, 2, 3].map((i) => e.precificacao.porForma[i]);
+      expect(r.opcoes.map((o) => [o.precoPacote, o.precoCliente, o.porPessoa])).toEqual(
+        formas.map((f) => [f.preco.toString(), f.precoCliente.toString(), ((f.precoCliente + 1n) / 2n).toString()]),
+      );
+    }
+  });
+
+  it("enviada e aprovada com preço do Diretor: os números da versão, iguais aos da proposta; margem da versão só para a gestão", async () => {
+    const { u, op, d, id, passeio } = await viagemCotada();
+    const formula = ((await comSessao(d.id, () => obterPrecificacao(id)))!.estrategico as CamadaEstrategica).precificacao.porForma[2].preco;
+    // Diretor envia com preço informado e forma fora da referência: difere do cálculo atual.
+    const env = await comSessao(d.id, () => enviarParaAprovacao(id, { forma: { tipo: "boleto", parcelas: 4 }, preco: "50.000,00", alteracao: "" }));
+    if (!env.ok) throw new Error(env.erro);
+    const [v1] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, env.id));
+    const r1 = v1.resultado as ResultadoVersao;
+    for (const quem of [u.id, op.id]) {
+      const ficha = (await comSessao(quem, () => obterPrecificacao(id)))!;
+      expect(ficha.status).toBe("aguardando_aprovacao");
+      semEstrategico(ficha);
+      expect(ficha.referencia).toEqual({
+        forma: rotuloForma({ tipo: "boleto", parcelas: 4 }),
+        precoCliente: r1.precoCliente,
+        porPessoa: r1.porPessoa,
+        precoPacote: "5000000",
+        taxaServico: r1.taxaServico,
+        opcoes: [],
+        origem: "versao",
+        numeroVersao: 1,
+      });
+    }
+    const dAguardando = (await comSessao(d.id, () => obterPrecificacao(id)))!;
+    expect(dAguardando.margemDaVersao).toEqual({ final: r1.final, finalPct: r1.finalPct });
+
+    // Aprovada com ajuste: nova versão (V2) com preço do Diretor, diferente da fórmula.
+    const aj = await comSessao(d.id, () => aprovarComAjuste(env.id, { preco: "7.000,01", forma: { tipo: "credito", parcelas: 6 } }));
+    if (!aj.ok) throw new Error(aj.erro);
+    const [v2] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, aj.id));
+    const r2 = v2.resultado as ResultadoVersao;
+    expect(v2.preco).toBe(700001n);
+    expect(v2.preco).not.toBe(formula);
+    const p = await comSessao(u.id, () => obterProposta(id));
+    if (!p.ok) throw new Error(p.erro);
+    for (const quem of [u.id, op.id]) {
+      const ficha = (await comSessao(quem, () => obterPrecificacao(id)))!;
+      expect(ficha.status).toBe("aprovado");
+      semEstrategico(ficha);
+      expect(ficha.referencia).toEqual({
+        forma: p.proposta.forma,
+        precoCliente: p.proposta.total.toString(),
+        porPessoa: p.proposta.porPessoa.toString(),
+        precoPacote: "700001",
+        taxaServico: p.proposta.taxaServico.toString(),
+        opcoes: [],
+        origem: "versao",
+        numeroVersao: 2,
+      });
+    }
+    const dAprovado = (await comSessao(d.id, () => obterPrecificacao(id)))!;
+    expect(dAprovado.margemDaVersao).toEqual({ final: r2.final, finalPct: r2.finalPct });
+    expect(dAprovado.margemDaVersao!.finalPct).not.toBe(r1.finalPct);
+
+    // Versão antiga, sem os valores ao cliente gravados: a ficha recalcula como a proposta.
+    const antigo: ResultadoVersao = { ...r2 };
+    delete antigo.taxaServico;
+    delete antigo.precoCliente;
+    delete antigo.porPessoa;
+    await db.update(versoesPrecificacao).set({ resultado: antigo }).where(eq(versoesPrecificacao.id, v2.id));
+    const pAntiga = await comSessao(u.id, () => obterProposta(id));
+    if (!pAntiga.ok) throw new Error(pAntiga.erro);
+    expect(pAntiga.proposta).toEqual(p.proposta);
+    const fAntiga = (await comSessao(u.id, () => obterPrecificacao(id)))!;
+    expect(fAntiga.referencia).toMatchObject({ precoCliente: p.proposta.total.toString(), porPessoa: p.proposta.porPessoa.toString(), taxaServico: p.proposta.taxaServico.toString() });
+
+    // Editada depois da aprovação: volta ao cálculo atual.
+    await item(u.id, id, { servico: "Coliseu noturno" }, passeio);
+    const editada = (await comSessao(u.id, () => obterPrecificacao(id)))!;
+    expect(editada.status).toBe("em_edicao");
+    expect(editada.referencia).toMatchObject({ origem: "calculo", numeroVersao: null });
+    expect(editada.referencia!.opcoes).toHaveLength(4);
+    expect("margemDaVersao" in (await comSessao(d.id, () => obterPrecificacao(id)))!).toBe(false);
   });
 });

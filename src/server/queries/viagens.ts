@@ -15,6 +15,7 @@ import { arredondar } from "@/domain/decimal";
 import {
   custoLiquido,
   FORMA_REFERENCIA,
+  INDICES_FORMAS_PROPOSTA,
   margemDaAprovacao,
   precificar,
   type FormaPagamento,
@@ -130,10 +131,29 @@ export type FichaPrecificacao = {
    */
   estrategico?: CamadaEstrategica | { erro: string };
   /**
-   * Valor de referência para o cliente (visível a todos os perfis): preço do pacote + taxa de serviço, no pior custo
-   * e na forma de referência. Centavos como texto. `null` sem item cotado ou se o cálculo não for possível.
+   * Valores para o cliente (visíveis a todos os perfis; o cliente os recebe na proposta). Centavos como texto.
+   * - `em_edicao`, `devolvido` e demais status: do cálculo atual, no pior custo e na forma de referência
+   *   (`origem: "calculo"`); `opcoes` são as formas da proposta (`INDICES_FORMAS_PROPOSTA`), sem as de referência.
+   * - `aguardando_aprovacao` (versão aguardando mais recente) e `aprovado` (versão aprovada): da versão, os mesmos
+   *   números do PDF da proposta (`valoresAoClienteDaVersao`); `origem: "versao"`, `opcoes` vazio.
+   * `precoCliente` = `precoPacote` + `taxaServico` (dias × taxa por dia). `null` sem item cotado ou se o cálculo
+   * não for possível.
    */
-  referencia: { precoCliente: string; porPessoa: string; forma: string } | null;
+  referencia: {
+    forma: string;
+    precoCliente: string;
+    porPessoa: string;
+    precoPacote: string;
+    taxaServico: string;
+    opcoes: { rotulo: string; precoPacote: string; precoCliente: string; porPessoa: string }[];
+    origem: "calculo" | "versao";
+    numeroVersao: number | null;
+  } | null;
+  /**
+   * Só para diretor, fin_operacional e fin_estrategico, e só com `referencia.origem === "versao"`: margem líquida
+   * gravada na versão (a mesma de Aprovações). Ausente (sem a chave) para os demais perfis.
+   */
+  margemDaVersao?: { final: string; finalPct: string };
   /** Visível a todos: há item cotado, mas os Parâmetros vigentes não permitem calcular o valor de referência. */
   referenciaErro: boolean;
 };
@@ -496,15 +516,49 @@ export async function obterPrecificacao(viagemId: string): Promise<FichaPrecific
     referenciaErro: false,
   };
   const estrategico = veCamadaEstrategica(usuario.perfil);
-  // A conta usa a camada estratégica, mas só o preço ao cliente sai dela.
-  if (todos.some((x) => x.item.tipo !== "Aéreo" && x.cotacoes.length > 0)) {
+  // Enviada ou aprovada: os números são os da versão (os do PDF da proposta), não os do cálculo atual.
+  const versao = await versaoDosNumeros(v);
+  if (versao) {
     try {
-      const preco = camadaEstrategica(todos, dias, regras).precificacao.porForma[FORMA_REFERENCIA];
-      const n = BigInt(Math.max(resposta.passageiros.length, 1));
+      const val = await valoresAoClienteDaVersao(versao, () => regrasDaVersao(versao.regrasVersaoId));
       resposta.referencia = {
+        forma: val.forma,
+        precoCliente: val.precoCliente.toString(),
+        porPessoa: val.porPessoa.toString(),
+        precoPacote: val.preco.toString(),
+        taxaServico: val.taxaServico.toString(),
+        opcoes: [],
+        origem: "versao",
+        numeroVersao: versao.numero,
+      };
+      if (estrategico) {
+        const res = versao.resultado as ResultadoVersao;
+        resposta.margemDaVersao = { final: res.final, finalPct: res.finalPct };
+      }
+    } catch (e) {
+      console.error("Erro ao ler os valores da versão", { viagemId: v.id, versaoId: versao.id, erro: (e as Error)?.message });
+      resposta.referenciaErro = true;
+    }
+  } else if (todos.some((x) => x.item.tipo !== "Aéreo" && x.cotacoes.length > 0)) {
+    // A conta usa a camada estratégica, mas só os valores ao cliente saem dela (campo a campo).
+    try {
+      const porForma = camadaEstrategica(todos, dias, regras).precificacao.porForma;
+      const n = BigInt(Math.max(resposta.passageiros.length, 1));
+      const preco = porForma[FORMA_REFERENCIA];
+      resposta.referencia = {
+        forma: preco.rotulo,
         precoCliente: preco.precoCliente.toString(),
         porPessoa: arredondar(preco.precoCliente, n).toString(),
-        forma: preco.rotulo,
+        precoPacote: preco.preco.toString(),
+        taxaServico: preco.taxaServico.toString(),
+        opcoes: INDICES_FORMAS_PROPOSTA.map((i) => ({
+          rotulo: porForma[i].rotulo,
+          precoPacote: porForma[i].preco.toString(),
+          precoCliente: porForma[i].precoCliente.toString(),
+          porPessoa: arredondar(porForma[i].precoCliente, n).toString(),
+        })),
+        origem: "calculo",
+        numeroVersao: null,
       };
     } catch (e) {
       console.error("Erro ao calcular o valor de referência", { viagemId: v.id, erro: (e as Error)?.message });
@@ -525,6 +579,55 @@ export async function obterPrecificacao(viagemId: string): Promise<FichaPrecific
 }
 
 const decisor = alias(usuarios, "decisor");
+
+type VersaoLinha = typeof versoesPrecificacao.$inferSelect;
+
+/**
+ * Versão de onde vêm os números da ficha (C10): a `aguardando` mais recente em `aguardando_aprovacao`, a aprovada
+ * em `aprovado`. `null` nos demais status (vale o cálculo atual) ou se a versão não for encontrada.
+ */
+async function versaoDosNumeros(v: typeof viagens.$inferSelect): Promise<VersaoLinha | null> {
+  if (v.status === "aguardando_aprovacao") {
+    const [ver] = await db
+      .select()
+      .from(versoesPrecificacao)
+      .where(and(eq(versoesPrecificacao.viagemId, v.id), eq(versoesPrecificacao.status, "aguardando")))
+      .orderBy(desc(versoesPrecificacao.numero))
+      .limit(1);
+    return ver ?? null;
+  }
+  if (v.status === "aprovado" && v.versaoAprovadaId) {
+    const [ver] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, v.versaoAprovadaId));
+    return ver ?? null;
+  }
+  return null;
+}
+
+/**
+ * Valores para o cliente de uma versão: os do PDF da proposta e dos três números da ficha. Lidos do `resultado`
+ * gravado; versões antigas, sem eles, recalculam com as regras da versão (`regrasDaVersao`, chamada só nesse caso).
+ */
+export async function valoresAoClienteDaVersao(
+  ver: VersaoLinha,
+  regrasDaVersao: () => Promise<Regras>,
+): Promise<{ preco: bigint; taxaServico: bigint; precoCliente: bigint; porPessoa: bigint; forma: string }> {
+  const res = ver.resultado as ResultadoVersao;
+  const forma = rotuloForma(ver.forma as FormaPagamento);
+  if (res.taxaServico !== undefined && res.precoCliente !== undefined && res.porPessoa !== undefined) {
+    return {
+      preco: ver.preco,
+      taxaServico: BigInt(res.taxaServico),
+      precoCliente: BigInt(res.precoCliente),
+      porPessoa: BigInt(res.porPessoa),
+      forma,
+    };
+  }
+  const regras = await regrasDaVersao();
+  const taxaServico = BigInt(ver.dias) * BigInt(regras.taxaServicoPorDia);
+  const precoCliente = ver.preco + taxaServico;
+  const s = ver.snapshot as Snapshot;
+  return { preco: ver.preco, taxaServico, precoCliente, porPessoa: arredondar(precoCliente, BigInt(Math.max(s.passageiros.length, 1))), forma };
+}
 
 /** Versões da viagem, mais recentes primeiro; `preco` só com `estrategico`. */
 async function versoesDe(viagemId: string, estrategico: boolean): Promise<VersaoFicha[]> {
@@ -771,19 +874,7 @@ export async function obterProposta(viagemId: string): Promise<{ ok: true; propo
   if (!l.v.versaoAprovadaId) return { ok: false, erro: MSG_PROPOSTA_INDISPONIVEL };
   const [ver] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, l.v.versaoAprovadaId));
   const s = ver.snapshot as Snapshot;
-  const res = ver.resultado as ResultadoVersao;
-  // Valores para o cliente gravados na versão; versões antigas, sem eles, recalculam com as regras da versão.
-  let taxaServico: bigint, total: bigint, porPessoa: bigint;
-  if (res.taxaServico !== undefined && res.precoCliente !== undefined && res.porPessoa !== undefined) {
-    taxaServico = BigInt(res.taxaServico);
-    total = BigInt(res.precoCliente);
-    porPessoa = BigInt(res.porPessoa);
-  } else {
-    const regras = await regrasDaVersao(ver.regrasVersaoId);
-    taxaServico = BigInt(ver.dias) * BigInt(regras.taxaServicoPorDia);
-    total = ver.preco + taxaServico;
-    porPessoa = arredondar(total, BigInt(Math.max(s.passageiros.length, 1)));
-  }
+  const valores = await valoresAoClienteDaVersao(ver, () => regrasDaVersao(ver.regrasVersaoId));
   return {
     ok: true,
     proposta: {
@@ -803,10 +894,10 @@ export async function obterProposta(viagemId: string): Promise<{ ok: true; propo
             ? { tipo: i.tipo, cidade: null, servico: "Taxa de roteiro", checkin: null, checkout: null, diarias: null }
             : { tipo: i.tipo, cidade: i.cidade, servico: i.servico, checkin: i.checkin, checkout: i.checkout, diarias: i.diarias },
         ),
-      total,
-      taxaServico,
-      porPessoa,
-      forma: rotuloForma(ver.forma as FormaPagamento),
+      total: valores.precoCliente,
+      taxaServico: valores.taxaServico,
+      porPessoa: valores.porPessoa,
+      forma: valores.forma,
       validade: VALIDADE_PROPOSTA,
       aprovadaEm: ver.decididoEm,
       desatualizada: l.v.status !== "aprovado",
