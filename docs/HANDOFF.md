@@ -257,7 +257,7 @@ Rulings da tarefa do agendador (Task 7):
   - **R3.** Os valores ao cliente de uma versão saem de uma função única (`valoresAoClienteDaVersao`), usada pela proposta e pela ficha.
   - **R4.** A busca sem acento do navegador é `normalizarBusca`.
   - **Ruling do T8:** o teste `vendas.test.ts` (aéreo) manteve um fornecedor líquido "Aérea Teste" para preservar os números financeiros; a recusa do aéreo sem fornecedor é testada em `aprovacoes.test.ts`.
-- **Pendências menores (não bloqueiam):** o painel de erro do seletor pode ficar velho depois de cancelar e reabrir; a tarifa do aéreo não zera depois do cadastro rápido; o sufixo da margem usa `margemDaVersao`, não `daVersao`; o detalhamento na visão da versão usa o cálculo atual; o destaque do Simulador (índice 2) cai na Compensação, como antes; o helper `cotacao` está repetido em 4 testes; a comparação tem `try/catch` silencioso nos menores; `<dd>` vazio quando não há desconto; o filtro compacto remove "ecl" em qualquer posição.
+- **Pendências menores (não bloqueiam):** o painel de erro do seletor pode ficar velho depois de cancelar e reabrir; o sufixo da margem usa `margemDaVersao`, não `daVersao`; o detalhamento na visão da versão usa o cálculo atual; o destaque do Simulador (índice 2) cai na Compensação, como antes; o helper `cotacao` está repetido em 4 testes; a comparação tem `try/catch` silencioso nos menores; `<dd>` vazio quando não há desconto; o filtro compacto remove "ecl" em qualquer posição.
 
 ## 6. Decisões tomadas (todas)
 
