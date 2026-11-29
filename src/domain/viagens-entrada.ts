@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MOEDAS } from "./cambio";
-import { dataReal } from "./clientes-entrada";
+import { clienteRapidoSchema, dataReal } from "./clientes-entrada";
 import { lerPercentual, lerReais } from "./dinheiro";
 import type { TipoItem } from "./precificacao";
 
@@ -40,10 +40,19 @@ const dataOpcional = z
     return v;
   });
 
-const camposOrcamento = {
+const camposViagem = {
   destino: obrigatorio("Informe o destino", 200),
   inicio: dataObrigatoria,
   fim: dataObrigatoria,
+  observacoes: texto(4000),
+  /** Viagem internacional (aviso de passaporte × volta). Omitido: no novo, `true`; na edição, mantém. */
+  internacional: z.boolean({ error: "Valor inválido" }).optional(),
+};
+
+const camposOrcamento = {
+  destino: camposViagem.destino,
+  inicio: camposViagem.inicio,
+  fim: camposViagem.fim,
   passageiros: z
     .array(z.string({ error: MSG_PASSAGEIRO_ALHEIO }).regex(UUID, MSG_PASSAGEIRO_ALHEIO), {
       error: "Escolha ao menos um passageiro",
@@ -51,9 +60,8 @@ const camposOrcamento = {
     .min(1, "Escolha ao menos um passageiro")
     .max(MAX_PASSAGEIROS, "Passageiros demais")
     .transform((ids) => [...new Set(ids.map((x) => x.toLowerCase()))]),
-  observacoes: texto(4000),
-  /** Viagem internacional (aviso de passaporte × volta). Omitido: no novo, `true`; na edição, mantém. */
-  internacional: z.boolean({ error: "Valor inválido" }).optional(),
+  observacoes: camposViagem.observacoes,
+  internacional: camposViagem.internacional,
 };
 
 const voltaDepoisDaIda = (v: { inicio: string; fim: string }, ctx: z.RefinementCtx) => {
@@ -68,6 +76,15 @@ export const novoOrcamentoSchema = z
   .strictObject({
     clienteId: z.string({ error: "Cliente não encontrado" }).regex(UUID, "Cliente não encontrado"),
     ...camposOrcamento,
+  })
+  .superRefine(voltaDepoisDaIda);
+
+/** Atalho: viagem com cliente novo (pré-cadastro). `mesmoAssim` ignora o aviso de telefone repetido. */
+export const viagemClienteNovoSchema = z
+  .strictObject({
+    cliente: clienteRapidoSchema,
+    ...camposViagem,
+    mesmoAssim: z.boolean().optional(),
   })
   .superRefine(voltaDepoisDaIda);
 

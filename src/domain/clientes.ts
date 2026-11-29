@@ -46,6 +46,50 @@ export function formatarTelefone(digitos: string): string {
   return digitos;
 }
 
+/** Mesmo telefone: dígitos, mesmo DDD (2 primeiros) e mesmos 8 últimos (ignora o 9 e a máscara). */
+export function telefonesIguais(a: string, b: string): boolean {
+  const da = normalizarTelefone(a);
+  const db = normalizarTelefone(b);
+  if (da.length < 10 || db.length < 10) return false;
+  return da.slice(0, 2) === db.slice(0, 2) && da.slice(-8) === db.slice(-8);
+}
+
+// ---------- Faltas para faturar ----------
+
+export type PessoaParaFaturar = {
+  nome: string;
+  cpf: string | null;
+  passaporte: string | null;
+  validadePassaporte: string | null;
+};
+export type FaltasParaFaturar = { cpfTitular: boolean; semPassaporte: string[] };
+
+/** CPF do titular e passaporte (número e validade) de quem viaja; vale também para viagem nacional. */
+export function faltasParaFaturar(titular: PessoaParaFaturar | null, passageiros: PessoaParaFaturar[]): FaltasParaFaturar {
+  return {
+    cpfTitular: !titular?.cpf,
+    semPassaporte: passageiros.filter((p) => !p.passaporte || !p.validadePassaporte).map((p) => p.nome),
+  };
+}
+
+export const temFaltas = (f: FaltasParaFaturar): boolean => f.cpfTitular || f.semPassaporte.length > 0;
+
+export function textoDasFaltas(f: FaltasParaFaturar): string | null {
+  if (!temFaltas(f)) return null;
+  const n = f.semPassaporte.length;
+  const pass = n > 0 ? `o passaporte de ${n} ${n === 1 ? "passageiro" : "passageiros"}` : null;
+  const partes = [f.cpfTitular ? "o CPF do titular" : null, pass].filter(Boolean);
+  return `Falta ${partes.join(" e ")}`;
+}
+
+export function faltasComNomes(f: FaltasParaFaturar): string | null {
+  if (!temFaltas(f)) return null;
+  const nomes = f.semPassaporte;
+  const lista = nomes.length > 1 ? `${nomes.slice(0, -1).join(", ")} e ${nomes[nomes.length - 1]}` : (nomes[0] ?? "");
+  const partes = [f.cpfTitular ? "o CPF do titular" : null, nomes.length ? `o passaporte de ${lista}` : null].filter(Boolean);
+  return `falta ${partes.join(" e ")}`;
+}
+
 // ---------- Código ----------
 
 export function formatarCodigoCliente(n: number): string {

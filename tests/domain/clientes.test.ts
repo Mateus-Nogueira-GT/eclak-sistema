@@ -12,6 +12,11 @@ import {
   normalizarCpf,
   normalizarTelefone,
   telefoneValido,
+  telefonesIguais,
+  faltasParaFaturar,
+  temFaltas,
+  textoDasFaltas,
+  faltasComNomes,
   NOMES_TIPO_CLIENTE,
   TIPOS_CLIENTE,
 } from "@/domain/clientes";
@@ -242,5 +247,61 @@ describe("hojeEmCuiaba", () => {
   it("dataEmCuiaba: a data do instante em Cuiabá (não a de UTC)", () => {
     expect(dataEmCuiaba(new Date("2026-11-21T02:00:00Z"))).toBe("2026-11-20");
     expect(dataEmCuiaba(new Date("2026-11-21T04:00:00Z"))).toBe("2026-11-21");
+  });
+});
+
+describe("telefonesIguais", () => {
+  it("ignora o 9 e a máscara, exige o mesmo DDD", () => {
+    expect(telefonesIguais("66991234567", "6691234567")).toBe(true);
+    expect(telefonesIguais("(66) 9 9123-4567", "6691234567")).toBe(true);
+    expect(telefonesIguais("66991234567", "65991234567")).toBe(false);
+    expect(telefonesIguais("66991234567", "66991234568")).toBe(false);
+  });
+});
+
+describe("faltas para faturar", () => {
+  const p = (o: Partial<{ nome: string; cpf: string | null; passaporte: string | null; validadePassaporte: string | null }> = {}) => ({
+    nome: "Ana",
+    cpf: "52998224725",
+    passaporte: "FA123",
+    validadePassaporte: "2035-01-01",
+    ...o,
+  });
+  it("sem titular", () => {
+    expect(faltasParaFaturar(null, [])).toEqual({ cpfTitular: true, semPassaporte: [] });
+  });
+  it("titular sem CPF", () => {
+    expect(faltasParaFaturar(p({ cpf: null }), [])).toEqual({ cpfTitular: true, semPassaporte: [] });
+  });
+  it("passageiro com número sem validade e vice-versa", () => {
+    const f = faltasParaFaturar(p(), [
+      p({ nome: "A", validadePassaporte: null }),
+      p({ nome: "B", passaporte: null }),
+      p({ nome: "C" }),
+    ]);
+    expect(f).toEqual({ cpfTitular: false, semPassaporte: ["A", "B"] });
+  });
+  it("validade vencida não falta", () => {
+    expect(faltasParaFaturar(p(), [p({ validadePassaporte: "2020-01-01" })]).semPassaporte).toEqual([]);
+  });
+  it("temFaltas", () => {
+    expect(temFaltas({ cpfTitular: false, semPassaporte: [] })).toBe(false);
+    expect(temFaltas({ cpfTitular: true, semPassaporte: [] })).toBe(true);
+    expect(temFaltas({ cpfTitular: false, semPassaporte: ["A"] })).toBe(true);
+  });
+  it("textoDasFaltas", () => {
+    expect(textoDasFaltas({ cpfTitular: true, semPassaporte: [] })).toBe("Falta o CPF do titular");
+    expect(textoDasFaltas({ cpfTitular: false, semPassaporte: ["Ana"] })).toBe("Falta o passaporte de 1 passageiro");
+    expect(textoDasFaltas({ cpfTitular: false, semPassaporte: ["Ana", "Pedro"] })).toBe("Falta o passaporte de 2 passageiros");
+    expect(textoDasFaltas({ cpfTitular: true, semPassaporte: ["Ana"] })).toBe("Falta o CPF do titular e o passaporte de 1 passageiro");
+    expect(textoDasFaltas({ cpfTitular: false, semPassaporte: [] })).toBeNull();
+  });
+  it("faltasComNomes", () => {
+    expect(faltasComNomes({ cpfTitular: false, semPassaporte: ["Ana Souza", "Pedro Souza"] })).toBe("falta o passaporte de Ana Souza e Pedro Souza");
+    expect(faltasComNomes({ cpfTitular: false, semPassaporte: ["Ana", "Pedro", "Lia"] })).toBe("falta o passaporte de Ana, Pedro e Lia");
+    expect(faltasComNomes({ cpfTitular: false, semPassaporte: ["Ana"] })).toBe("falta o passaporte de Ana");
+    expect(faltasComNomes({ cpfTitular: true, semPassaporte: ["Ana", "Pedro", "Lia"] })).toBe("falta o CPF do titular e o passaporte de Ana, Pedro e Lia");
+    expect(faltasComNomes({ cpfTitular: true, semPassaporte: [] })).toBe("falta o CPF do titular");
+    expect(faltasComNomes({ cpfTitular: false, semPassaporte: [] })).toBeNull();
   });
 });

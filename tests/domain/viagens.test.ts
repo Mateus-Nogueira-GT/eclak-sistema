@@ -1,3 +1,4 @@
+import { viagemClienteNovoSchema } from "@/domain/viagens-entrada";
 import { describe, expect, it } from "vitest";
 import {
   ROTULOS_STATUS_ORCAMENTO,
@@ -24,5 +25,31 @@ describe("viagens", () => {
     expect(STATUS_ORCAMENTO).toEqual(["em_edicao", "aguardando_aprovacao", "aprovado", "devolvido", "vendida"]);
     expect(ROTULOS_STATUS_ORCAMENTO.aguardando_aprovacao).toBe("Aguardando aprovação");
     expect(ROTULOS_STATUS_ORCAMENTO.em_edicao).toBe("Em edição");
+  });
+});
+
+describe("viagemClienteNovoSchema", () => {
+  const ok = {
+    cliente: { nome: "Ana", telefone: "66999990000" },
+    destino: "Lisboa",
+    inicio: "2027-05-01",
+    fim: "2027-05-10",
+  };
+  it("aceita o mínimo", () => {
+    expect(viagemClienteNovoSchema.safeParse(ok).success).toBe(true);
+  });
+  it("volta antes da ida no caminho fim", () => {
+    const r = viagemClienteNovoSchema.safeParse({ ...ok, inicio: "2027-05-10", fim: "2027-05-01" });
+    expect(r.success).toBe(false);
+    if (!r.success) {
+      const i = r.error.issues.find((x) => x.message === "A volta não pode ser antes da ida");
+      expect(i?.path).toEqual(["fim"]);
+    }
+  });
+  it("recusa passageiros", () => {
+    expect(viagemClienteNovoSchema.safeParse({ ...ok, passageiros: [] }).success).toBe(false);
+  });
+  it("mesmoAssim opcional", () => {
+    expect(viagemClienteNovoSchema.safeParse({ ...ok, mesmoAssim: true }).success).toBe(true);
   });
 });

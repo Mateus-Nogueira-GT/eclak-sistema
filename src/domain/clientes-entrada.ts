@@ -67,7 +67,7 @@ const pessoa = (msgNome: string, hoje: string, msgAusente?: string) =>
     msgAusente ? { error: msgAusente } : undefined,
   );
 
-const telefone = z
+export const telefone = z
   .string({ error: "Informe o telefone" })
   .trim()
   .transform((v, ctx) => {
@@ -116,3 +116,25 @@ export function clienteSchema(hoje: string = hojeEmCuiaba()) {
       .default([]),
   });
 }
+
+export const MSG_NOME_TITULAR = "Informe o nome do titular";
+
+/** Atalho da "Nova viagem": só nome e telefone do titular, e quem mais viaja (só o nome). */
+export const clienteRapidoSchema = z.strictObject({
+  nome: z.string({ error: MSG_NOME_TITULAR }).trim().min(1, MSG_NOME_TITULAR).max(200, "Texto muito longo"),
+  telefone,
+  filial: z.enum(FILIAIS, { error: "Filial inválida" }).optional(),
+  acompanhantes: z
+    .array(
+      z.strictObject({
+        nome: z
+          .string({ error: "Informe o nome do acompanhante" })
+          .trim()
+          .min(1, "Informe o nome do acompanhante")
+          .max(200, "Texto muito longo"),
+      }),
+      { error: "Acompanhantes inválidos" },
+    )
+    .max(MAX_ACOMPANHANTES, "Acompanhantes demais")
+    .default([]),
+});
