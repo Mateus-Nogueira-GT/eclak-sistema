@@ -16,7 +16,7 @@
 - O primeiro vencimento provisório é aceite + 7 dias. O cronograma mensal preserva o total e as taxas aprovadas.
 - Conferida é uma situação derivada. Vendas anteriores recebem `conferida_em = criado_em`, sem autor. A view preserva vencimentos provisórios e usa o grupo do cliente como alternativa para pessoa.
 - A etapa 2 registra `venda_a_completar`. As etapas 3 e 4 completam `motivosDasVendas` e `motivosParaNaoFaturar`. A etapa 5 consome os motivos e define o tratamento de faturas canceladas.
-- O aceite valida um objeto estrito. A conferência valida os IDs e a ordem real das parcelas sob a trava. Quando nenhuma estiver em aberto, o limite mínimo de uma linha do spec exige recusa explícita na tela e na action. Revisar esse caso contra a regra de baixa anterior à conferência antes de fechar o fluxo.
+- O aceite valida um objeto estrito. A conferência valida os IDs e a ordem real das parcelas sob a trava. O schema padrão exige de uma a dez parcelas. Sob a trava, quando todas já tiverem sido recebidas ou canceladas, a action aceita lista vazia para gravar os dados da fatura e preserva o primeiro vencimento. Isso mantém faturável a venda com Pix integral baixado antes da conferência.
 
 ## Global Constraints
 
@@ -37,7 +37,7 @@
 4. Uma viagem conciliada não entrega o status financeiro no HTML, nas props, na lista ou no chat de nenhum perfil comercial.
 5. Um motivo de faturamento futuro barra a reemissão antes de comparar o retrato. O contador só avança após venda faturável.
 
-### Tarefa 1 — Migração, aceite e conferência
+### Task 1 — Migração, aceite e conferência
 
 **Arquivos.** `src/server/db/schema/vendas.ts`, `src/server/db/schema/financeiro.ts`, `drizzle/0064*`, `drizzle/0065*`, `src/domain/{venda,venda-entrada,perfis,tarefas}.ts`, `src/server/actions/{vendas,financeiro-viagem}.ts`, `src/server/financeiro/{venda,baixas-viagem}.ts`, `scripts/seed-vendas.ts` e fixtures que fecham venda.
 
@@ -49,7 +49,7 @@
 - [ ] Rodar os testes de domínio e registrar os casos de integração para a execução conjunta sob a trava.
 - [ ] Commitar e revisar contrato, dados existentes e ordem de travas.
 
-### Tarefa 2 — Acesso nas rotas, consultas, páginas e chat
+### Task 2 — Acesso nas rotas, consultas, páginas e chat
 
 **Arquivos.** `src/domain/{perfis,venda}.ts`, `src/components/shell.tsx`, `src/server/queries/{vendas,viagens}.ts`, `src/server/ia/ferramentas.ts`, `src/app/(app)/{vendas,propostas,viagens}`, revalidações restantes e testes de perfis, chat, relatórios, ficha e propostas.
 
@@ -61,7 +61,7 @@
 - [ ] Rodar testes de perfis e conferir caminhos remanescentes por referências. Conferir HTML autenticado e viewport 1440/390 na validação final.
 - [ ] Commitar e revisar a fronteira entre servidor, cliente e ferramentas do chat.
 
-### Tarefa 3 — Faturas, avisos e lançamentos
+### Task 3 — Faturas, avisos e lançamentos
 
 **Arquivos.** `src/domain/{faturas,avisos}.ts`, `src/server/{financeiro,queries}/faturas.ts`, `src/server/avisos/{vendas,financeiros,central}.ts`, `src/app/(app)/financeiro/{faturas,lancamentos}` e testes associados.
 
@@ -72,7 +72,7 @@
 - [ ] Rodar os testes de domínio. Conferir anônimo e autenticado na view e verificar que a coluna nova pertence só às parcelas.
 - [ ] Commitar e revisar os contratos das etapas 3 a 5.
 
-### Tarefa 4 — Aceitação e handoff
+### Task 4 — Aceitação e handoff
 
 - [ ] Mapear os 30 pontos do inventário a testes de recusa, projeção ou verificação autenticada da superfície, incluindo os casos em que preço de proposta e valores de cotação são autorizados.
 - [ ] Rodar lint, typecheck, domínio e integração completa protegida pela trava, incluindo a suíte RLS. Fazer build e conferir o seed e as páginas com consultor, operacional e financeiro em 1440 e 390.
