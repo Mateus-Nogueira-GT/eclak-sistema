@@ -145,6 +145,10 @@ describe("conversar: resumo_da_viagem e o perfil", () => {
     expect(JSON.parse(busca.content).viagens[0].situacao).toBe("Concluída");
     const dados = JSON.parse(resumo.content);
     expect(dados.situacao).toBe("Concluída");
+    expect(Object.keys(dados).sort()).toEqual([
+      "aereo", "cliente", "codigo", "consultor", "destino", "fim", "inicio", "internacional", "noites", "passageiros",
+      "servicos", "servicosSemCotacao", "situacao", "tarefas", "titular", "valorDeReferenciaAoCliente", "venda", "versaoAprovada",
+    ]);
     expect(dados.venda).toEqual({ aceiteEm: "2026-11-20", forma: "Boleto em 2x", conferidaPeloFinanceiro: true });
     expect(resumo.content).not.toMatch(/margem|custo|recebido|aReceber|valorVendido|parcelas|pagoAFornecedores|conciliada/i);
   });
