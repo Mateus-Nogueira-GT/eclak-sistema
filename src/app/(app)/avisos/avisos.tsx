@@ -37,6 +37,8 @@ const ROTULO_TIPO: Record<TipoAviso, string> = {
   reembolso_pedir: "Reembolso a pedir",
   reembolso_fornecedor: "Reembolso do fornecedor",
   reembolso_cliente: "Reembolso ao cliente",
+  pre_cadastro: "Pré-cadastro",
+  dados_para_faturar: "Dados para faturar",
   venda_a_completar: "Venda a completar",
 };
 

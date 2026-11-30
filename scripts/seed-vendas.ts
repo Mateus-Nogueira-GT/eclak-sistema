@@ -6,7 +6,7 @@
  */
 import type postgres from "postgres";
 import { converter } from "../src/domain/cambio";
-import { hojeEmCuiaba } from "../src/domain/clientes";
+import { cpfValido, hojeEmCuiaba } from "../src/domain/clientes";
 import type { ResultadoVersao } from "../src/domain/aprovacoes";
 import { formatarReais } from "../src/domain/dinheiro";
 import type { FormaPagamento } from "../src/domain/precificacao";
@@ -373,6 +373,54 @@ async function semearTeixeira(sql: Sql, ctx: Contexto, contaBancariaId: string):
   return r !== null;
 }
 
+/** CPF válido a partir de um número base (dígitos verificadores calculados). */
+function cpfDaBase(base: number): string {
+  const d = String(base).padStart(9, "0").slice(-9).split("").map(Number);
+  const dv = (n: number) => {
+    const r = (d.slice(0, n).reduce((soma, x, i) => soma + x * (n + 1 - i), 0) * 10) % 11;
+    return r === 10 ? 0 : r;
+  };
+  d.push(dv(9));
+  d.push(dv(10));
+  return d.join("");
+}
+
+const SEM_PASSAPORTE_DE_PROPOSITO = "Marina Ribeiro";
+
+/**
+ * Dados para faturar das vendas do seed (P8): CPF do titular e passaporte de quem viaja, só onde está nulo. Marina
+ * Ribeiro fica sem passaporte de propósito, para a central e a fila mostrarem "Faltam dados para faturar".
+ */
+async function completarDadosParaFaturar(sql: Sql): Promise<void> {
+  const grupos = ["Família Ribeiro", "Casal Vasconcelos", "Família Teixeira"];
+  let base = 481_000_011;
+  const pessoas = await sql`
+    select p.id, p.nome, p.titular, p.cpf, p.passaporte, p.validade_passaporte
+    from pessoas p join clientes c on c.id = p.cliente_id
+    where c.grupo in ${sql(grupos)} and c.excluido_em is null and p.removido_em is null
+    order by c.grupo, p.ordem`;
+  for (const p of pessoas) {
+    if (p.titular && !p.cpf) {
+      let cpf = cpfDaBase(base);
+      for (;;) {
+        base += 7919;
+        const [uso] = await sql`select 1 from pessoas p join clientes c on c.id = p.cliente_id where p.cpf = ${cpf} and c.excluido_em is null`;
+        if (!uso && cpfValido(cpf)) break;
+        cpf = cpfDaBase(base);
+      }
+      await sql`update pessoas set cpf = ${cpf} where id = ${p.id} and cpf is null`;
+    }
+    if (p.nome === SEM_PASSAPORTE_DE_PROPOSITO) continue;
+    if (!p.passaporte || !p.validade_passaporte) {
+      await sql`
+        update pessoas set passaporte = coalesce(passaporte, ${`F${String(base + 13).slice(-6)}`}),
+                           validade_passaporte = coalesce(validade_passaporte, '2032-12-31')
+        where id = ${p.id}`;
+      base += 17;
+    }
+  }
+}
+
 const CONTA_SEED = "Sicredi";
 
 /** Conta bancária ativa das baixas do seed (toda baixa nova tem conta); cria se não existe. */
@@ -394,5 +442,6 @@ export async function semearVendas(sql: Sql): Promise<number> {
   if (await semearRibeiro(sql, ctx, contaBancariaId)) n++;
   if (await semearConciliada(sql, ctx, contaBancariaId)) n++;
   if (await semearTeixeira(sql, ctx, contaBancariaId)) n++;
+  await completarDadosParaFaturar(sql);
   return n;
 }

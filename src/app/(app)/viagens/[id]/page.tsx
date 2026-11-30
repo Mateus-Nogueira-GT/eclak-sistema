@@ -15,10 +15,11 @@ import { regrasVigentes } from "@/server/queries/regras";
 import { cabecalhoDaViagem } from "@/server/queries/operacao";
 import { reembolsosDaViagem } from "@/server/queries/reembolsos";
 import { obterVendaOperacional, obterViagemVendida } from "@/server/queries/vendas";
-import { obterPrecificacao } from "@/server/queries/viagens";
+import { cadastroDaViagem, obterPrecificacao } from "@/server/queries/viagens";
 import { ReembolsosDaViagem } from "../../financeiro/reembolsos/reembolsos";
 import { CaixaExperiencia } from "./caixa-experiencia";
 import { Painel, type Extras } from "./painel";
+import { SelosDoCliente } from "./selos-cliente";
 import { Trilha } from "./trilha";
 import { ViagemVendidaOperacional } from "./viagem-vendida-operacional";
 import { ViagemVendidaView } from "./viagem-vendida";
@@ -49,16 +50,18 @@ function BlocoEmbarque({ avisos }: { avisos: { texto: string }[] }) {
   );
 }
 
-export default async function Pagina({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+export default async function Pagina({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ criada?: string | string[] }> }) {
+  const [{ id }, sp] = await Promise.all([params, searchParams]);
   const usuario = await exigirPerfil();
   const ficha = await obterPrecificacao(id);
   if (!ficha) notFound();
-  const avisos = await avisosDeEmbarque(ficha);
+  const [avisos, cadastro] = await Promise.all([avisosDeEmbarque(ficha), cadastroDaViagem(id)]);
+  const criada = (Array.isArray(sp.criada) ? sp.criada[0] : sp.criada) === "1" ? ficha.codigo : null;
+  const selos = <SelosDoCliente cadastro={cadastro} criada={criada} />;
 
   if (ficha.status === "vendida") {
     const [cabecalho, caixa] = await Promise.all([cabecalhoDaViagem(id), caixaDaViagem(id)]);
-    const cab = <><BlocoEmbarque avisos={avisos} />{cabecalho && <Trilha viagem={cabecalho} ativa="viagem" />}</>;
+    const cab = <>{selos}<BlocoEmbarque avisos={avisos} />{cabecalho && <Trilha viagem={cabecalho} ativa="viagem" />}</>;
     async function blocoCaixa(filial: Centro, somenteLeitura: boolean) {
       const produtos = somenteLeitura ? [] : await produtosParaCaixa(caixa?.filial ?? filial);
       return <CaixaExperiencia viagemId={id} filial={filial} caixa={caixa} produtos={produtos} somenteLeitura={somenteLeitura} />;
@@ -135,6 +138,7 @@ export default async function Pagina({ params }: { params: Promise<{ id: string 
 
   return (
     <div className="mx-auto max-w-[1240px]">
+      {selos}
       <BlocoEmbarque avisos={avisos} />
       <Painel
         ficha={ficha}

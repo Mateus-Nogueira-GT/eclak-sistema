@@ -463,6 +463,13 @@
       "when": 1795979480011,
       "tag": "0065_view_venda_a_completar",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1795999447003,
+      "tag": "0066_clientes_pre_cadastro",
+      "breakpoints": true
     }
   ]
 }

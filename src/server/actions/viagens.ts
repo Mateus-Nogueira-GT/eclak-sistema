@@ -1,24 +1,25 @@
 "use server";
 
-import { and, asc, eq, inArray, isNull, ne } from "drizzle-orm";
+import { and, asc, eq, isNull, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import type { Filial } from "@/domain/perfis";
 import { cambioAplicado, converter, type Moeda } from "@/domain/cambio";
 import type { TipoItem } from "@/domain/precificacao";
 import type { Regras } from "@/domain/regras";
-import { formatarCodigoViagem } from "@/domain/viagens";
 import { MSG_VIAGEM_VENDIDA } from "@/domain/venda-entrada";
 import {
   cotacaoSchema,
   itemSchema,
-  MSG_PASSAGEIRO_ALHEIO,
   MSG_TAXA_AUTOMATICA,
   novoOrcamentoSchema,
+  viagemClienteNovoSchema,
   orcamentoSchema,
 } from "@/domain/viagens-entrada";
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { db, type Transacao } from "@/server/db/client";
-import { clientes, cotacoes, fornecedores, itensViagem, pessoas, viagemPassageiros, viagens } from "@/server/db/schema";
+import { cotacoes, fornecedores, itensViagem, viagemPassageiros, viagens } from "@/server/db/schema";
+import { agregadoViagem, conferirPassageiros, criarViagemComClienteNovoNa, criarViagemNa, type TelefoneEmUso } from "@/server/viagens/criar";
 import { regrasVigentes } from "@/server/queries/regras";
 import { proximaOrdem, sincronizarTaxaRoteiro } from "@/server/taxa-roteiro";
 
@@ -62,11 +63,9 @@ export type CotacaoEntrada = {
 
 type Falha = { ok: false; erro: string; campos?: Record<string, string>; conflito?: true };
 const ORCAMENTO_NAO_ENCONTRADO: Falha = { ok: false, erro: "Orçamento não encontrado" };
-const CLIENTE_NAO_ENCONTRADO: Falha = { ok: false, erro: "Cliente não encontrado" };
 const ITEM_NAO_ENCONTRADO: Falha = { ok: false, erro: "Item não encontrado" };
 const COTACAO_NAO_ENCONTRADA: Falha = { ok: false, erro: "Cotação não encontrada" };
 const FORNECEDOR_NAO_ENCONTRADO: Falha = { ok: false, erro: "Fornecedor não encontrado" };
-const PASSAGEIRO_ALHEIO: Falha = { ok: false, erro: MSG_PASSAGEIRO_ALHEIO };
 const TAXA_AUTOMATICA: Falha = { ok: false, erro: MSG_TAXA_AUTOMATICA };
 const AGUARDANDO: Falha = {
   ok: false,
@@ -96,23 +95,8 @@ function falhaDeValidacao(erro: import("zod").ZodError): Falha {
   return { ok: false, erro: erro.issues[0].message, campos: errosDeCampo(erro) };
 }
 
-/** Viagem auditada: sem id e datas de controle, com os ids dos passageiros. */
-function agregadoViagem(v: ViagemLinha, passageiros: string[]) {
-  const omitidos = new Set(["id", "criadoEm", "atualizadoEm"]);
-  return { ...Object.fromEntries(Object.entries(v).filter(([k]) => !omitidos.has(k))), passageiros };
-}
-
 /** Linha auditada sem o id (que já é o `registroId`). */
 const semControle = (x: Record<string, unknown>) => Object.fromEntries(Object.entries(x).filter(([k]) => k !== "id"));
-
-/** Passageiros ativos deste cliente; algum fora disso → falha. */
-async function conferirPassageiros(tx: Transacao, clienteId: string, ids: string[]): Promise<Falha | null> {
-  const achadas = await tx
-    .select({ id: pessoas.id })
-    .from(pessoas)
-    .where(and(inArray(pessoas.id, ids), eq(pessoas.clienteId, clienteId), isNull(pessoas.removidoEm)));
-  return achadas.length === ids.length ? null : PASSAGEIRO_ALHEIO;
-}
 
 /**
  * Trava a viagem (`for update`) para uma alteração de item/cotação/cabeçalho.
@@ -167,40 +151,8 @@ export async function criarOrcamento(
     let r: { id: string; codigo: string } | Falha;
     try {
       r = await db.transaction(async (tx) => {
-        // A trava na linha do cliente serializa o sequencial das viagens dele.
-        const [cli] = await tx
-          .select()
-          .from(clientes)
-          .where(and(eq(clientes.id, clienteId), isNull(clientes.excluidoEm)))
-          .for("update");
-        if (!cli) return CLIENTE_NAO_ENCONTRADO;
-        const alheio = await conferirPassageiros(tx, cli.id, passageiros);
-        if (alheio) return alheio;
-
-        const seq = cli.proximaViagem;
-        await tx.update(clientes).set({ proximaViagem: seq + 1 }).where(eq(clientes.id, cli.id));
-        const agora = new Date();
-        const [v] = await tx
-          .insert(viagens)
-          .values({
-            ...campos,
-            clienteId: cli.id,
-            seq,
-            filial: cli.filial,
-            consultorId: usuario.id,
-            criadoEm: agora,
-            atualizadoEm: agora,
-          })
-          .returning();
-        await tx.insert(viagemPassageiros).values(passageiros.map((pessoaId) => ({ viagemId: v.id, pessoaId })));
-        await registrarAuditoria(tx, {
-          usuarioId: usuario.id,
-          tabela: "viagens",
-          registroId: v.id,
-          acao: "criar",
-          depois: agregadoViagem(v, passageiros),
-        });
-        return { id: v.id, codigo: formatarCodigoViagem(cli.codigo, seq) };
+        const v = await criarViagemNa(tx, usuario.id, clienteId, campos, passageiros);
+        return "erro" in v ? { ok: false, erro: v.erro } : v;
       });
     } catch (e) {
       throw erroDeBanco("Erro ao criar orçamento", e);
@@ -208,6 +160,50 @@ export async function criarOrcamento(
     if (ehFalha(r)) return r;
     revalidar(r.id);
     return { ok: true, ...r };
+  });
+}
+
+export type ViagemClienteNovoEntrada = {
+  cliente: { nome: string; telefone: string; filial?: Filial; acompanhantes?: { nome: string }[] };
+  destino: string;
+  inicio: string;
+  fim: string;
+  observacoes?: string | null;
+  internacional?: boolean;
+  /** Cria mesmo com outro cliente de mesmo telefone. */
+  mesmoAssim?: boolean;
+};
+
+/** Atalho da "Nova viagem": cliente em pré-cadastro (nome e telefone) e a viagem, numa transação. Qualquer perfil. */
+export async function criarViagemComClienteNovo(
+  dados: ViagemClienteNovoEntrada,
+): Promise<
+  | { ok: true; viagemId: string; codigo: string; clienteId: string; codigoCliente: string }
+  | Falha
+  | { ok: false; erro: "Já existe cliente com este telefone"; telefoneEmUso: TelefoneEmUso[] }
+> {
+  return comPerfil([], async (usuario) => {
+    const p = viagemClienteNovoSchema.safeParse(dados);
+    if (!p.success) {
+      const campos = errosDeCampo(p.error);
+      for (const i of p.error.issues) {
+        const chave = i.path.map(String).join(".");
+        if (!(chave in campos)) campos[chave] = i.message;
+      }
+      // Mensagem só na linha: o agregado da lista repetiria o mesmo texto.
+      if (Object.keys(campos).some((k) => k.startsWith("cliente.acompanhantes."))) delete campos["cliente.acompanhantes"];
+      return { ok: false, erro: p.error.issues[0].message, campos } satisfies Falha;
+    }
+    let r;
+    try {
+      r = await db.transaction((tx) => criarViagemComClienteNovoNa(tx, usuario, p.data));
+    } catch (e) {
+      throw erroDeBanco("Erro ao criar viagem com cliente novo", e);
+    }
+    if ("ok" in r) return r;
+    revalidar(r.viagemId);
+    revalidatePath("/clientes");
+    return { ok: true as const, ...r };
   });
 }
 

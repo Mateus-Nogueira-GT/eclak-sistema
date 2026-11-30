@@ -10,7 +10,7 @@ import { somarDias } from "@/domain/venda";
 import { contarAvisos, criarComunicado, desfazerDispensa, dispensarAviso, resolverComunicado } from "@/server/actions/avisos";
 import { confirmarCaixa, salvarCaixa } from "@/server/actions/caixa-experiencia";
 import { enviarParaAprovacao } from "@/server/actions/aprovacoes";
-import { salvarCliente } from "@/server/actions/clientes";
+import { excluirCliente, salvarCliente } from "@/server/actions/clientes";
 import { gerarDaily } from "@/server/actions/dailies";
 import { registrarEntrada, salvarProduto } from "@/server/actions/estoque";
 import { criarLancamento } from "@/server/actions/financeiro";
@@ -254,6 +254,111 @@ describe("avisos novos da central", () => {
     // A viagem passa a começar daqui a 70 dias: fora da janela.
     await moverViagem(x.viagemId, somarDias(HOJE, 70), somarDias(HOJE, 76));
     expect(await doTipo(us.consultor.id, "aniversario")).toEqual([]);
+  }, 60_000);
+
+  it("pre_cadastro e dados_para_faturar: Comercial (consultor, diretor e operacional), somem ao completar; conciliada não gera o segundo", async () => {
+    const inicio = somarDias(HOJE, 20);
+    await moverViagem(x.viagemId, inicio, somarDias(inicio, 6));
+    const [v] = await db.select({ clienteId: viagens.clienteId }).from(viagens).where(eq(viagens.id, x.viagemId));
+    const tipos = (uid: string) => comSessao(uid, async () => (await avisosDaCentral({})).abertos.filter((a) => a.tipo === "pre_cadastro" || a.tipo === "dados_para_faturar"));
+    // Cliente completo e revisado: nenhum dos dois.
+    for (const perfil of Object.keys(us) as Perfil[]) expect(await tipos(us[perfil].id)).toEqual([]);
+
+    await db.update(clientes).set({ preCadastro: true }).where(eq(clientes.id, v.clienteId));
+    await db.update(pessoas).set({ passaporte: null, validadePassaporte: null }).where(eq(pessoas.clienteId, v.clienteId));
+    const embarque = br(inicio).slice(0, 5);
+    const esperados = [
+      {
+        chave: `pre_cadastro:${v.clienteId}`,
+        tipo: "pre_cadastro",
+        titulo: "Pré-cadastro",
+        detalhe: `Família Souza (ECL-0001-01, embarque em ${embarque}): escolha o tipo e revise o cadastro.`,
+        passo: "Completar o cadastro do cliente",
+        setor: "Comercial",
+        href: `/clientes/${v.clienteId}`,
+        dispensavel: true,
+      },
+      {
+        chave: `dados_para_faturar:${x.viagemId}`,
+        tipo: "dados_para_faturar",
+        titulo: "Faltam dados para faturar: ECL-0001-01",
+        detalhe: `Família Souza · embarque em ${embarque} · Falta o passaporte de 2 passageiros.`,
+        passo: "Cadastrar os documentos de quem viaja",
+        setor: "Comercial",
+        href: `/clientes/${v.clienteId}`,
+        dispensavel: true,
+      },
+    ];
+    expect(await tipos(us.consultor.id)).toEqual(esperados);
+    expect(await tipos(us.diretor.id)).toEqual(esperados);
+    expect(await tipos(us.fin_operacional.id)).toEqual([]);
+    expect(await tipos(us.fin_estrategico.id)).toEqual([]);
+    // C12 (etapa 2): o operacional recebe o setor Comercial, e com ele os dois avisos.
+    expect(await tipos(us.operacional.id)).toEqual(esperados);
+
+    // Completar: tipo escolhido e passaportes cadastrados.
+    const ps = await db.select().from(pessoas).where(eq(pessoas.clienteId, v.clienteId)).orderBy(asc(pessoas.ordem));
+    const entrada = (p: (typeof ps)[number], i: number) => ({
+      id: p.id,
+      nome: p.nome,
+      parentesco: p.parentesco ?? undefined,
+      cpf: p.cpf ?? undefined,
+      passaporte: `FT10000${i}`,
+      validadePassaporte: "2035-12-31",
+    });
+    const ficha = await comSessao(x.u.id, () => obterCliente(v.clienteId));
+    ok(
+      await comSessao(x.u.id, () =>
+        salvarCliente(
+          { ...souza, titular: entrada(ps[0], 0), acompanhantes: ps.slice(1).map((p, i) => entrada(p, i + 1)) },
+          v.clienteId,
+          ficha!.atualizadoEm,
+        ),
+      ),
+    );
+    expect(await tipos(us.consultor.id)).toEqual([]);
+    expect(await tipos(us.diretor.id)).toEqual([]);
+    expect(await tipos(us.operacional.id)).toEqual([]);
+
+    // Conciliada não gera "dados_para_faturar"; o pré-cadastro continua.
+    await db.update(clientes).set({ preCadastro: true }).where(eq(clientes.id, v.clienteId));
+    await db.update(pessoas).set({ passaporte: null }).where(eq(pessoas.clienteId, v.clienteId));
+    expect((await tipos(us.consultor.id)).map((a) => a.tipo)).toEqual(["pre_cadastro", "dados_para_faturar"]);
+    await db.update(viagens).set({ conciliadaEm: new Date() }).where(eq(viagens.id, x.viagemId));
+    expect((await tipos(us.consultor.id)).map((a) => a.tipo)).toEqual(["pre_cadastro"]);
+    // Viagem excluída: nenhum.
+    await db.update(viagens).set({ excluidoEm: new Date() }).where(eq(viagens.id, x.viagemId));
+    expect(await tipos(us.consultor.id)).toEqual([]);
+  }, 60_000);
+
+  it("pre_cadastro: a viagem mostrada é a de menor início que não terminou; sem nenhuma, a de maior início", async () => {
+    const [v] = await db.select().from(viagens).where(eq(viagens.id, x.viagemId));
+    await db.update(clientes).set({ preCadastro: true }).where(eq(clientes.id, v.clienteId));
+    const detalhe = async () => (await doTipo(us.consultor.id, "pre_cadastro")).map((a) => a.detalhe);
+    const nova = async (seq: number, inicio: string, fim: string) =>
+      db.insert(viagens).values({ ...v, id: undefined, versaoAprovadaId: null, seq, inicio, fim }).returning({ id: viagens.id });
+    const linha = (seq: number, dias: number) => [`Família Souza (ECL-0001-0${seq}, embarque em ${br(somarDias(HOJE, dias)).slice(0, 5)}): escolha o tipo e revise o cadastro.`];
+    // A: uma já terminada (início menor) e uma futura -> a futura.
+    await moverViagem(x.viagemId, somarDias(HOJE, -30), somarDias(HOJE, -20));
+    const [segunda] = await nova(2, somarDias(HOJE, 10), somarDias(HOJE, 16));
+    expect(await detalhe()).toEqual(linha(2, 10));
+    // C: duas futuras (e uma terminada) -> a de menor início, não a de maior.
+    const [terceira] = await nova(3, somarDias(HOJE, 40), somarDias(HOJE, 46));
+    expect(await detalhe()).toEqual(linha(2, 10));
+    // B: todas terminadas -> a de maior início.
+    await db.update(viagens).set({ inicio: somarDias(HOJE, -10), fim: somarDias(HOJE, -5) }).where(eq(viagens.id, segunda.id));
+    await db.update(viagens).set({ inicio: somarDias(HOJE, -4), fim: somarDias(HOJE, -2) }).where(eq(viagens.id, terceira.id));
+    expect(await detalhe()).toEqual(linha(3, -4));
+  }, 60_000);
+
+  it("cliente excluído: nem pre_cadastro nem dados_para_faturar", async () => {
+    const [v] = await db.select({ clienteId: viagens.clienteId }).from(viagens).where(eq(viagens.id, x.viagemId));
+    await db.update(clientes).set({ preCadastro: true }).where(eq(clientes.id, v.clienteId));
+    await db.update(pessoas).set({ passaporte: null }).where(eq(pessoas.clienteId, v.clienteId));
+    const tipos = async () => (await abertos(us.consultor.id)).filter((a) => a.tipo === "pre_cadastro" || a.tipo === "dados_para_faturar").map((a) => a.tipo);
+    expect(await tipos()).toEqual(["pre_cadastro", "dados_para_faturar"]);
+    ok(await comSessao(us.diretor.id, () => excluirCliente(v.clienteId)));
+    expect(await tipos()).toEqual([]);
   }, 60_000);
 
   it("estoque_minimo: produto abaixo do mínimo por filial; some ao repor; só o Financeiro", async () => {

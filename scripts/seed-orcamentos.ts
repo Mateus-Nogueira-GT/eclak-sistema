@@ -67,6 +67,12 @@ const PARIS: Linha[] = [
   ["Passeio", "Paris", "Versalhes privativo", null, null, null, 1300, null, null],
 ];
 
+const LISBOA: Linha[] = [
+  ["Hotelaria", "Lisboa", "Hotel Miradouro Sete", "2027-06-10", "2027-06-14", 4, 4800, null, null, "Hotel Miradouro Sete"],
+  ["Transfer", "Lisboa", "Aeroporto-hotel", null, null, null, 450, null, null, "TransEuropa Transfers"],
+  ["Taxa", null, "Taxa de roteiro", null, null, null, 250, null, null],
+];
+
 export type Orcamento = {
   cliente: string;
   destino: string;
@@ -75,6 +81,8 @@ export type Orcamento = {
   linhas: Linha[];
   forma: FormaPagamento;
   desfecho: "aguardando" | "aprovada" | "devolvida";
+  /** Deixa a viagem em edição (sem versão enviada): a viagem de exemplo do pré-cadastro. */
+  emEdicao?: boolean;
   alteracao: string;
   comentario?: string;
 };
@@ -110,6 +118,17 @@ const ORCAMENTOS: Orcamento[] = [
     desfecho: "devolvida",
     alteracao: "Primeira versão do roteiro.",
     comentario: "Rever a cotação do hotel no Marais e confirmar o câmbio antes de reenviar.",
+  },
+  {
+    cliente: "Helena Prado",
+    destino: "Lisboa",
+    inicio: "2027-06-10",
+    fim: "2027-06-14",
+    linhas: LISBOA,
+    forma: { tipo: "pix", parcelas: 1 },
+    desfecho: "aguardando",
+    emEdicao: true,
+    alteracao: "Primeira versão do roteiro.",
   },
 ];
 
@@ -314,6 +333,14 @@ export async function inserirOrcamento(
 export async function semearOrcamentos(sql: Sql): Promise<number> {
   const ctx = await contextoSeed(sql);
   let criados = 0;
-  for (const o of ORCAMENTOS) if (await inserirOrcamento(sql, ctx, o)) criados++;
+  for (const o of ORCAMENTOS) {
+    const emEdicao = o.emEdicao
+      ? async (tx: Transacao, c: Criado) => {
+          await tx`update viagens set status = 'em_edicao' where id = ${c.viagemId}`;
+          await tx`delete from versoes_precificacao where id = ${c.versaoId}`;
+        }
+      : undefined;
+    if (await inserirOrcamento(sql, ctx, o, emEdicao)) criados++;
+  }
   return criados;
 }

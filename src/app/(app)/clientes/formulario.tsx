@@ -20,10 +20,16 @@ export function FormularioCliente({
   inicial,
   id,
   atualizadoEm,
+  preCadastro = false,
+  grupo,
 }: {
   inicial: ValoresCliente;
   id?: string;
   atualizadoEm?: string;
+  /** Modo completar: título próprio, tipo a escolher e marca nos documentos que a fatura exige. */
+  preCadastro?: boolean;
+  /** Nome do cliente gravado (o `inicial.grupo` vem vazio quando é o nome derivado). */
+  grupo?: string;
 }) {
   const router = useRouter();
   const [v, setV] = useState<ValoresCliente>(() => ({
@@ -88,10 +94,15 @@ export function FormularioCliente({
   function salvar() {
     setMsg(null);
     setConflito(false);
+    if (v.tipo === "") {
+      setErros({ tipo: "Escolha o tipo" });
+      setMsg("Corrija os campos indicados");
+      return;
+    }
     iniciar(async () => {
       const r = await salvarCliente(paraEntrada(v), id, atualizadoEm);
       if (r.ok) {
-        router.push(`/clientes/${r.id}`);
+        router.push(`/clientes/${r.id}?salvo=1`);
         router.refresh();
       } else {
         setErros(r.campos ?? {});
@@ -101,7 +112,8 @@ export function FormularioCliente({
     });
   }
 
-  const sugerido = v.titular.nome.trim() ? nomeDoGrupo(v.tipo, v.titular.nome) : "";
+  const sugerido = v.tipo && v.titular.nome.trim() ? nomeDoGrupo(v.tipo, v.titular.nome) : "";
+  const paraFaturar = preCadastro ? <span className="mt-1 block text-[12px] text-cinza">necessário para faturar</span> : null;
   const marca = (chave: string) => (erros[chave] ? "!border-ouro bg-ouro/15" : "");
   const erro = (chave: string) =>
     erros[chave] ? <span className="mt-1 block text-[12px] text-texto">{erros[chave]}</span> : null;
@@ -111,7 +123,7 @@ export function FormularioCliente({
     valor: string,
     aoMudar: (x: string) => void,
     chave: string,
-    extra?: { type?: string; placeholder?: string; lista?: string; className?: string },
+    extra?: { type?: string; placeholder?: string; lista?: string; className?: string; faturar?: boolean },
   ) => (
     <Campo label={rotulo} className={extra?.className}>
       <input
@@ -124,6 +136,7 @@ export function FormularioCliente({
         onChange={(e) => aoMudar(e.target.value)}
       />
       {erro(chave)}
+      {extra?.faturar && paraFaturar}
     </Campo>
   );
 
@@ -143,7 +156,7 @@ export function FormularioCliente({
   return (
     <div className="mx-auto max-w-[1180px]">
       <PageHeader
-        title={id ? `Editar ${inicial.grupo || "cliente"}` : "Novo cliente"}
+        title={preCadastro ? `Completar cadastro de ${grupo || inicial.grupo || "cliente"}` : id ? `Editar ${grupo || inicial.grupo || "cliente"}` : "Novo cliente"}
         subtitle="O código do cliente é gerado ao salvar e passa a identificar viagens, faturas, vouchers e pastas do Drive."
         right={
           <div className="flex flex-wrap gap-2">
@@ -173,9 +186,11 @@ export function FormularioCliente({
           <CardHeader title="Cliente" eyebrow="Como ele aparece nas viagens e em qual filial é atendido." />
           <div className="mt-4 grid grid-cols-1 gap-4 px-6 sm:grid-cols-2 lg:grid-cols-3">
             <Campo label="Tipo de cliente">
-              <Select value={v.tipo} onChange={(x) => mudar("tipo", x as TipoCliente)} className="w-full">
+              <Select value={v.tipo} onChange={(x) => mudar("tipo", x as TipoCliente | "")} className={`w-full ${marca("tipo")}`}>
+                {(preCadastro || v.tipo === "") && <option value="">Escolha o tipo</option>}
                 {TIPOS_CLIENTE.map((t) => <option key={t} value={t}>{NOMES_TIPO_CLIENTE[t]}</option>)}
               </Select>
+              {erro("tipo")}
             </Campo>
             <Campo label="Nome do grupo (opcional)">
               <input
@@ -201,9 +216,9 @@ export function FormularioCliente({
           <div className="mt-4 grid grid-cols-1 gap-4 px-6 sm:grid-cols-2 lg:grid-cols-3">
             {campoPessoa("Nome completo", v.titular.nome, (x) => mudarTitular("nome", x), "titular.nome", { className: "sm:col-span-2" })}
             {campoPessoa("Nascimento", v.titular.nascimento, (x) => mudarTitular("nascimento", x), "titular.nascimento", { type: "date" })}
-            {campoPessoa("CPF", v.titular.cpf, (x) => mudarTitular("cpf", x), "titular.cpf", { placeholder: "000.000.000-00" })}
-            {campoPessoa("Passaporte", v.titular.passaporte, (x) => mudarTitular("passaporte", x), "titular.passaporte")}
-            {campoPessoa("Validade do passaporte", v.titular.validadePassaporte, (x) => mudarTitular("validadePassaporte", x), "titular.validadePassaporte", { type: "date" })}
+            {campoPessoa("CPF", v.titular.cpf, (x) => mudarTitular("cpf", x), "titular.cpf", { placeholder: "000.000.000-00", faturar: true })}
+            {campoPessoa("Passaporte", v.titular.passaporte, (x) => mudarTitular("passaporte", x), "titular.passaporte", { faturar: true })}
+            {campoPessoa("Validade do passaporte", v.titular.validadePassaporte, (x) => mudarTitular("validadePassaporte", x), "titular.validadePassaporte", { type: "date", faturar: true })}
           </div>
         </Card>
 
@@ -235,8 +250,8 @@ export function FormularioCliente({
                 {campoPessoa("Parentesco", p.parentesco, (x) => mudarAcompanhante(i, "parentesco", x), `acompanhantes.${i}.parentesco`, { lista: "parentescos" })}
                 {campoPessoa("Nascimento", p.nascimento, (x) => mudarAcompanhante(i, "nascimento", x), `acompanhantes.${i}.nascimento`, { type: "date" })}
                 {campoPessoa("CPF", p.cpf, (x) => mudarAcompanhante(i, "cpf", x), `acompanhantes.${i}.cpf`, { placeholder: "000.000.000-00" })}
-                {campoPessoa("Passaporte", p.passaporte, (x) => mudarAcompanhante(i, "passaporte", x), `acompanhantes.${i}.passaporte`)}
-                {campoPessoa("Validade", p.validadePassaporte, (x) => mudarAcompanhante(i, "validadePassaporte", x), `acompanhantes.${i}.validadePassaporte`, { type: "date" })}
+                {campoPessoa("Passaporte", p.passaporte, (x) => mudarAcompanhante(i, "passaporte", x), `acompanhantes.${i}.passaporte`, { faturar: true })}
+                {campoPessoa("Validade", p.validadePassaporte, (x) => mudarAcompanhante(i, "validadePassaporte", x), `acompanhantes.${i}.validadePassaporte`, { type: "date", faturar: true })}
                 <div className="flex items-end gap-1">
                   <button
                     type="button"

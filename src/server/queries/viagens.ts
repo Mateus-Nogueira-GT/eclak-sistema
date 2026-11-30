@@ -26,12 +26,13 @@ import {
 } from "@/domain/precificacao";
 import { veCamadaEstrategica } from "@/domain/perfis";
 import type { Regras } from "@/domain/regras";
-import { hojeEmCuiaba } from "@/domain/clientes";
+import { hojeEmCuiaba, type FaltasParaFaturar } from "@/domain/clientes";
 import { ROTULO_STATUS_VIAGEM, statusDaViagem, statusOperacionalDaViagem, type StatusViagemOperacional, type StatusViagem } from "@/domain/venda";
 import { dataReal } from "@/domain/clientes-entrada";
 import { diasDaViagem, formatarCodigoViagem, noites, type StatusOrcamento, type StatusVersao } from "@/domain/viagens";
 import { ehUuid } from "@/server/acesso";
 import { exigirPerfil } from "@/server/auth";
+import { faltasDasViagens } from "@/server/clientes/faltas";
 import { db } from "@/server/db/client";
 import {
   clientes,
@@ -179,6 +180,8 @@ export type OrcamentoLista = {
   codigo: string;
   clienteId: string;
   cliente: string;
+  /** Cliente ainda em pré-cadastro (atalho "Cliente novo"). */
+  preCadastro: boolean;
   destino: string;
   inicio: string;
   fim: string;
@@ -311,6 +314,26 @@ export async function consultoresDasViagens(): Promise<{ id: string; nome: strin
 }
 
 /**
+ * Para a viagem (cinco perfis): o cliente, se é pré-cadastro e, só em viagem vendida não conciliada, as faltas
+ * para faturar. null se a viagem não existe (ou foi excluída). Exige login.
+ */
+export async function cadastroDaViagem(
+  viagemId: string,
+): Promise<{ clienteId: string; preCadastro: boolean; clienteExcluido: boolean; faltas: FaltasParaFaturar | null } | null> {
+  await exigirPerfil();
+  if (!ehUuid(viagemId)) return null;
+  const [v] = await db
+    .select({ clienteId: viagens.clienteId, status: viagens.status, conciliadaEm: viagens.conciliadaEm, preCadastro: clientes.preCadastro, clienteExcluidoEm: clientes.excluidoEm })
+    .from(viagens)
+    .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
+    .where(and(eq(viagens.id, viagemId), isNull(viagens.excluidoEm)))
+    .limit(1);
+  if (!v) return null;
+  const faltas = v.status === "vendida" && !v.conciliadaEm ? ((await faltasDasViagens(db, [viagemId])).get(viagemId) ?? null) : null;
+  return { clienteId: v.clienteId, preCadastro: v.preCadastro, clienteExcluido: v.clienteExcluidoEm !== null, faltas };
+}
+
+/**
  * Orçamentos não excluídos, mais recentes primeiro. Busca pelo código (`ECL-0001-02` ou `ECL-0001`) ou,
  * sem acento e sem caixa, por cliente, destino e nome de passageiro. Exige login; preço e margem só
  * para a camada estratégica.
@@ -372,6 +395,7 @@ export async function listarOrcamentos(
       v: viagens,
       clienteCodigo: clientes.codigo,
       cliente: clientes.grupo,
+      preCadastro: clientes.preCadastro,
       consultor: usuarios.nome,
       conferidaEm: vendas.conferidaEm,
       versaoAprovada: versoesPrecificacao.numero,
@@ -399,6 +423,7 @@ export async function listarOrcamentos(
       codigo: formatarCodigoViagem(l.clienteCodigo, l.v.seq),
       clienteId: l.v.clienteId,
       cliente: l.cliente,
+      preCadastro: l.preCadastro,
       destino: l.v.destino,
       inicio: l.v.inicio,
       fim: l.v.fim,

@@ -1,11 +1,12 @@
 /**
- * Seed local (npm run seed:local): um usuário por perfil (senha eclak-local), os fornecedores, os clientes fictícios do protótipo, três orçamentos (aguardando, aprovado e devolvido) e três viagens vendidas (Ribeiro, em viagem; uma conciliada; e Teixeira, da filial RS, embarcando em 20 dias), duas contas bancárias, lançamentos manuais do protótipo, a fatura da Ribeiro, um cartão corporativo com três compras, uma nota fiscal, as tarefas da venda, um roteiro aprovado, dois dailies, um extrato sintético (confere, diferença e tarifa pendente) e a fatia 5b (seed-5b.ts: estoque, caixas de experiência, reembolsos e comunicados).
+ * Seed local (npm run seed:local): um usuário por perfil (senha eclak-local), os fornecedores, os clientes fictícios do protótipo, três orçamentos (aguardando, aprovado e devolvido) e três viagens vendidas (Ribeiro, em viagem; uma conciliada; e Teixeira, da filial RS, embarcando em 20 dias), duas contas bancárias, lançamentos manuais do protótipo, a fatura da viagem conciliada (a da Ribeiro fica na fila: falta um passaporte), um cartão corporativo com três compras, uma nota fiscal, as tarefas da venda, um roteiro aprovado, dois dailies, um extrato sintético (confere, diferença e tarifa pendente) e a fatia 5b (seed-5b.ts: estoque, caixas de experiência, reembolsos e comunicados).
  * Recusa rodar se DATABASE_URL ou NEXT_PUBLIC_SUPABASE_URL não forem locais. Idempotente: o que já existe é pulado; nada é apagado
  * (os testes de integração truncam o banco; o que um teste deixou fica: `supabase db reset` e o seed para começar limpo).
  */
 import { config } from "dotenv";
 import { createClient } from "@supabase/supabase-js";
 import postgres from "postgres";
+import { hojeEmCuiaba } from "../src/domain/clientes";
 import { garantirBancoLocal } from "./local-guard";
 import { semearOrcamentos } from "./seed-orcamentos";
 import { semearFinanceiro } from "./seed-financeiro";
@@ -90,7 +91,7 @@ type SeedLinha = [
 
 // Dados do protótipo (clientesIniciais): [nome, parentesco, nascimento, validade do passaporte] por acompanhante.
 const CLIENTES: SeedLinha[] = [
-  ["Família Ribeiro", "Ricardo Ribeiro", "1979-03-14", "2031-08-02", "Dois quartos conjugados, andar alto", "Sem restrições", "Corredor", "Gosta de hotéis boutique no centro histórico.", [["Ana Paula Ribeiro", "Esposa", "1982-11-21", "2030-04-18"], ["Lucas Ribeiro", "Filho", "2012-06-03", "2028-09-10"], ["Marina Ribeiro", "Filha", "2015-01-27", "2027-05-20"]]],
+  ["Família Ribeiro", "Ricardo Ribeiro", "1979-03-14", "2031-08-02", "Dois quartos conjugados, andar alto", "Sem restrições", "Corredor", "Gosta de hotéis boutique no centro histórico.", [["Ana Paula Ribeiro", "Esposa", "1982-11-21", "2030-04-18"], ["Lucas Ribeiro", "Filho", "2012-06-03", "2028-09-10"], ["Marina Ribeiro", "Filha", "2015-01-27", null]]],
   ["Casal Andrade", "Rodrigo Andrade", "1988-07-09", "2032-02-11", "King, vista mar", "Sem glúten (Camila)", "Janela", "Lua de mel. Pediu decoração no quarto.", [["Camila Andrade", "Esposa", "1991-11-30", "2033-05-05"]]],
   ["Formatura Medicina 2026", "Júlia Mendes", "2001-04-02", "2034-01-15", "Quartos quádruplos", "Sem restrições", "Indiferente", "Contato da comissão de formatura. 24 formandos.", []],
   ["Família Teixeira", "Marcelo Teixeira", "1981-02-18", "2029-10-30", "Suíte família ou dois quartos", "Sem lactose (Pedro)", "Corredor", "Parques: comprar ingressos antecipados.", [["Daniela Teixeira", "Esposa", "1983-08-12", "2030-07-01"], ["Pedro Teixeira", "Filho", "2014-03-22", "2029-01-14"], ["Sofia Teixeira", "Filha", "2017-09-09", "2029-01-14"], ["Helena Teixeira", "Mãe", "1955-12-03", "2028-06-19"]]],
@@ -256,6 +257,18 @@ async function main() {
             insert into pessoas (cliente_id, titular, ordem, nome, parentesco, nascimento, cpf, passaporte, validade_passaporte)
             values (${novo.id}, ${ordem === 0}, ${ordem}, ${p.nome}, ${p.parentesco}, ${p.nascimento}, ${p.cpf}, ${p.passaporte}, ${p.validade})`;
         }
+      });
+      clientesNovos++;
+    }
+    // Pré-cadastro de exemplo (P8): só nome e telefone, sem CPF nem passaporte; a viagem em edição vem do seed-orcamentos.
+    const [temHelena] = await sql`select 1 from clientes where grupo = 'Helena Prado' and excluido_em is null`;
+    if (!temHelena) {
+      await sql.begin(async (tx) => {
+        const [novo] = await tx`
+          insert into clientes (grupo, tipo, filial, telefone, pre_cadastro, cliente_desde)
+          values ('Helena Prado', 'individual', 'Rondonópolis', '66981234567', true, ${hojeEmCuiaba()})
+          returning id`;
+        await tx`insert into pessoas (cliente_id, titular, ordem, nome) values (${novo.id}, true, 0, 'Helena Prado')`;
       });
       clientesNovos++;
     }

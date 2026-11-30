@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import {
   alertasDoCliente,
   type ViagemAlerta,
@@ -11,10 +11,12 @@ import {
   type TipoCliente,
 } from "@/domain/clientes";
 import type { Filial } from "@/domain/perfis";
+import { formatarCodigoViagem } from "@/domain/viagens";
 import { ehUuid } from "@/server/acesso";
 import { exigirPerfil } from "@/server/auth";
+import { viagensComFaltas } from "@/server/clientes/faltas";
 import { db } from "@/server/db/client";
-import { clientes, pessoas, viagemPassageiros, viagens } from "@/server/db/schema";
+import { auditoria, clientes, pessoas, viagemPassageiros, viagens } from "@/server/db/schema";
 
 export type PessoaFicha = {
   id: string;
@@ -45,6 +47,12 @@ export type ClienteFicha = {
   pessoas: PessoaFicha[];
   alertas: AlertaCliente[];
   excluidoEm: string | null;
+  /** Tipo e filial ainda no padrão do atalho "Cliente novo": ninguém revisou o cadastro. */
+  preCadastro: boolean;
+  /** Viagens vendidas não conciliadas com dados para faturar faltando (a mesma leitura de `salvarCliente`). */
+  faltasPorViagem: { viagemId: string; viagem: string; texto: string; comNomes: string }[];
+  /** Pessoas ativas que não são passageiras de uma viagem vendida do cliente que ainda não terminou. */
+  foraDaViagem: { pessoa: string; viagem: string }[];
 };
 
 export type ClienteLista = {
@@ -58,6 +66,7 @@ export type ClienteLista = {
   telefone: string;
   email: string | null;
   alertas: AlertaCliente[];
+  preCadastro: boolean;
 };
 
 /** Escapa curingas do LIKE para a busca ser literal. */
@@ -109,7 +118,7 @@ const CODIGO = /^\s*ECL-?\s*(\d{1,6})\s*$/i;
  * não contam. Exige login.
  */
 export async function listarClientes(
-  filtro: { busca?: string; tipo?: TipoCliente; aviso?: "documentos" | "aniversario" } = {},
+  filtro: { busca?: string; tipo?: TipoCliente; aviso?: "documentos" | "aniversario" | "pre_cadastro" } = {},
 ): Promise<ClienteLista[]> {
   await exigirPerfil();
   const condicoes = [isNull(clientes.excluidoEm)];
@@ -133,6 +142,7 @@ export async function listarClientes(
     condicoes.push(sql`(${sql.join(partes, sql` or `)})`);
   }
   if (filtro.tipo) condicoes.push(eq(clientes.tipo, filtro.tipo));
+  if (filtro.aviso === "pre_cadastro") condicoes.push(eq(clientes.preCadastro, true));
 
   const linhas = await db
     .select()
@@ -160,6 +170,7 @@ export async function listarClientes(
       telefone: formatarTelefone(c.telefone),
       email: c.email,
       alertas,
+      preCadastro: c.preCadastro,
     });
   }
   return lista;
@@ -199,5 +210,48 @@ export async function obterCliente(id: string): Promise<ClienteFicha | null> {
     })),
     alertas: alertasDoCliente({ tipo: c.tipo, pessoas: ps }, hoje, (await viagensParaAlerta([c.id], hoje)).get(c.id)),
     excluidoEm: c.excluidoEm ? c.excluidoEm.toISOString() : null,
+    preCadastro: c.preCadastro,
+    faltasPorViagem: (await viagensComFaltas(db, c.id)).map(({ viagemId, viagem, texto, comNomes }) => ({ viagemId, viagem, texto, comNomes })),
+    foraDaViagem: await foraDaViagem(c.id, c.codigo, ps, hoje),
   };
+}
+
+/**
+ * Uma linha por pessoa ativa e viagem `vendida` (não excluída, `fim >= hoje`) em que ela não é passageira
+ * e que é pessoa nova: não estava no cadastro na hora da venda (último retrato da auditoria em `vendida_em`).
+ * Sem `vendida_em` ou sem retrato até a venda, a viagem não lista ninguém.
+ */
+async function foraDaViagem(
+  clienteId: string,
+  codigoCliente: number,
+  ativas: { id: string; nome: string }[],
+  hoje: string,
+): Promise<{ pessoa: string; viagem: string }[]> {
+  const vs = await db
+    .select({ id: viagens.id, seq: viagens.seq, vendidaEm: viagens.vendidaEm })
+    .from(viagens)
+    .where(and(eq(viagens.clienteId, clienteId), eq(viagens.status, "vendida"), gte(viagens.fim, hoje), isNull(viagens.excluidoEm)))
+    .orderBy(asc(viagens.inicio), asc(viagens.seq));
+  if (vs.length === 0) return [];
+  const pax = await db
+    .select({ viagemId: viagemPassageiros.viagemId, pessoaId: viagemPassageiros.pessoaId })
+    .from(viagemPassageiros)
+    .where(inArray(viagemPassageiros.viagemId, vs.map((v) => v.id)));
+  const linhas: { pessoa: string; viagem: string }[] = [];
+  for (const v of vs) {
+    if (!v.vendidaEm) continue;
+    const [retrato] = await db
+      .select({ depois: auditoria.depois })
+      .from(auditoria)
+      .where(and(eq(auditoria.tabela, "clientes"), eq(auditoria.registroId, clienteId), sql`${auditoria.em} <= (select ${viagens.vendidaEm} from ${viagens} where ${viagens.id} = ${v.id})`))
+      .orderBy(desc(auditoria.em), desc(auditoria.id))
+      .limit(1);
+    const listadas = (retrato?.depois as { pessoas?: { id?: string }[] } | null | undefined)?.pessoas;
+    if (!Array.isArray(listadas)) continue;
+    const naVenda = new Set(listadas.map((p) => p.id));
+    const naViagem = new Set(pax.filter((p) => p.viagemId === v.id).map((p) => p.pessoaId));
+    const viagem = formatarCodigoViagem(codigoCliente, v.seq);
+    for (const p of ativas) if (!naViagem.has(p.id) && !naVenda.has(p.id)) linhas.push({ pessoa: p.nome, viagem });
+  }
+  return linhas;
 }

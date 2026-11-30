@@ -1,18 +1,19 @@
 import "server-only";
 import { and, asc, eq, gte, isNull, lte, min, sql } from "drizzle-orm";
 import { PASSO_AVISO_CENTRAL, perfisDoSetor, SETOR_DO_TIPO, type AvisoCentral, type TipoAvisoCentral } from "@/domain/avisos";
-import { hojeEmCuiaba } from "@/domain/clientes";
+import { hojeEmCuiaba, temFaltas, textoDasFaltas } from "@/domain/clientes";
 import { aniversariosNaViagem } from "@/domain/roteiro";
 import { dataBr } from "@/domain/tarefas";
 import { somarDias } from "@/domain/venda";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { exigirPerfil } from "@/server/auth";
 import { db } from "@/server/db/client";
+import { faltasDasViagens } from "@/server/clientes/faltas";
 import { caixasExperiencia, clientes, dailies, pessoas, roteiros, tarefas, viagemPassageiros, viagens } from "@/server/db/schema";
 import { plural } from "./financeiros";
 
-// Avisos dos setores Operacional e Comercial (spec 5b §8.3): tarefa vencida, daily a gerar, caixa a montar e
-// aniversário. Nenhum leva valor em reais (consultor e operacional recebem). Uma consulta por tipo.
+// Avisos dos setores Operacional e Comercial (spec 5b §8.3 e ajustes 3 §8.5): tarefa vencida, daily a gerar, caixa a
+// montar, aniversário, pré-cadastro e dados para faturar. Nenhum leva valor em reais (consultor e operacional recebem). Uma consulta por tipo.
 
 const DIAS_ANIVERSARIO = 60;
 const DIAS_CAIXA = 30;
@@ -133,8 +134,9 @@ export async function avisosOperacionais(): Promise<AvisoCentral[]> {
 }
 
 /**
- * Avisos do setor Comercial: passageiro (pessoa não removida) que faz aniversário durante uma viagem vendida que começa
- * nos próximos 60 dias ou está em andamento. Um aviso por viagem e passageiro.
+ * Avisos do setor Comercial, nesta ordem: aniversário (passageiro não removido que faz aniversário durante uma viagem
+ * vendida que começa nos próximos 60 dias ou está em andamento; um por viagem e passageiro), pré-cadastro (um por
+ * cliente) e dados para faturar (um por viagem).
  */
 export async function avisosComerciais(): Promise<AvisoCentral[]> {
   await exigirPerfil(...perfisDoSetor("Comercial"));
@@ -170,6 +172,62 @@ export async function avisosComerciais(): Promise<AvisoCentral[]> {
         ),
       );
     }
+  }
+  avisos.push(...(await avisosPreCadastro(hoje)), ...(await avisosDadosParaFaturar()));
+  return avisos;
+}
+
+const ddmm = (iso: string) => dataBr(iso).slice(0, 5);
+
+/** Um aviso por cliente em pré-cadastro com viagem vendida: a de menor início que ainda não terminou, senão a de maior início. */
+async function avisosPreCadastro(hoje: string): Promise<AvisoCentral[]> {
+  const linhas = await db
+    .select({ clienteId: clientes.id, grupo: clientes.grupo, codigo: clientes.codigo, seq: viagens.seq, inicio: viagens.inicio, fim: viagens.fim })
+    .from(clientes)
+    .innerJoin(viagens, eq(viagens.clienteId, clientes.id))
+    .where(and(eq(clientes.preCadastro, true), isNull(clientes.excluidoEm), vendidaAtiva))
+    .orderBy(asc(viagens.inicio), asc(viagens.seq));
+  // Em ordem de início: a primeira que não terminou vence; sem nenhuma, vale a última (maior início).
+  const escolhida = new Map<string, (typeof linhas)[number]>();
+  for (const l of linhas) {
+    const atual = escolhida.get(l.clienteId);
+    if (!atual || atual.fim < hoje) escolhida.set(l.clienteId, l);
+  }
+  return [...escolhida.values()]
+    .sort((a, b) => a.inicio.localeCompare(b.inicio) || a.codigo - b.codigo)
+    .map((l) =>
+      aviso(
+        "pre_cadastro",
+        l.clienteId,
+        "Pré-cadastro",
+        `${l.grupo} (${formatarCodigoViagem(l.codigo, l.seq)}, embarque em ${ddmm(l.inicio)}): escolha o tipo e revise o cadastro.`,
+        `/clientes/${l.clienteId}`,
+      ),
+    );
+}
+
+/** Um aviso por viagem vendida e não conciliada a que faltam o CPF do titular ou passaportes. */
+async function avisosDadosParaFaturar(): Promise<AvisoCentral[]> {
+  const vs = await db
+    .select({ id: viagens.id, clienteId: clientes.id, grupo: clientes.grupo, codigo: clientes.codigo, seq: viagens.seq, inicio: viagens.inicio })
+    .from(viagens)
+    .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
+    .where(and(vendidaAtiva, isNull(viagens.conciliadaEm), isNull(clientes.excluidoEm)))
+    .orderBy(asc(viagens.inicio), asc(clientes.codigo), asc(viagens.seq));
+  const faltas = await faltasDasViagens(db, vs.map((v) => v.id));
+  const avisos: AvisoCentral[] = [];
+  for (const v of vs) {
+    const f = faltas.get(v.id);
+    if (!f || !temFaltas(f)) continue;
+    avisos.push(
+      aviso(
+        "dados_para_faturar",
+        v.id,
+        `Faltam dados para faturar: ${formatarCodigoViagem(v.codigo, v.seq)}`,
+        `${v.grupo} · embarque em ${ddmm(v.inicio)} · ${textoDasFaltas(f)}.`,
+        `/clientes/${v.clienteId}`,
+      ),
+    );
   }
   return avisos;
 }

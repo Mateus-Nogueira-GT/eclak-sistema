@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import { db } from "@/server/db/client";
-import { auditoria, clientes, pessoas, viagens } from "@/server/db/schema";
-import { criarOrcamento } from "@/server/actions/viagens";
+import { auditoria, clientes, pessoas, viagemPassageiros, viagens } from "@/server/db/schema";
+import { criarOrcamento, criarViagemComClienteNovo } from "@/server/actions/viagens";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { excluirCliente, salvarCliente, type ClienteEntrada } from "@/server/actions/clientes";
 import { listarClientes, obterCliente } from "@/server/queries/clientes";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
+import { cpfDeTeste, souza, vendida } from "../helpers/venda";
 
 const ribeiro: ClienteEntrada = {
   tipo: "familia",
@@ -399,5 +400,201 @@ describe("aviso de passaporte pela data de volta", () => {
     await limparBanco();
     const d = await comViagem("vendida", { fim: "2026-01-10" });
     expect((await comSessao(d.uid, () => obterCliente(d.clienteId)))!.alertas.some((x) => x.tipo === "passaporte_volta")).toBe(false);
+  });
+});
+
+describe("pre_cadastro", () => {
+  beforeEach(limparBanco);
+
+  it("cliente criado pelo formulário completo nasce com pre_cadastro = false", async () => {
+    const c = await criarUsuarioTeste("consultor");
+    const r = await criar(c.id, souza);
+    const [a] = await db.execute<{ pre_cadastro: boolean }>(sql`select pre_cadastro from clientes where id = ${r.id}`);
+    expect(a.pre_cadastro).toBe(false);
+    const [b] = await db.execute<{ pre_cadastro: boolean }>(
+      sql`insert into clientes (grupo, tipo, filial, telefone) values ('Cru', 'familia', 'Rondonópolis', '66991234567') returning pre_cadastro`,
+    );
+    expect(b.pre_cadastro).toBe(false);
+  });
+});
+
+const faltasMod = () => import("@/server/clientes/faltas");
+
+describe("faltas para faturar: leitor", () => {
+  beforeEach(limparBanco);
+
+  it("vendida completa, sem passaporte, sem CPF, pessoa removida, e com travar numa transação", async () => {
+    const { faltasDasViagens } = await faltasMod();
+    const x = await vendida();
+    const ler = async () => (await faltasDasViagens(db, [x.viagemId])).get(x.viagemId);
+    expect(await ler()).toEqual({ cpfTitular: false, semPassaporte: [] });
+    await db.update(pessoas).set({ passaporte: null }).where(eq(pessoas.nome, "Júlia Souza"));
+    expect(await ler()).toEqual({ cpfTitular: false, semPassaporte: ["Júlia Souza"] });
+    await db.update(pessoas).set({ cpf: null }).where(eq(pessoas.nome, "Marcos Souza"));
+    expect(await ler()).toEqual({ cpfTitular: true, semPassaporte: ["Júlia Souza"] });
+    // Júlia removida do cliente (ainda sem passaporte): não conta mais.
+    await db.update(pessoas).set({ removidoEm: new Date() }).where(eq(pessoas.nome, "Júlia Souza"));
+    expect(await ler()).toEqual({ cpfTitular: true, semPassaporte: [] });
+    const travado = await db.transaction(async (tx) => (await faltasDasViagens(tx, [x.viagemId], { travar: true })).get(x.viagemId));
+    expect(travado).toEqual({ cpfTitular: true, semPassaporte: [] });
+    expect((await faltasDasViagens(db, [])).size).toBe(0);
+  });
+});
+
+describe("pré-cadastro: completar e faltas por viagem", () => {
+  beforeEach(limparBanco);
+
+  async function preCadastro() {
+    const u = await criarUsuarioTeste("consultor", { filial: "RS" });
+    const r = await comSessao(u.id, () =>
+      criarViagemComClienteNovo({
+        cliente: { nome: "Helena Prado", telefone: "(66) 9 8123-4567", acompanhantes: [{ nome: "Rui Prado" }, { nome: "Ana Prado" }] },
+        destino: "Lisboa",
+        inicio: "2027-05-01",
+        fim: "2027-05-10",
+      }),
+    );
+    if (!r.ok) throw new Error(r.erro);
+    return { u, clienteId: r.clienteId, viagemId: r.viagemId };
+  }
+
+  const ficha = (uid: string, id: string) => comSessao(uid, async () => (await obterCliente(id))!);
+
+  /** Entrada do formulário a partir da ficha (mesmas pessoas, pelos ids). */
+  async function entrada(uid: string, id: string, extra: (f: Awaited<ReturnType<typeof ficha>>) => Partial<ClienteEntrada> = () => ({})) {
+    const f = await ficha(uid, id);
+    const [t, ...resto] = f.pessoas;
+    const dados: ClienteEntrada = {
+      tipo: "familia",
+      filial: f.filial,
+      telefone: f.telefone,
+      titular: { id: t.id, nome: t.nome },
+      acompanhantes: resto.map((p) => ({ id: p.id, nome: p.nome })),
+      ...extra(f),
+    };
+    return { dados, atualizadoEm: f.atualizadoEm, f };
+  }
+
+  const preCadastroNoBanco = async (id: string) => (await db.select().from(clientes).where(eq(clientes.id, id)))[0].preCadastro;
+
+  it("sem tipo recusa; com tipo sai do pré-cadastro (auditoria) e não volta; CPF de outro cliente recusa", async () => {
+    const { u, clienteId } = await preCadastro();
+    const { dados, atualizadoEm } = await entrada(u.id, clienteId);
+    const semTipo = { ...dados, tipo: undefined } as unknown as ClienteEntrada;
+    expect(await comSessao(u.id, () => salvarCliente(semTipo, clienteId, atualizadoEm))).toMatchObject({ ok: false, erro: "Tipo inválido" });
+    expect(await preCadastroNoBanco(clienteId)).toBe(true);
+
+    await criar(u.id); // Família Ribeiro, CPF 529.982.247-25
+    const outro = await comSessao(u.id, () =>
+      salvarCliente({ ...dados, titular: { ...dados.titular, cpf: "529.982.247-25" } }, clienteId, atualizadoEm),
+    );
+    expect(outro).toMatchObject({ ok: false, erro: "CPF já cadastrado em Família Ribeiro" });
+    expect(await preCadastroNoBanco(clienteId)).toBe(true);
+
+    const r = await comSessao(u.id, () => salvarCliente(dados, clienteId, atualizadoEm));
+    expect(r).toMatchObject({ ok: true, id: clienteId, codigo: "ECL-0001", faltasPorViagem: [] });
+    const [c] = await db.select().from(clientes).where(eq(clientes.id, clienteId));
+    expect(c).toMatchObject({ preCadastro: false, grupo: "Família Prado", tipo: "familia" });
+    const aud = await db.select().from(auditoria).where(eq(auditoria.registroId, clienteId)).orderBy(auditoria.id);
+    const alterar = aud.filter((a) => a.acao === "alterar");
+    expect(alterar).toHaveLength(1);
+    expect((alterar[0].antes as { preCadastro: boolean }).preCadastro).toBe(true);
+    expect((alterar[0].depois as { preCadastro: boolean }).preCadastro).toBe(false);
+
+    const de2 = await entrada(u.id, clienteId);
+    expect(await comSessao(u.id, () => salvarCliente(de2.dados, clienteId, de2.atualizadoEm))).toMatchObject({ ok: true });
+    expect(await preCadastroNoBanco(clienteId)).toBe(false);
+    expect((await ficha(u.id, clienteId)).preCadastro).toBe(false);
+  });
+
+  it("faltasPorViagem na viagem vendida; completar pelas mesmas pessoas zera e mantém os passageiros", async () => {
+    const { u, clienteId, viagemId } = await preCadastro();
+    await db.update(viagens).set({ status: "vendida", vendidaEm: sql`now()` }).where(eq(viagens.id, viagemId));
+    const paxAntes = (await db.select().from(viagemPassageiros).where(eq(viagemPassageiros.viagemId, viagemId))).map((p) => p.pessoaId).sort();
+
+    const a = await entrada(u.id, clienteId);
+    const r = await comSessao(u.id, () => salvarCliente(a.dados, clienteId, a.atualizadoEm));
+    expect(r).toMatchObject({
+      ok: true,
+      faltasPorViagem: [{ viagem: "ECL-0001-01", texto: "Falta o CPF do titular e o passaporte de 3 passageiros" }],
+    });
+    const f = await ficha(u.id, clienteId);
+    expect(f.faltasPorViagem).toEqual([
+      {
+        viagemId,
+        viagem: "ECL-0001-01",
+        texto: "Falta o CPF do titular e o passaporte de 3 passageiros",
+        comNomes: "falta o CPF do titular e o passaporte de Helena Prado, Rui Prado e Ana Prado",
+      },
+    ]);
+    expect(f.foraDaViagem).toEqual([]);
+
+    const b = await entrada(u.id, clienteId, (fx) => ({
+      titular: { id: fx.pessoas[0].id, nome: fx.pessoas[0].nome, cpf: cpfDeTeste(), passaporte: "PP0001", validadePassaporte: "2035-12-31" },
+      acompanhantes: fx.pessoas.slice(1).map((p, i) => ({ id: p.id, nome: p.nome, passaporte: `PP000${i + 2}`, validadePassaporte: "2035-12-31" })),
+    }));
+    const r2 = await comSessao(u.id, () => salvarCliente(b.dados, clienteId, b.atualizadoEm));
+    expect(r2).toMatchObject({ ok: true, faltasPorViagem: [] });
+    const paxDepois = (await db.select().from(viagemPassageiros).where(eq(viagemPassageiros.viagemId, viagemId))).map((p) => p.pessoaId).sort();
+    expect(paxDepois).toEqual(paxAntes);
+    expect((await ficha(u.id, clienteId)).faltasPorViagem).toEqual([]);
+
+    // Pessoa nova depois da venda: fora da viagem.
+    const c = await entrada(u.id, clienteId, () => ({
+      titular: b.dados.titular,
+      acompanhantes: [...b.dados.acompanhantes, { nome: "Lia Prado" }],
+    }));
+    expect(await comSessao(u.id, () => salvarCliente(c.dados, clienteId, c.atualizadoEm))).toMatchObject({ ok: true, faltasPorViagem: [] });
+    expect((await ficha(u.id, clienteId)).foraDaViagem).toEqual([{ pessoa: "Lia Prado", viagem: "ECL-0001-01" }]);
+
+    // Conciliada: sai das faltas.
+    await db.update(pessoas).set({ passaporte: null }).where(eq(pessoas.nome, "Rui Prado"));
+    expect((await ficha(u.id, clienteId)).faltasPorViagem.map((x) => x.texto)).toEqual(["Falta o passaporte de 1 passageiro"]);
+    await db.update(viagens).set({ conciliadaEm: new Date() }).where(eq(viagens.id, viagemId));
+    expect((await ficha(u.id, clienteId)).faltasPorViagem).toEqual([]);
+  });
+
+  describe("foraDaViagem: só pessoa nova depois da venda", () => {
+    const comLia = (uid: string, id: string) =>
+      entrada(uid, id, (f) => ({
+        titular: { id: f.pessoas[0].id, nome: f.pessoas[0].nome },
+        acompanhantes: [...f.pessoas.slice(1).map((p) => ({ id: p.id, nome: p.nome })), { nome: "Lia Prado" }],
+      }));
+
+    it("quem já estava no cadastro na venda e não viaja não entra; quem entrou depois entra", async () => {
+      const { u, clienteId, viagemId } = await preCadastro();
+      const ana = (await db.select().from(pessoas).where(eq(pessoas.nome, "Ana Prado")))[0];
+      await db.delete(viagemPassageiros).where(eq(viagemPassageiros.pessoaId, ana.id));
+      await db.update(viagens).set({ status: "vendida", vendidaEm: sql`now()` }).where(eq(viagens.id, viagemId));
+      expect((await ficha(u.id, clienteId)).foraDaViagem).toEqual([]);
+
+      const e = await comLia(u.id, clienteId);
+      expect(await comSessao(u.id, () => salvarCliente(e.dados, clienteId, e.atualizadoEm))).toMatchObject({ ok: true });
+      expect((await ficha(u.id, clienteId)).foraDaViagem).toEqual([{ pessoa: "Lia Prado", viagem: "ECL-0001-01" }]);
+    });
+
+    it("sem retrato do cadastro até a venda (ou sem vendida_em), não lista ninguém", async () => {
+      const { u, clienteId, viagemId } = await preCadastro();
+      await db.update(viagens).set({ status: "vendida", vendidaEm: new Date(Date.now() - 86_400_000) }).where(eq(viagens.id, viagemId));
+      const e = await comLia(u.id, clienteId);
+      expect(await comSessao(u.id, () => salvarCliente(e.dados, clienteId, e.atualizadoEm))).toMatchObject({ ok: true });
+      expect((await ficha(u.id, clienteId)).foraDaViagem).toEqual([]);
+
+      await db.update(viagens).set({ vendidaEm: null }).where(eq(viagens.id, viagemId));
+      expect((await ficha(u.id, clienteId)).foraDaViagem).toEqual([]);
+    });
+  });
+
+  it("listarClientes: aviso pre_cadastro e preCadastro na lista e na ficha", async () => {
+    const { u, clienteId } = await preCadastro();
+    await criar(u.id);
+    const l = (f: Parameters<typeof listarClientes>[0]) => comSessao(u.id, () => listarClientes(f));
+    const so = await l({ aviso: "pre_cadastro" });
+    expect(so.map((x) => [x.grupo, x.preCadastro])).toEqual([["Helena Prado", true]]);
+    expect((await l({})).map((x) => [x.grupo, x.preCadastro])).toEqual([
+      ["Família Ribeiro", false],
+      ["Helena Prado", true],
+    ]);
+    expect((await ficha(u.id, clienteId)).preCadastro).toBe(true);
   });
 });

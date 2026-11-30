@@ -12,6 +12,7 @@ import { aprovarComAjuste, enviarParaAprovacao } from "@/server/actions/aprovaco
 import {
   alterarOrcamento,
   criarOrcamento,
+  criarViagemComClienteNovo,
   escolherCotacao,
   removerCotacao,
   removerItem,
@@ -22,6 +23,7 @@ import {
 import { obterCliente } from "@/server/queries/clientes";
 import { regrasVigentes } from "@/server/queries/regras";
 import {
+  cadastroDaViagem,
   consultoresDasViagens,
   listarOrcamentos,
   obterPrecificacao,
@@ -584,6 +586,50 @@ describe("precificação", () => {
     expect(await comSessao(u.id, () => obterPrecificacao("x"))).toBeNull();
     expect(await comSessao(u.id, () => obterPrecificacao("00000000-0000-0000-0000-000000000000"))).toBeNull();
     expect(REGRAS_INICIAIS.taxaRoteiro.minimoItens).toBe(6);
+  });
+});
+
+describe("pré-cadastro na viagem", () => {
+  beforeEach(limparBanco);
+
+  it("cadastroDaViagem (orçamento, vendida, conciliada) e preCadastro em listarOrcamentos", async () => {
+    const { u, clienteId, pessoas } = await cenario();
+    const normal = await novoOrcamento(u.id, clienteId, pessoas);
+    const pre = await comSessao(u.id, () =>
+      criarViagemComClienteNovo({
+        cliente: { nome: "Helena Prado", telefone: "(66) 9 8123-4567", acompanhantes: [{ nome: "Rui Prado" }] },
+        destino: "Lisboa",
+        inicio: "2027-05-01",
+        fim: "2027-05-10",
+      }),
+    );
+    if (!pre.ok) throw new Error(pre.erro);
+    const cad = (id: string) => comSessao(u.id, () => cadastroDaViagem(id));
+    expect(await cad(pre.viagemId)).toEqual({ clienteId: pre.clienteId, preCadastro: true, clienteExcluido: false, faltas: null });
+    expect(await cad(normal.id)).toEqual({ clienteId, preCadastro: false, clienteExcluido: false, faltas: null });
+    expect(await cad("00000000-0000-0000-0000-000000000000")).toBeNull();
+    expect(await cad("nao-e-uuid")).toBeNull();
+
+    await db.update(viagens).set({ status: "vendida", vendidaEm: new Date() }).where(eq(viagens.id, pre.viagemId));
+    expect(await cad(pre.viagemId)).toEqual({
+      clienteId: pre.clienteId,
+      preCadastro: true,
+      clienteExcluido: false,
+      faltas: { cpfTitular: true, semPassaporte: ["Helena Prado", "Rui Prado"] },
+    });
+    await db.update(viagens).set({ conciliadaEm: new Date() }).where(eq(viagens.id, pre.viagemId));
+    expect(await cad(pre.viagemId)).toEqual({ clienteId: pre.clienteId, preCadastro: true, clienteExcluido: false, faltas: null });
+
+    const lista = await comSessao(u.id, () => listarOrcamentos());
+    expect(Object.fromEntries(lista.map((l) => [l.codigo, l.preCadastro]))).toEqual({ "ECL-0001-01": false, "ECL-0002-01": true });
+    await expect(cadastroDaViagem(pre.viagemId)).rejects.toThrow("Sem permissão");
+  });
+
+  it.each(["consultor", "operacional", "diretor", "fin_operacional", "fin_estrategico"] as const)("perfil %s lê cadastroDaViagem", async (perfil) => {
+    const { clienteId, pessoas, u } = await cenario();
+    const { id } = await novoOrcamento(u.id, clienteId, pessoas);
+    const x = await criarUsuarioTeste(perfil);
+    expect(await comSessao(x.id, () => cadastroDaViagem(id))).toMatchObject({ clienteId, preCadastro: false });
   });
 });
 

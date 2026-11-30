@@ -9,5 +9,5 @@ export default async function Pagina({ params }: { params: Promise<{ id: string 
   await exigirPerfil();
   const c = await obterCliente(id);
   if (!c || c.excluidoEm) notFound();
-  return <FormularioCliente key={c.atualizadoEm} id={id} inicial={valoresDe(c)} atualizadoEm={c.atualizadoEm} />;
+  return <FormularioCliente key={c.atualizadoEm} id={id} inicial={valoresDe(c)} atualizadoEm={c.atualizadoEm} preCadastro={c.preCadastro} grupo={c.grupo} />;
 }

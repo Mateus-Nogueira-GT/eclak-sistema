@@ -66,12 +66,22 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<P
               v.bloqueios.length > 0 ? (
                 // Bloqueada pela regra da fatura (os mesmos motivos que o núcleo recusa): o selo e o caminho para resolver.
                 <span key="e" className="flex flex-col items-end gap-1.5">
-                  {v.bloqueios.map((b) => (
-                    <Badge key={b.motivo} tom="ouro">
-                      {ROTULO_BLOQUEIO_FATURA[b.motivo]}
-                      {b.detalhe ? `: ${b.detalhe}` : ""}
-                    </Badge>
-                  ))}
+                  {v.bloqueios.map((b) => {
+                    const selo = (
+                      <Badge key={b.motivo} tom="ouro">
+                        {ROTULO_BLOQUEIO_FATURA[b.motivo]}
+                        {b.detalhe ? `: ${b.detalhe}` : ""}
+                      </Badge>
+                    );
+                    // Os dados que faltam (CPF e passaportes) se resolvem na ficha do cliente.
+                    return b.motivo === "dados_para_faturar" ? (
+                      <Link key={b.motivo} href={`/clientes/${v.clienteId}`} className="hover:underline">
+                        {selo}
+                      </Link>
+                    ) : (
+                      selo
+                    );
+                  })}
                   <Link href={`/viagens/${v.viagemId}`} className="text-[13px] font-semibold text-verde hover:underline">
                     Abrir a viagem
                   </Link>

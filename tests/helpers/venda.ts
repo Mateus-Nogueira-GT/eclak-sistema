@@ -25,6 +25,24 @@ export const souza: ClienteEntrada = {
   acompanhantes: [{ nome: "Júlia Souza", parentesco: "Esposa" }],
 };
 
+let contadorCpf = 0;
+
+/** CPF válido (11 dígitos), diferente a cada chamada no processo; nunca é o 52998224725 (base de 9 dígitos fixa em 1xxxxxxxx). */
+export function cpfDeTeste(): string {
+  contadorCpf += 1;
+  const base = String(100000000 + contadorCpf * 7919).padStart(9, "0").slice(-9);
+  const digitos = base.split("").map(Number);
+  const dv = (tamanho: number) => {
+    let soma = 0;
+    for (let i = 0; i < tamanho; i++) soma += digitos[i] * (tamanho + 1 - i);
+    const resto = (soma * 10) % 11;
+    return resto === 10 ? 0 : resto;
+  };
+  digitos.push(dv(9));
+  digitos.push(dv(10));
+  return digitos.join("");
+}
+
 const BOLETO2: FormaPagamento = { tipo: "boleto", parcelas: 2 };
 const CARTAO_FORNECEDOR: FormaPagamento = { tipo: "cartao_fornecedor", parcelas: 1 };
 
@@ -90,7 +108,13 @@ export async function vendida(o: { florenca?: boolean; cartao?: "hotel" | "passe
     const g = await comSessao(d.id, () => salvarRegras({ ...vig.valores, taxaRoteiro: { ...vig.valores.taxaRoteiro, minimoItens: 2 } }));
     if (!g.ok) throw new Error(g.erro);
   }
-  const c = await comSessao(u.id, () => salvarCliente(souza));
+  const c = await comSessao(u.id, () =>
+    salvarCliente({
+      ...souza,
+      titular: { ...souza.titular, cpf: cpfDeTeste(), passaporte: "FT000001", validadePassaporte: "2035-12-31" },
+      acompanhantes: souza.acompanhantes.map((p, i) => ({ ...p, passaporte: `FT00000${i + 2}`, validadePassaporte: "2035-12-31" })),
+    }),
+  );
   if (!c.ok) throw new Error(c.erro);
   const pessoas = (await comSessao(u.id, () => obterCliente(c.id)))!.pessoas.map((p) => p.id);
   const r = await comSessao(u.id, () =>

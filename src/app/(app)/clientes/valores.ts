@@ -17,7 +17,8 @@ export type ValoresPessoa = {
 };
 
 export type ValoresCliente = {
-  tipo: TipoCliente;
+  /** Vazio só no pré-cadastro: o tipo gravado é o padrão do atalho e precisa ser escolhido ao completar. */
+  tipo: TipoCliente | "";
   grupo: string;
   filial: Filial;
   telefone: string;
@@ -68,7 +69,7 @@ export function valoresDe(c: ClienteFicha): ValoresCliente {
   // Nome derivado (igual à sugestão) volta vazio, para continuar acompanhando tipo e titular.
   const derivado = titular ? c.grupo === nomeDoGrupo(c.tipo, titular.nome) : false;
   return {
-    tipo: c.tipo,
+    tipo: c.preCadastro ? "" : c.tipo,
     grupo: derivado ? "" : c.grupo,
     filial: c.filial,
     telefone: c.telefone,
@@ -88,5 +89,6 @@ function pessoaEntrada({ id, chave: _chave, ...resto }: ValoresPessoa): PessoaEn
 }
 
 export function paraEntrada(v: ValoresCliente): ClienteEntrada {
-  return { ...v, titular: pessoaEntrada(v.titular), acompanhantes: v.acompanhantes.map(pessoaEntrada) };
+  // Tipo vazio vai como está: o servidor recusa e o formulário mostra no campo.
+  return { ...v, tipo: v.tipo as TipoCliente, titular: pessoaEntrada(v.titular), acompanhantes: v.acompanhantes.map(pessoaEntrada) };
 }

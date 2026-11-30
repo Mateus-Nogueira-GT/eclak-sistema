@@ -22,7 +22,7 @@ export function recebe(perfil: Perfil, setor: Setor): boolean {
 
 /** Os sete avisos da Visão geral. */
 export type TipoAvisoPainel = Aviso["tipo"];
-/** Os avisos que só a central mostra (spec 5b §8.3 e, da etapa 2 dos ajustes, `venda_a_completar`). */
+/** Os avisos que só a central mostra (spec 5b §8.3; da etapa 2 dos ajustes, `venda_a_completar`; da etapa 3, pré-cadastro e dados para faturar, §8.5). */
 export const TIPOS_AVISO_CENTRAL = [
   "tarefa_vencida",
   "daily_a_gerar",
@@ -32,6 +32,8 @@ export const TIPOS_AVISO_CENTRAL = [
   "reembolso_pedir",
   "reembolso_fornecedor",
   "reembolso_cliente",
+  "pre_cadastro",
+  "dados_para_faturar",
   "venda_a_completar",
 ] as const;
 export type TipoAvisoCentral = (typeof TIPOS_AVISO_CENTRAL)[number];
@@ -48,7 +50,7 @@ export const PASSO_AVISO: Record<Aviso["tipo"], string> = {
   aprovacao: "Aprovar ou devolver os pedidos",
 };
 
-/** Próximo passo dos avisos só da central (spec §8.3). */
+/** Próximo passo dos avisos que só a central mostra (spec §8.3). */
 export const PASSO_AVISO_CENTRAL: Record<TipoAvisoCentral, string> = {
   tarefa_vencida: "Abrir as tarefas da viagem",
   daily_a_gerar: "Gerar o daily",
@@ -58,6 +60,8 @@ export const PASSO_AVISO_CENTRAL: Record<TipoAvisoCentral, string> = {
   reembolso_pedir: "Pedir o reembolso ao fornecedor",
   reembolso_fornecedor: "Cobrar o fornecedor",
   reembolso_cliente: "Reembolsar o cliente",
+  pre_cadastro: "Completar o cadastro do cliente",
+  dados_para_faturar: "Cadastrar os documentos de quem viaja",
   venda_a_completar: "Conferir vencimentos e dados da fatura",
 };
 
@@ -76,6 +80,8 @@ export const SETOR_DO_TIPO: Record<TipoAviso, Setor> = {
   reembolso_cliente: "Financeiro",
   venda_a_completar: "Financeiro",
   aniversario: "Comercial",
+  pre_cadastro: "Comercial",
+  dados_para_faturar: "Comercial",
   tarefa_vencida: "Operacional",
   daily_a_gerar: "Operacional",
   caixa_a_montar: "Operacional",
