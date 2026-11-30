@@ -1,9 +1,11 @@
 /** Negociação: regras puras (sem banco). */
 
-import { piorCotacao, type CotacaoSnapshot, type ItemSnapshot, type ResultadoVersao, type Snapshot } from "./aprovacoes";
+import { calcDe, piorCotacao, type CotacaoSnapshot, type ItemSnapshot, type ResultadoVersao, type Snapshot } from "./aprovacoes";
 import type { Moeda } from "./cambio";
 import { formatarReais } from "./dinheiro";
-import type { FormaPagamento } from "./precificacao";
+import { FORMA_REFERENCIA, precificar, type FormaPagamento } from "./precificacao";
+import type { Regras } from "./regras";
+import { diasDaViagem } from "./viagens";
 import {
   DIAS_VENCIMENTO_PROVISORIO,
   alocarTaxasPrevistas,
@@ -675,4 +677,52 @@ export function mensagemDaRecusa(r: Recusa, estrategico: boolean, nomes?: { cart
       throw new Error(`Recusa desconhecida: ${JSON.stringify(nunca)}`);
     }
   }
+}
+
+/**
+ * Preço da versão repartido entre os itens (todos menos o Aéreo; a Taxa entra), na proporção de `precoPorForma` da
+ * forma de referência, truncado ao centavo; o último absorve o resto (Σ = `preco`). Sem peso nenhum, tudo vai para o último.
+ */
+export function precoPorItemDaVersao(snapshot: Snapshot, preco: bigint, regras: Regras): Map<string, bigint> {
+  const calcs = snapshot.itens.filter((i) => i.tipo !== "Aéreo").map((i) => calcDe(i, i.precificada));
+  const out = new Map<string, bigint>();
+  if (calcs.length === 0) return out;
+  const { itens } = precificar(calcs, Math.max(1, diasDaViagem(snapshot.inicio, snapshot.fim)), regras);
+  const pesos = itens.map((i) => i.precoPorForma[FORMA_REFERENCIA]);
+  const soma = pesos.reduce((a, p) => a + p, 0n);
+  let acumulado = 0n;
+  itens.forEach((it, k) => {
+    const v = k === itens.length - 1 ? preco - acumulado : soma === 0n ? 0n : (preco * pesos[k]) / soma;
+    acumulado += v;
+    out.set(it.id, v);
+  });
+  return out;
+}
+
+export type DiferencaItem = {
+  itemId: string;
+  situacao: "entrou" | "saiu" | "mudou" | "igual";
+  campos: ("fornecedor" | "cotacao" | "valor" | "comissao" | "diarias" | "datas")[];
+};
+
+/** Itens casados por `id`, na ordem de `b` e depois os que saíram. "Mudou" = o próprio item mudou (não o preço da versão). */
+export function diferencasEntreVersoes(a: Snapshot, b: Snapshot): DiferencaItem[] {
+  const deA = new Map(a.itens.map((i) => [i.id, i]));
+  const idsB = new Set(b.itens.map((i) => i.id));
+  const lista: DiferencaItem[] = b.itens.map((novo) => {
+    const velho = deA.get(novo.id);
+    if (!velho) return { itemId: novo.id, situacao: "entrou", campos: [] };
+    const campos: DiferencaItem["campos"] = [];
+    const cv = calcDe(velho, velho.escolhida);
+    const cn = calcDe(novo, novo.escolhida);
+    if (velho.escolhida.id !== novo.escolhida.id) campos.push("cotacao");
+    if (velho.escolhida.fornecedorId !== novo.escolhida.fornecedorId) campos.push("fornecedor");
+    if (cv.valorFornecedor !== cn.valorFornecedor) campos.push("valor");
+    if (cv.comissaoPct !== cn.comissaoPct) campos.push("comissao");
+    if (velho.diarias !== novo.diarias) campos.push("diarias");
+    if (velho.checkin !== novo.checkin || velho.checkout !== novo.checkout) campos.push("datas");
+    return { itemId: novo.id, situacao: campos.length ? "mudou" : "igual", campos };
+  });
+  for (const i of a.itens) if (!idsB.has(i.id)) lista.push({ itemId: i.id, situacao: "saiu", campos: [] });
+  return lista;
 }

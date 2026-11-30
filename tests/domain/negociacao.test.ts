@@ -5,11 +5,13 @@ import {
   contaNoTipo,
   cotacaoIgualABase,
   dentroDaMargemMinima,
+  diferencasEntreVersoes,
   herdarAjustes,
   mensagemDaRecusa,
   mesmaForma,
   milesimos,
   nadaMudou,
+  precoPorItemDaVersao,
   planejarAplicacao,
   planejarContas,
   replanejarParcelas,
@@ -1059,5 +1061,67 @@ describe("mensagemDaRecusa (§6.7, N12)", () => {
       expect(m, r.codigo).not.toMatch(/R\$|\d/);
       expect(m.length, r.codigo).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("Comparação de versões", () => {
+  const aereo = (id: string): ItemSnapshot => ({ ...item(id, [cot(`c-${id}`, "500000")]), tipo: "Aéreo" });
+
+  it("precoPorItemDaVersao reparte o preço entre os itens, sem o Aéreo, e a soma é exata", () => {
+    const s = snap([item("a", [cot("ca", "100000")]), item("b", [cot("cb", "250000")]), item("c", [cot("cc", "73333")]), aereo("ae")]);
+    const m = precoPorItemDaVersao(s, 1234567n, REGRAS_INICIAIS);
+    expect([...m.keys()]).toEqual(["a", "b", "c"]);
+    expect([...m.values()].reduce((x, y) => x + y, 0n)).toBe(1234567n);
+  });
+
+  it("a última parte absorve o resto", () => {
+    const s = snap([item("a", [cot("ca", "100000")]), item("b", [cot("cb", "100000")]), item("c", [cot("cc", "100000")])]);
+    expect([...precoPorItemDaVersao(s, 100001n, REGRAS_INICIAIS).values()]).toEqual([33333n, 33333n, 33335n]);
+  });
+
+  it("sem peso nenhum, tudo vai para o último item", () => {
+    const s = snap([item("a", [cot("ca", "0")]), item("b", [cot("cb", "0")])]);
+    const m = precoPorItemDaVersao(s, 1000n, REGRAS_INICIAIS);
+    expect([...m.values()].reduce((x, y) => x + y, 0n)).toBe(1000n);
+  });
+
+  const a = () => snap([item("a", [cot("c1", "100000"), cot("c2", "100000", { fornecedorId: "f2", fornecedor: "Outro" })], "c1"), item("b", [cot("c3", "50000")])]);
+
+  it("item novo entra e item removido sai, na ordem de b e depois os que saíram", () => {
+    const antes = a();
+    const depois = snap([antes.itens[0], item("n", [cot("c9", "1000")])]);
+    expect(diferencasEntreVersoes(antes, depois)).toEqual([
+      { itemId: "a", situacao: "igual", campos: [] },
+      { itemId: "n", situacao: "entrou", campos: [] },
+      { itemId: "b", situacao: "saiu", campos: [] },
+    ]);
+  });
+
+  it("escolhida trocada muda cotação e fornecedor", () => {
+    const antes = a();
+    const depois = a();
+    depois.itens[0] = { ...depois.itens[0], escolhida: depois.itens[0].cotacoes[1] };
+    expect(diferencasEntreVersoes(antes, depois)[0]).toEqual({ itemId: "a", situacao: "mudou", campos: ["cotacao", "fornecedor"] });
+  });
+
+  it("valor e comissão da cotação escolhida", () => {
+    const antes = a();
+    const depois = a();
+    depois.itens[1] = { ...depois.itens[1], escolhida: cot("c3", "55000", { comissaoPct: "12.000" }) };
+    expect(diferencasEntreVersoes(antes, depois)[1]).toEqual({ itemId: "b", situacao: "mudou", campos: ["valor", "comissao"] });
+  });
+
+  it("diárias e datas", () => {
+    const antes = a();
+    const d1 = a();
+    d1.itens[0] = { ...d1.itens[0], diarias: 4 };
+    expect(diferencasEntreVersoes(antes, d1)[0].campos).toEqual(["diarias"]);
+    const d2 = a();
+    d2.itens[0] = { ...d2.itens[0], checkout: "2027-01-16" };
+    expect(diferencasEntreVersoes(antes, d2)[0]).toEqual({ itemId: "a", situacao: "mudou", campos: ["datas"] });
+  });
+
+  it("mesmos itens (só o preço mudou) ficam todos iguais", () => {
+    expect(diferencasEntreVersoes(a(), a()).every((d) => d.situacao === "igual" && d.campos.length === 0)).toBe(true);
   });
 });
