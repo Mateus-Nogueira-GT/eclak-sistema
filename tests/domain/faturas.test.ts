@@ -86,6 +86,7 @@ describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
     faturaNome: "Marcos Souza",
     faturaDocumento: "52998224725",
     faltas: semFaltas,
+    negociacaoAConferir: null,
   };
 
   it("conferida com nome e documento: pode faturar", () => {
@@ -94,7 +95,7 @@ describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
   });
 
   it("não conferida: venda a completar, sem detalhe", () => {
-    const s = { conferidaEm: null, faturaNome: null, faturaDocumento: null, faltas: semFaltas };
+    const s = { conferidaEm: null, faturaNome: null, faturaDocumento: null, faltas: semFaltas, negociacaoAConferir: null };
     expect(motivosParaNaoFaturar(s)).toEqual([{ motivo: "venda_a_completar", detalhe: null }]);
     expect(podeFaturar(s)).toBe(false);
   });
@@ -105,10 +106,30 @@ describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
   });
 
   it("rótulo e mensagem do motivo", () => {
-    expect(ROTULO_BLOQUEIO_FATURA).toEqual({ venda_a_completar: "Venda a completar", dados_para_faturar: "Faltam dados para faturar" });
+    expect(ROTULO_BLOQUEIO_FATURA).toEqual({
+      venda_a_completar: "Venda a completar",
+      dados_para_faturar: "Faltam dados para faturar",
+      negociacao_a_conferir: "Negociação a conferir",
+    });
     expect(MSG_BLOQUEIO_FATURA).toEqual({
       venda_a_completar: "Venda a completar: confira vencimentos e dados da fatura antes de emitir",
       dados_para_faturar: "Faltam dados para faturar",
+      negociacao_a_conferir: "Negociação a conferir",
+    });
+  });
+
+  describe("negociacao_a_conferir (etapa 4, N15)", () => {
+    it("versão aplicada e não conferida: o detalhe cita a V; sem ela, não bloqueia", () => {
+      expect(motivosParaNaoFaturar({ ...conferida, negociacaoAConferir: 3 })).toEqual([
+        { motivo: "negociacao_a_conferir", detalhe: "o financeiro ainda não conferiu a V3" },
+      ]);
+      expect(podeFaturar({ ...conferida, negociacaoAConferir: 3 })).toBe(false);
+    });
+
+    it("mensagemDoBloqueio: começo, dois-pontos e o detalhe", () => {
+      expect(mensagemDoBloqueio({ motivo: "negociacao_a_conferir", detalhe: "o financeiro ainda não conferiu a V3" })).toBe(
+        "Negociação a conferir: o financeiro ainda não conferiu a V3",
+      );
     });
   });
 
@@ -136,10 +157,11 @@ describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
     });
 
     it("ordem: a venda primeiro, depois os dados", () => {
-      const s = { conferidaEm: null, faturaNome: null, faturaDocumento: null, faltas: { cpfTitular: false, semPassaporte: ["Júlia Souza"] } };
+      const s = { conferidaEm: null, faturaNome: null, faturaDocumento: null, faltas: { cpfTitular: false, semPassaporte: ["Júlia Souza"] }, negociacaoAConferir: 2 };
       expect(motivosParaNaoFaturar(s)).toEqual([
         { motivo: "venda_a_completar", detalhe: null },
         { motivo: "dados_para_faturar", detalhe: "Falta o passaporte de 1 passageiro" },
+        { motivo: "negociacao_a_conferir", detalhe: "o financeiro ainda não conferiu a V2" },
       ]);
     });
 
@@ -154,8 +176,8 @@ describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
 
 describe("retratoMudou", () => {
   const parcelas = [p(1, "2026-12-10", "500000"), p(2, "2027-01-10", "1000000")];
-  const retrato = { nome: "Marcos Souza", documento: "52998224725", total: "1500000", parcelas };
-  const atual = { nome: "Marcos Souza", documento: "52998224725", total: "1500000", parcelas: [...parcelas] };
+  const retrato = { nome: "Marcos Souza", documento: "52998224725", total: "1500000", forma: "Boleto 2x", parcelas };
+  const atual = { nome: "Marcos Souza", documento: "52998224725", total: "1500000", forma: "Boleto 2x", parcelas: [...parcelas] };
 
   it("mesmos dados não mudaram", () => {
     expect(retratoMudou(retrato, atual)).toBe(false);
@@ -170,8 +192,12 @@ describe("retratoMudou", () => {
     expect(retratoMudou(retrato, { ...atual, documento: null })).toBe(true);
   });
 
+  it("só outra forma de pagamento mudou (N15)", () => {
+    expect(retratoMudou(retrato, { ...atual, forma: "Pix" })).toBe(true);
+  });
+
   it("outros campos do retrato não contam", () => {
-    expect(retratoMudou({ ...retrato, forma: "Pix" } as typeof retrato, atual)).toBe(false);
+    expect(retratoMudou({ ...retrato, destino: "Roma" } as typeof retrato, atual)).toBe(false);
   });
 });
 
@@ -224,6 +250,7 @@ describe("ONDE_RESOLVER_BLOQUEIO", () => {
     const v = { viagemId: "v", clienteId: "c" };
     expect(ONDE_RESOLVER_BLOQUEIO.venda_a_completar(v)).toEqual({ href: "/viagens/v", rotulo: "Abrir a viagem" });
     expect(ONDE_RESOLVER_BLOQUEIO.dados_para_faturar(v)).toEqual({ href: "/clientes/c", rotulo: "Abrir o cadastro do cliente" });
+    expect(ONDE_RESOLVER_BLOQUEIO.negociacao_a_conferir(v)).toEqual({ href: "/financeiro/negociacoes", rotulo: "Conferir a negociação" });
   });
 });
 

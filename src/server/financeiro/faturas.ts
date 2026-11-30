@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { rotuloForma } from "@/domain/aprovacoes";
 import {
   MSG_FATURA_CANCELADA_REEMITIR,
@@ -21,7 +21,7 @@ import { registrarAuditoria } from "@/server/auditoria";
 import { auditarAlteracao } from "./baixas-viagem";
 import { faltasDasViagens } from "@/server/clientes/faltas";
 import { db, type Transacao } from "@/server/db/client";
-import { clientes, faturas, faturasContador, faturasVersoes, parcelasReceber, vendas, viagens, type DadosFatura } from "@/server/db/schema";
+import { clientes, faturas, faturasContador, faturasVersoes, parcelasReceber, vendas, versoesPrecificacao, viagens, type DadosFatura } from "@/server/db/schema";
 import { travarViagem } from "@/server/trava-viagem";
 import { falha, type Falha } from "./baixas-viagem";
 
@@ -56,19 +56,29 @@ export async function situacaoAtualDasVendas(leitor: Leitor, vendaIds: string[])
   const mapa = new Map<string, VendaAtual>();
   if (vendaIds.length === 0) return mapa;
   const linhas = await leitor
-    .select({ id: vendas.id, nome: vendas.faturaNome, documento: vendas.faturaDocumento, total: sql<string>`${vendas.total}::text` })
+    .select({ id: vendas.id, nome: vendas.faturaNome, documento: vendas.faturaDocumento, total: sql<string>`${vendas.total}::text`, forma: vendas.forma })
     .from(vendas)
     .where(inArray(vendas.id, vendaIds));
   const parcelas = await parcelasAtuais(leitor, vendaIds);
-  for (const l of linhas) mapa.set(l.id, { nome: l.nome, documento: l.documento, total: l.total, parcelas: parcelas.get(l.id)! });
+  for (const l of linhas) mapa.set(l.id, { nome: l.nome, documento: l.documento, total: l.total, forma: rotuloForma(l.forma as FormaPagamento), parcelas: parcelas.get(l.id)! });
   return mapa;
+}
+
+/** Maior `numero` das versões aplicadas à venda e ainda não conferidas (N15); venda sem versão assim não entra no mapa. */
+async function versoesAConferir(leitor: Leitor, vendaIds: string[]): Promise<Map<string, number>> {
+  const linhas = await leitor
+    .select({ vendaId: versoesPrecificacao.vendaId, numero: sql<number>`max(${versoesPrecificacao.numero})::int` })
+    .from(versoesPrecificacao)
+    .where(and(inArray(versoesPrecificacao.vendaId, vendaIds), isNotNull(versoesPrecificacao.aplicadaEm), isNull(versoesPrecificacao.conferidaEm)))
+    .groupBy(versoesPrecificacao.vendaId);
+  return new Map(linhas.map((l) => [l.vendaId!, l.numero]));
 }
 
 /**
  * Bloqueios da fatura de cada venda (spec §6.8): o único caminho de leitura da regra `motivosParaNaoFaturar`, usado
  * pela fila (`vendasParaFaturar`) e pelos dois núcleos abaixo, que passam a `tx` depois de `travarViagem`. Lê
  * `vendas` e, pela etapa 3, o titular e os passageiros da viagem (`faltasDasViagens`); a etapa 4 acrescenta a
- * negociação a conferir. Venda que não existe não volta no mapa: quem chama trata a ausência como recusa.
+ * negociação a conferir (`versoesAConferir`, lida na mesma transação, depois de `travarViagem`). Venda que não existe não volta no mapa: quem chama trata a ausência como recusa.
  * Na transação da fatura (`leitor !== db`) as pessoas são lidas `for share`: um `salvarCliente` concorrente (que as
  * trava `for update`) termina antes ou espera a fatura. A fila (`db`, autocommit) lê sem trava.
  */
@@ -87,11 +97,12 @@ export async function motivosDasVendas(leitor: Leitor, vendaIds: string[]): Prom
     .where(inArray(vendas.id, vendaIds));
   if (linhas.length === 0) return mapa;
   const faltas = await faltasDasViagens(leitor, [...new Set(linhas.map((l) => l.viagemId))], { travar: leitor !== db });
+  const aConferir = await versoesAConferir(leitor, linhas.map((l) => l.id));
   for (const { id, viagemId, ...situacao } of linhas) {
     const f = faltas.get(viagemId);
     // Toda venda tem viagem (FK); sem a entrada, nunca liberar por ausência: a venda fica fora do mapa (recusa).
     if (!f) continue;
-    mapa.set(id, motivosParaNaoFaturar({ ...situacao, faltas: f }));
+    mapa.set(id, motivosParaNaoFaturar({ ...situacao, faltas: f, negociacaoAConferir: aConferir.get(id) ?? null }));
   }
   return mapa;
 }

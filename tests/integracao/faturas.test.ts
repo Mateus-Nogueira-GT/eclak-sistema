@@ -26,6 +26,7 @@ import {
   pessoas,
   usuarios,
   vendas,
+  versoesPrecificacao,
   viagens,
   type DadosFatura,
 } from "@/server/db/schema";
@@ -34,6 +35,8 @@ import { cancelarFatura, corrigirDadosDaFatura, definirProximoNumeroFatura, emit
 import { baixarParcela, cancelarParcela, desfazerBaixaParcela } from "@/server/actions/financeiro-viagem";
 import { completarVenda } from "@/server/actions/vendas";
 import { emitirFaturaNa, motivosDasVendas } from "@/server/financeiro/faturas";
+import { aplicarVersaoNaVendaNa } from "@/server/vendas/aplicar-versao";
+import { travarViagem } from "@/server/trava-viagem";
 import { intervaloDeMeses } from "@/domain/paineis";
 import { lerCandidatas } from "@/server/financeiro/conciliacao";
 import { obterFluxoDeCaixa } from "@/server/queries/caixa";
@@ -43,6 +46,7 @@ import { relatorioContas } from "@/server/queries/paineis";
 import { obterCliente } from "@/server/queries/clientes";
 import { contarFaturasDesatualizadas, listarFaturas, obterFatura, proximoNumeroFatura, vendasParaFaturar } from "@/server/queries/faturas";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
+import { negociada } from "../helpers/negociacao";
 import { contaBancaria, cpfDeTeste, souza, vendida, type Fixture } from "../helpers/venda";
 
 const SEM_PERMISSAO = { ok: false, erro: "Sem permissão" };
@@ -372,6 +376,115 @@ describe("dados para faturar (etapa 3 dos ajustes, §7)", () => {
       }
     }, 60_000);
   });
+});
+
+// Etapa 4 dos ajustes (N15, §6.9): a V2 aplicada bloqueia a fatura até o financeiro conferir; a forma entra no retrato.
+describe("negociação a conferir (etapa 4 dos ajustes, N15)", () => {
+  const nada = async () => {};
+  const msgConferir = (n: number) => `Negociação a conferir: o financeiro ainda não conferiu a V${n}`;
+
+  /** Aplica a V2 na transação, com a viagem travada (como o envio e a aprovação). */
+  const aplicar = (x: Fixture, versaoId: string) =>
+    comSessao(x.d.id, () =>
+      db.transaction(async (tx) => {
+        const v = await travarViagem(tx, x.viagemId);
+        if (!v) throw new Error("Viagem não encontrada");
+        return aplicarVersaoNaVendaNa(tx, x.d.id, versaoId);
+      }),
+    );
+  const conferir = (versaoId: string) => db.update(versoesPrecificacao).set({ conferidaEm: new Date() }).where(eq(versoesPrecificacao.id, versaoId));
+  const emitida = async (x: Fixture) => {
+    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: true, numero: 1405 });
+    return (await db.select().from(faturas).where(eq(faturas.vendaId, x.vendaId)))[0];
+  };
+  const naLista = async (x: Fixture) => (await comSessao(x.fin.id, () => listarFaturas({ situacao: "todas", pagina: 1 }))).linhas[0];
+
+  it("V2 aplicada com a forma trocada: fatura desatualizada, reemitir recusa; conferida, reemite no mesmo número", async () => {
+    const x = await vendida();
+    const f = await emitida(x);
+    expect((await naLista(x)).desatualizada).toBe(false);
+    const { versaoId } = await negociada(x, nada, { forma: { tipo: "boleto", parcelas: 4 } });
+    expect((await aplicar(x, versaoId)).ok).toBe(true);
+    const [ver] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, versaoId));
+    expect(ver.aplicadaEm).not.toBeNull();
+    expect(ver.conferidaEm).toBeNull();
+
+    expect((await naLista(x)).desatualizada).toBe(true);
+    expect(await comSessao(x.fin.id, () => contarFaturasDesatualizadas())).toBe(1);
+    const bloqueio = [{ motivo: "negociacao_a_conferir", detalhe: `o financeiro ainda não conferiu a V${ver.numero}` }];
+    expect(await motivosDasVendas(db, [x.vendaId])).toEqual(new Map([[x.vendaId, bloqueio]]));
+    expect(await comSessao(x.fin.id, () => reemitirFatura(f.id))).toEqual({ ok: false, erro: msgConferir(ver.numero) });
+    expect(await db.select().from(faturasVersoes).where(eq(faturasVersoes.faturaId, f.id))).toHaveLength(1);
+    expect(await contador()).toBe(1406);
+
+    await conferir(versaoId);
+    expect(await motivosDasVendas(db, [x.vendaId])).toEqual(new Map([[x.vendaId, []]]));
+    expect(await comSessao(x.fin.id, () => reemitirFatura(f.id))).toEqual({ ok: true, numero: 1405, versao: 2 });
+    const versoes = await db.select().from(faturasVersoes).where(eq(faturasVersoes.faturaId, f.id)).orderBy(asc(faturasVersoes.versao));
+    expect((versoes[0].dados as DadosFatura).forma).toBe("Boleto em 2x");
+    expect((versoes[1].dados as DadosFatura).forma).toBe("Boleto em 4x");
+    expect((await naLista(x)).desatualizada).toBe(false);
+  }, 60_000);
+
+  it("só a forma mudou (mesmas parcelas e total): a fatura fica desatualizada pela forma", async () => {
+    const x = await vendida();
+    await emitida(x);
+    await db.update(vendas).set({ forma: { tipo: "pix" } }).where(eq(vendas.id, x.vendaId));
+    expect((await naLista(x)).desatualizada).toBe(true);
+  }, 60_000);
+
+  it("a venda nova na fila: V2 aplicada e não conferida bloqueia a emissão; conferida, emite", async () => {
+    const x = await vendida();
+    const { versaoId } = await negociada(x, nada, { forma: { tipo: "boleto", parcelas: 4 } });
+    expect((await aplicar(x, versaoId)).ok).toBe(true);
+    const [{ numero }] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, versaoId));
+    expect((await comSessao(x.fin.id, () => vendasParaFaturar()))[0].bloqueios).toEqual([
+      { motivo: "negociacao_a_conferir", detalhe: `o financeiro ainda não conferiu a V${numero}` },
+    ]);
+    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: false, erro: msgConferir(numero) });
+    expect(await db.transaction((tx) => emitirFaturaNa(tx, x.fin.id, x.vendaId))).toEqual({ ok: false, erro: msgConferir(numero) });
+    expect(await contador()).toBe(1405);
+    await conferir(versaoId);
+    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: true, numero: 1405 });
+  }, 60_000);
+
+  it("V2 só de passageiros: a fatura não fica desatualizada", async () => {
+    const x = await vendida();
+    await emitida(x);
+    const [v] = await db.select().from(viagens).where(eq(viagens.id, x.viagemId));
+    const [p3] = await db.insert(pessoas).values({ clienteId: v.clienteId, ordem: 3, nome: "Pedro Souza", nascimento: "1990-08-20", passaporte: "FT000003" }).returning();
+    const { versaoId } = await negociada(x, nada, { passageiros: [p3.id] });
+    expect((await aplicar(x, versaoId)).ok).toBe(true);
+    expect((await naLista(x)).desatualizada).toBe(false);
+    expect(await comSessao(x.fin.id, () => contarFaturasDesatualizadas())).toBe(0);
+  }, 60_000);
+
+  it("V2 com passageiro novo sem passaporte: depois da conferência, emitir e reemitir recusam pelos dados para faturar", async () => {
+    const novo = async (x: Fixture) => {
+      const [v] = await db.select().from(viagens).where(eq(viagens.id, x.viagemId));
+      const ps = await db.select().from(pessoas).where(eq(pessoas.clienteId, v.clienteId));
+      const titular = ps.find((p) => p.titular)!;
+      const [p3] = await db.insert(pessoas).values({ clienteId: v.clienteId, ordem: 3, nome: "Pedro Souza", nascimento: "1990-08-20" }).returning();
+      return [titular.id, p3.id];
+    };
+    // Emissão: a venda ainda sem fatura.
+    const a = await vendida();
+    const va = await negociada(a, nada, { passageiros: await novo(a) });
+    expect((await aplicar(a, va.versaoId)).ok).toBe(true);
+    await conferir(va.versaoId);
+    expect(await comSessao(a.fin.id, () => emitirFatura(a.vendaId))).toEqual({ ok: false, erro: MSG_PASSAPORTE });
+    expect(await db.transaction((tx) => emitirFaturaNa(tx, a.fin.id, a.vendaId))).toEqual({ ok: false, erro: MSG_PASSAPORTE });
+    expect(await contador()).toBe(1405);
+
+    // Reemissão: a fatura emitida antes; a forma trocada deixa a fatura desatualizada.
+    const b = await vendida();
+    const f = await emitida(b);
+    const vb = await negociada(b, nada, { forma: { tipo: "boleto", parcelas: 4 }, passageiros: await novo(b) });
+    expect((await aplicar(b, vb.versaoId)).ok).toBe(true);
+    await conferir(vb.versaoId);
+    expect(await comSessao(b.fin.id, () => reemitirFatura(f.id))).toEqual({ ok: false, erro: MSG_PASSAPORTE });
+    expect(await db.select().from(faturasVersoes).where(eq(faturasVersoes.faturaId, f.id))).toHaveLength(1);
+  }, 60_000);
 });
 
 describe("reemitirFatura com a fatura em dia", () => {
