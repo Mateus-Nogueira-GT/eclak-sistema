@@ -54,8 +54,8 @@ async function fotoDosItens(tx: Transacao, viagemId: string): Promise<FotoNegoci
 
 /**
  * Abre a negociação depois da venda (§6.4): a viagem `vendida`, já travada pelo chamador. Recusa, antes de qualquer
- * escrita, a conciliada (R1), a venda de cartão direto (R2), uma versão `aguardando` e outra negociação em andamento
- * (R6). Grava a negociação `aberta` com a foto dos itens e cotações ativos e `notaCliente` = motivo, auditadas.
+ * escrita, a conciliada (R1), a venda de cartão direto (R2), outra negociação em andamento (R6, também a enviada) e
+ * uma versão `aguardando` sem negociação. Grava a negociação `aberta` com a foto dos itens e cotações ativos e `notaCliente` = motivo, auditadas.
  */
 export async function abrirNegociacaoNa(tx: Transacao, usuarioId: string, v: ViagemLinha, motivo: string): Promise<{ ok: true } | Falha> {
   if (v.conciliadaEm) return { ok: false, erro: mensagemDaRecusa({ codigo: "R1" }, false) };
@@ -67,17 +67,18 @@ export async function abrirNegociacaoNa(tx: Transacao, usuarioId: string, v: Via
     const [quem] = await tx.select({ perfil: usuarios.perfil }).from(usuarios).where(eq(usuarios.id, usuarioId));
     return { ok: false, erro: mensagemDaRecusa({ codigo: "R2" }, quem ? veCamadaEstrategica(quem.perfil) : false) };
   }
+  // R6 antes do `aguardando`: a negociação enviada sempre tem a versão aguardando (§6.4).
+  const andamento = await negociacaoEmAndamentoNa(tx, v.id);
+  if (andamento) {
+    const [quem] = await tx.select({ nome: usuarios.nome }).from(usuarios).where(eq(usuarios.id, andamento.abertaPor));
+    return { ok: false, erro: msgNegociacaoEmAndamento(quem?.nome ?? "outra pessoa", dataEmCuiaba(andamento.abertaEm)) };
+  }
   const [aguardando] = await tx
     .select({ id: versoesPrecificacao.id })
     .from(versoesPrecificacao)
     .where(and(eq(versoesPrecificacao.viagemId, v.id), eq(versoesPrecificacao.status, "aguardando")))
     .limit(1);
   if (aguardando) return { ok: false, erro: MSG_AGUARDANDO_DIRETOR };
-  const andamento = await negociacaoEmAndamentoNa(tx, v.id);
-  if (andamento) {
-    const [quem] = await tx.select({ nome: usuarios.nome }).from(usuarios).where(eq(usuarios.id, andamento.abertaPor));
-    return { ok: false, erro: msgNegociacaoEmAndamento(quem?.nome ?? "outra pessoa", dataEmCuiaba(andamento.abertaEm)) };
-  }
 
   const agora = new Date();
   const [n] = await tx

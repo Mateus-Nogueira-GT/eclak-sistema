@@ -18,9 +18,9 @@ import {
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { db, type Transacao } from "@/server/db/client";
-import { cotacoes, fornecedores, itensViagem, viagemPassageiros, viagens } from "@/server/db/schema";
+import { cotacoes, fornecedores, itensViagem, vendas, versoesPrecificacao, viagemPassageiros, viagens } from "@/server/db/schema";
 import { agregadoViagem, conferirPassageiros, criarViagemComClienteNovoNa, criarViagemNa, type TelefoneEmUso } from "@/server/viagens/criar";
-import { regrasVigentes } from "@/server/queries/regras";
+import { regrasDaVersao, regrasVigentes } from "@/server/queries/regras";
 import { negociacaoEmAndamentoNa } from "@/server/vendas/negociacao";
 import { proximaOrdem, sincronizarTaxaRoteiro } from "@/server/taxa-roteiro";
 
@@ -120,6 +120,20 @@ async function travarViagemEdicao(tx: Transacao, viagemId: string): Promise<Viag
     if (n.situacao !== "aberta") return NEGOCIACAO_ENVIADA;
   }
   return v;
+}
+
+/**
+ * Regras da taxa de roteiro na edição: na vendida (negociação aberta), as da versão da venda (§6.2), como na montagem
+ * da versão e na desistência; senão, as vigentes. O câmbio de cotação nova continua o dos Parâmetros vigentes.
+ */
+async function regrasDaTaxaNa(tx: Transacao, v: ViagemLinha, vigentes: Regras): Promise<Regras> {
+  if (v.status !== "vendida") return vigentes;
+  const [x] = await tx
+    .select({ regrasVersaoId: versoesPrecificacao.regrasVersaoId })
+    .from(vendas)
+    .innerJoin(versoesPrecificacao, eq(versoesPrecificacao.id, vendas.versaoId))
+    .where(eq(vendas.viagemId, v.id));
+  return x ? regrasDaVersao(x.regrasVersaoId, tx) : vigentes;
 }
 
 /** Toca `atualizado_em`; aprovado/devolvido volta a `em_edicao` (a versão aprovada fica). */
@@ -325,7 +339,7 @@ export async function salvarItem(
           ...(antes ? { antes: semControle(antes) } : {}),
           depois: semControle(linha),
         });
-        await sincronizarTaxaRoteiro(tx, viagemId, regras, usuario.id, agora);
+        await sincronizarTaxaRoteiro(tx, viagemId, await regrasDaTaxaNa(tx, v, regras), usuario.id, agora);
         await marcarAlterada(tx, v, usuario.id, agora);
         return { id: linha.id };
       });
@@ -381,7 +395,7 @@ export async function removerItem(itemId: string): Promise<{ ok: true } | Falha>
           antes: semControle(i),
           depois: { excluidoEm: agora },
         });
-        await sincronizarTaxaRoteiro(tx, viagemId, regras, usuario.id, agora);
+        await sincronizarTaxaRoteiro(tx, viagemId, await regrasDaTaxaNa(tx, v, regras), usuario.id, agora);
         await marcarAlterada(tx, v, usuario.id, agora);
         return null;
       });
@@ -490,7 +504,7 @@ export async function salvarCotacao(
           ...(antes ? { antes: semControle(antes) } : {}),
           depois: semControle(linha),
         });
-        await sincronizarTaxaRoteiro(tx, viagemId, regras, usuario.id, agora);
+        await sincronizarTaxaRoteiro(tx, viagemId, await regrasDaTaxaNa(tx, v, regras), usuario.id, agora);
         await marcarAlterada(tx, v, usuario.id, agora);
         return { id: linha.id };
       });
@@ -535,7 +549,7 @@ async function abrirCotacao(
       if (!c) return COTACAO_NAO_ENCONTRADA;
       const agora = new Date();
       if (!(await fn(tx, { c, agora }))) return null;
-      await sincronizarTaxaRoteiro(tx, ref.viagemId, regras, usuarioId, agora);
+      await sincronizarTaxaRoteiro(tx, ref.viagemId, await regrasDaTaxaNa(tx, v, regras), usuarioId, agora);
       await marcarAlterada(tx, v, usuarioId, agora);
       return null;
     });

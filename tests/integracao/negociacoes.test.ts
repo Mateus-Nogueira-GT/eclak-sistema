@@ -158,8 +158,15 @@ describe("abrir a negociação depois da venda", () => {
     const r6 = { ok: false, erro: msgNegociacaoEmAndamento("Teste consultor", dataEmCuiaba(n.abertaEm)) };
     expect(r6.erro).toMatch(/^Já há uma negociação em andamento nesta viagem, aberta por Teste consultor em \d{2}\/\d{2}\.$/);
     expect(await comSessao(f.d.id, () => registrarNegociacao(f.viagemId, "Outro pedido do cliente"))).toEqual(r6);
-    // Também com a negociação no Diretor.
-    await db.update(negociacoes).set({ situacao: "enviada" }).where(eq(negociacoes.id, n.id));
+    // Também com a negociação no Diretor: o estado real tem a versão `aguardando` da negociação.
+    const [venda] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.viagemId, f.viagemId));
+    const { id: _id, ...base } = venda;
+    void _id;
+    const [enviada] = await db
+      .insert(versoesPrecificacao)
+      .values({ ...base, numero: 2, status: "aguardando", tipo: "negociacao_cliente", motivo: MOTIVO, vendaId: f.vendaId, decididoPor: null, decididoEm: null })
+      .returning();
+    await db.update(negociacoes).set({ situacao: "enviada", versaoId: enviada.id }).where(eq(negociacoes.id, n.id));
     expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, "Outro pedido do cliente"))).toEqual(r6);
     expect(await db.select().from(negociacoes).where(eq(negociacoes.viagemId, f.viagemId))).toHaveLength(1);
   });
@@ -371,6 +378,35 @@ describe("montar a versão depois da venda", () => {
     // (comparação estrutural: o jsonb reordena as chaves)
     expect(JSON.parse(json(m.snapshot.itens))).toEqual((venda.snapshot as VersaoMontada["snapshot"]).itens);
     expect(JSON.parse(json(m.resultado))).toEqual(venda.resultado);
+  });
+
+  it("taxa de roteiro na edição segue as regras da venda (mesmo id e valor), com os Parâmetros alterados", async () => {
+    const f = await vendida();
+    const [venda] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.viagemId, f.viagemId));
+    const taxaVenda = (venda.snapshot as VersaoMontada["snapshot"]).itens.find((i) => i.automatico)!;
+    const vig = await comSessao(f.d.id, () => regrasVigentes());
+    const valorVenda = BigInt(vig.valores.taxaRoteiro.valor);
+    // Depois da venda: mínimo de itens e valor da taxa mudam nos Parâmetros.
+    const g = await comSessao(f.d.id, () =>
+      salvarRegras({ ...vig.valores, taxaRoteiro: { ...vig.valores.taxaRoteiro, minimoItens: 4, valor: String(valorVenda + 10000n) } }),
+    );
+    expect(g.ok).toBe(true);
+    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
+    const cotHotel = await cotacaoDoItem(f.hotel.itemId);
+    expect(
+      (await comSessao(f.u.id, () =>
+        salvarCotacao(f.hotel.itemId, { moeda: "BRL", valor: "2.900,00", comissao: "4", descontoAVista: "4", fornecedorId: f.fornecedores.palazzo }, cotHotel.id),
+      )).ok,
+    ).toBe(true);
+    // Hotel e transfer: 2 itens, o mínimo da venda (o vigente, 4, tiraria a taxa).
+    expect(await comSessao(f.u.id, () => removerItem(f.passeio.itemId))).toEqual({ ok: true });
+    const taxas = await db.select().from(itensViagem).where(and(eq(itensViagem.viagemId, f.viagemId), eq(itensViagem.automatico, true)));
+    expect(taxas.map((t) => [t.id, t.excluidoEm])).toEqual([[taxaVenda.id, null]]);
+    const cotTaxa = await cotacaoDoItem(taxaVenda.id);
+    expect([cotTaxa.valorOriginal, cotTaxa.valorBrl, cotTaxa.excluidoEm]).toEqual([valorVenda, valorVenda, null]);
+    const m = await montar(f.u.id, f.viagemId);
+    if ("ok" in m) throw new Error(m.erro);
+    expect(m.snapshot.itens.filter((i) => i.automatico).map((i) => [i.id, i.escolhida.valorBrl])).toEqual([[taxaVenda.id, valorVenda.toString()]]);
   });
 
   it("C9: aéreo sem fornecedor ou com fornecedor excluído recusa", async () => {
