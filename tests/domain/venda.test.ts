@@ -177,6 +177,8 @@ describe("documentoValido / formatarDocumento", () => {
   });
   it("formata CPF e CNPJ", () => {
     expect(formatarDocumento("52998224725")).toBe("529.982.247-25");
+    // o formulário de correção reformata um documento já formatado: só os dígitos entram
+    expect(formatarDocumento("529.982.247-25".replace(/\D/g, ""))).toBe("529.982.247-25");
     expect(formatarDocumento("11222333000181")).toBe("11.222.333/0001-81");
     expect(formatarDocumento("123")).toBe("123");
   });

@@ -127,7 +127,7 @@ export function FormCorrigirDados({
   const router = useRouter();
   const acao = useAcao();
   const [faturaNome, setFaturaNome] = useState(nome ?? "");
-  const [faturaDocumento, setFaturaDocumento] = useState(documento ? formatarDocumento(documento) : "");
+  const [faturaDocumento, setFaturaDocumento] = useState(documento ? formatarDocumento(documento.replace(/\D/g, "")) : "");
   const corrigir = () => corrigirDadosDaFatura(vendaId, { faturaNome, faturaDocumento });
 
   async function salvarEReemitir() {

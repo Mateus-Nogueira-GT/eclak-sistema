@@ -100,6 +100,9 @@ describe("filtroNotasDaUrl", () => {
     expect(filtroNotasDaUrl({ de: "lixo", pagina: "0" }, "2026-11-23")).toEqual({ de: "2026-11-01", ate: "2026-11-30", pagina: 1 });
   });
   it("periodo=todo: sem de e sem ate", () => {
+    expect(filtroNotasDaUrl({ periodo: "todo", ate: "2024-12-31" }, "2026-11-29")).toEqual({ ate: "2024-12-31", pagina: 1 });
+    expect(filtroNotasDaUrl({ periodo: "todo", de: "2025-01-01" }, "2026-11-29")).toEqual({ de: "2025-01-01", pagina: 1 });
+    expect(filtroNotasDaUrl({ de: "2026-05-01", ate: "2026-04-01" }, "2026-11-29")).toEqual({ pagina: 1 });
     expect(filtroNotasDaUrl({ periodo: "todo" }, "2026-11-29")).toEqual({ pagina: 1 });
     expect(filtroNotasDaUrl({ periodo: "todo", busca: "NF-77" }, "2026-11-29")).toEqual({ busca: "NF-77", pagina: 1 });
   });

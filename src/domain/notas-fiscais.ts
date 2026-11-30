@@ -79,7 +79,7 @@ function fimDoMes(d: string): string {
 
 /**
  * Filtro da lista a partir da URL: inválidos e vazios valem o padrão (mês de `hoje`, página 1).
- * `periodo=todo` tira o período; `destinatario` (link antigo) vira `busca` quando não há `busca`.
+ * `periodo=todo` tira o período padrão (uma ponta informada vale, a outra fica aberta); período invertido é descartado; `destinatario` (link antigo) vira `busca` quando não há `busca`.
  */
 export function filtroNotasDaUrl(params: Record<string, string | string[] | undefined>, hoje: string): FiltroNotas {
   const forma = filtroNotasSchema.shape;
@@ -93,9 +93,13 @@ export function filtroNotasDaUrl(params: Record<string, string | string[] | unde
   for (const k of Object.keys(forma)) bruto[k] = primeiro(k);
   if (!bruto.busca) bruto.busca = primeiro("destinatario");
   for (const [k, t] of Object.entries(bruto)) {
-    if (!t || (todo && (k === "de" || k === "ate"))) continue;
+    if (!t) continue;
     const r = forma[k as keyof typeof forma].safeParse(k === "pagina" ? Number(t) : t);
     if (r.success && r.data !== undefined) filtro[k] = r.data;
+  }
+  if (typeof filtro.de === "string" && typeof filtro.ate === "string" && filtro.de > filtro.ate) {
+    delete filtro.de;
+    delete filtro.ate;
   }
   return filtroNotasSchema.parse(filtro);
 }

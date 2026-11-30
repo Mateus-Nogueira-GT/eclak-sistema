@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { FileText } from "lucide-react";
 import { Badge, Card, CardHeader, Eyebrow, PageHeader } from "@/components/ui";
 import { Grade } from "@/components/kit";
@@ -55,6 +56,9 @@ type DadosDoArquivo = { filtro: FiltroFaturas; linhas: FaturaLista[]; totalLinha
 async function carregarArquivo(sp: Params): Promise<DadosDoArquivo> {
   const filtro = filtroFaturasDaUrl(sp);
   const [{ linhas, totalLinhas }, desatualizadas] = await Promise.all([listarFaturas(filtro), contarFaturasDesatualizadas()]);
+  if (linhas.length === 0 && totalLinhas > 0 && filtro.pagina > 1) {
+    redirect(urlDoArquivo(filtro, { pagina: Math.ceil(totalLinhas / FATURAS_POR_PAGINA), id: primeiro(sp.id) }));
+  }
   const id = primeiro(sp.id) ?? linhas[0]?.id;
   const f = id ? await obterFatura(id) : null;
   return { filtro, linhas, totalLinhas, desatualizadas, f };

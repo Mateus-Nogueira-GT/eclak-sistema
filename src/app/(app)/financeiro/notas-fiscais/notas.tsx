@@ -28,7 +28,7 @@ function urlDe(f: FiltroNotas, mudar: Record<string, string | number | undefined
   const v: Record<string, string | number | undefined> = { ...f, pagina: 1, ...mudar };
   const q = new URLSearchParams();
   for (const [k, x] of Object.entries(v)) if (x !== undefined && x !== "" && !(k === "pagina" && x === 1)) q.set(k, String(x));
-  if (v.de === undefined && v.ate === undefined) q.set("periodo", "todo");
+  if (v.de === undefined || v.ate === undefined) q.set("periodo", "todo");
   const s = q.toString();
   return s ? `${BASE}?${s}` : BASE;
 }
