@@ -4,15 +4,18 @@ import type { ResultadoVersao, Snapshot } from "@/domain/aprovacoes";
 import { cicloDoCartao } from "@/domain/caixa";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import {
+  contaNoTipo,
   planejarAplicacao,
   type ContaEstado,
   type EstadoVenda,
   type ParcelaEstado,
+  type PlanoAplicacao,
   type Recusa,
   type ResumoAplicacao,
   type VersaoNova,
 } from "@/domain/negociacao";
 import type { FormaPagamento } from "@/domain/precificacao";
+import { vencimentoPadraoFornecedor } from "@/domain/venda";
 import { registrarAuditoria } from "@/server/auditoria";
 import type { Transacao } from "@/server/db/client";
 import {
@@ -33,7 +36,8 @@ import {
   viagens,
   type NegociacaoLinha,
 } from "@/server/db/schema";
-import { auditarAlteracao, vendaCartaoDireto } from "@/server/financeiro/baixas-viagem";
+import { auditarAlteracao, Desfazer, ehFalha, vendaCartaoDireto } from "@/server/financeiro/baixas-viagem";
+import { atualizarPrevistoNa, cancelarComissaoNa, criarContaDaVendaNa } from "@/server/financeiro/contas-viagem";
 import { regrasDaVersao } from "@/server/queries/regras";
 import { negociacaoEmAndamentoNa } from "@/server/vendas/negociacao";
 import { conferirPassageiros } from "@/server/viagens/criar";
@@ -49,6 +53,9 @@ type VersaoLinha = typeof versoesPrecificacao.$inferSelect;
 type VendaLinha = typeof vendas.$inferSelect;
 type ViagemLinha = typeof viagens.$inferSelect;
 type ParcelaLinha = typeof parcelasReceber.$inferSelect;
+type ContaLinha = typeof contasPagar.$inferSelect;
+type PagamentoLinha = typeof pagamentosFornecedor.$inferSelect;
+type ComissaoLinha = typeof comissoes.$inferSelect;
 
 const semId = (x: Record<string, unknown>) => Object.fromEntries(Object.entries(x).filter(([k]) => k !== "id"));
 
@@ -57,6 +64,11 @@ type EstadoLido = {
   viagem: ViagemLinha;
   venda: VendaLinha;
   parcelas: ParcelaLinha[];
+  contas: ContaLinha[];
+  pagamentos: PagamentoLinha[];
+  comissoes: ComissaoLinha[];
+  /** Nome do cartão em que cairia o complemento da conta (só as contas no cartão corporativo): o texto da R7. */
+  cartoes: Map<string, string>;
   /** A negociação em andamento (aberta ou enviada), travada quando `travar`. */
   negociacao: NegociacaoLinha | null;
 };
@@ -132,6 +144,7 @@ async function lerNa(tx: Transacao, viagemId: string, travar: boolean): Promise<
   );
 
   const hoje = hojeEmCuiaba();
+  const cartoes = new Map<string, string>();
 
   // Cartão corporativo: o cartão da última linha com cartão (a mesma regra de `atualizarPrevistoNa`) e a fatura do
   // ciclo de hoje já paga? Só leitura: a fatura que falta não é criada (a trava de verdade é a de `travarFaturasNa`).
@@ -141,10 +154,11 @@ async function lerNa(tx: Transacao, viagemId: string, travar: boolean): Promise<
     const cartaoId = [...linhas].reverse().find((l) => l.cartaoId)?.cartaoId ?? null;
     if (!cartaoId) return false;
     const [k] = await tx
-      .select({ diaFechamento: cartoesCorporativos.diaFechamento, diaVencimento: cartoesCorporativos.diaVencimento })
+      .select({ nome: cartoesCorporativos.nome, diaFechamento: cartoesCorporativos.diaFechamento, diaVencimento: cartoesCorporativos.diaVencimento })
       .from(cartoesCorporativos)
       .where(eq(cartoesCorporativos.id, cartaoId));
     if (!k) return false;
+    cartoes.set(contaId, k.nome);
     const { fechamento } = cicloDoCartao(hoje, k.diaFechamento, k.diaVencimento);
     const [f] = await tx
       .select({ status: faturasCartao.status })
@@ -245,6 +259,10 @@ async function lerNa(tx: Transacao, viagemId: string, travar: boolean): Promise<
     viagem,
     venda,
     parcelas,
+    contas,
+    pagamentos,
+    comissoes: coms,
+    cartoes,
     negociacao,
   };
 }
@@ -275,12 +293,110 @@ async function precoClienteDa(tx: Transacao, ver: VersaoLinha): Promise<string> 
   return (ver.preco + BigInt(ver.dias) * BigInt(regras.taxaServicoPorDia)).toString();
 }
 
+/**
+ * Executa o plano das contas (§6.5.3, tabela §6.6). Linha paga, comissão baixada (recebida ou "não será recebida"),
+ * linha em fatura do cartão e conciliação nunca mudam nos campos da baixa; da comissão baixada só o plano
+ * (`base_brl`, `pct`, `valor_previsto`) é rebaseado. Uma recusa que só aparece aqui (a R7 dentro de
+ * `atualizarPrevistoNa`, ou o previsto abaixo do pago numa corrida) desfaz a transação inteira (`Desfazer`).
+ */
+async function aplicarContasNa(
+  tx: Transacao,
+  usuarioId: string,
+  lido: EstadoLido,
+  a: { versao: VersaoLinha; snapshot: Snapshot; plano: PlanoAplicacao["contas"]; agora: Date },
+): Promise<void> {
+  const { viagem, estado } = lido;
+  const contaPorId = new Map(lido.contas.map((c) => [c.id, c]));
+  const comissaoDa = (contaId: string) => lido.comissoes.find((c) => c.contaId === contaId) ?? null;
+  const retirada = { retiradaVersaoId: a.versao.id, retiradaEm: a.agora };
+  const zerada = (id: string | null) => (id ? (lido.comissoes.find((c) => c.id === id) ?? null) : null);
+
+  for (const p of a.plano) {
+    if (p.acao === "manter") continue;
+
+    if (p.acao === "criar") {
+      await criarContaDaVendaNa(tx, usuarioId, viagem.id, p.gerada, vencimentoPadraoFornecedor(viagem.inicio, estado.hoje));
+      continue;
+    }
+
+    const conta = contaPorId.get(p.contaId)!;
+
+    if (p.acao === "ajustar") {
+      // O previsto atual primeiro, com a linha da conta antes do update (o câmbio antigo converte o previsto antigo).
+      const r = await atualizarPrevistoNa(tx, usuarioId, viagem, conta, p.previstoBrl, `Negociação com o cliente: V${a.versao.numero}`, {
+        antes: estado.versao.snapshot,
+        depois: a.snapshot,
+      });
+      if (ehFalha(r)) throw new Desfazer(r);
+      const depois = { ...p.campos, previstoVendaBrl: p.previstoVendaBrl };
+      await tx.update(contasPagar).set(depois).where(eq(contasPagar.id, conta.id));
+      await auditarAlteracao(tx, usuarioId, "contas_pagar", conta, depois);
+
+      const com = comissaoDa(conta.id);
+      if (p.comissaoPlano && com && com.status !== "cancelada") {
+        // Só o plano; a baixa (recebida em, valor recebido, conta bancária) nunca muda.
+        const plano = { baseBrl: p.comissaoPlano.baseBrl, pct: p.comissaoPlano.pct, valorPrevisto: p.comissaoPlano.valorPrevisto };
+        await tx.update(comissoes).set(plano).where(eq(comissoes.id, com.id));
+        await auditarAlteracao(tx, usuarioId, "comissoes", com, plano);
+      }
+      if (p.comissaoNova) {
+        // `comissaoNova` só existe com a conta `a_receber`: o vencimento é o da comissão nesse tipo.
+        const previstaPara = contaNoTipo(a.snapshot, conta, "a_receber", viagem.fim)!.comissao!.previstaPara;
+        const nova = { baseBrl: p.comissaoNova.baseBrl, pct: p.comissaoNova.pct, valorPrevisto: p.comissaoNova.valorPrevisto, previstaPara };
+        if (com) {
+          // Uma comissão por conta (`comissoes_conta_unico`): a cancelada volta a prevista, como em `definirComissaoTipo`.
+          const reativada = { status: "prevista" as const, ...nova };
+          await tx.update(comissoes).set(reativada).where(eq(comissoes.id, com.id));
+          await auditarAlteracao(tx, usuarioId, "comissoes", com, reativada);
+        } else {
+          const [x] = await tx
+            .insert(comissoes)
+            .values({ viagemId: viagem.id, contaId: conta.id, fornecedorId: conta.fornecedorId, ...nova })
+            .returning();
+          await registrarAuditoria(tx, { usuarioId, tabela: "comissoes", registroId: x.id, acao: "criar", depois: semId(x) });
+        }
+      }
+      continue;
+    }
+
+    if (p.acao === "cancelar") {
+      // Sem dinheiro comprometido: as linhas em aberto ficam (a lista as mostra "cancelado").
+      const depois = { status: "cancelada" as const, ...retirada };
+      await tx.update(contasPagar).set(depois).where(eq(contasPagar.id, conta.id));
+      await auditarAlteracao(tx, usuarioId, "contas_pagar", conta, depois);
+      const com = zerada(p.cancelarComissaoId);
+      if (com && com.status === "prevista") await cancelarComissaoNa(tx, usuarioId, com);
+      continue;
+    }
+
+    // Retirada com dinheiro comprometido: continua ativa; as linhas em aberto fora do cartão são apagadas, as pagas
+    // e as do cartão ficam; a versão vigente não planeja esse custo (`previsto_venda_brl = 0`).
+    for (const id of p.apagarPagamentos) {
+      const linha = lido.pagamentos.find((x) => x.id === id)!;
+      await tx.delete(pagamentosFornecedor).where(eq(pagamentosFornecedor.id, id));
+      await registrarAuditoria(tx, { usuarioId, tabela: "pagamentos_fornecedor", registroId: id, acao: "excluir", antes: semId(linha) });
+    }
+    const depois = { ...retirada, previstoBrl: p.previstoBrl, previstoVendaBrl: 0n, status: p.status };
+    await tx.update(contasPagar).set(depois).where(eq(contasPagar.id, conta.id));
+    await auditarAlteracao(tx, usuarioId, "contas_pagar", conta, depois);
+    const prevista = zerada(p.cancelarComissaoId);
+    if (prevista && prevista.status === "prevista") await cancelarComissaoNa(tx, usuarioId, prevista);
+    const baixada = zerada(p.zerarComissaoId);
+    if (baixada && baixada.valorPrevisto !== 0n) {
+      // O plano da V2 é zero; a baixa fica (a ponte mostra "Comissão recebida" pelo valor recebido).
+      const plano = { valorPrevisto: 0n };
+      await tx.update(comissoes).set(plano).where(eq(comissoes.id, baixada.id));
+      await auditarAlteracao(tx, usuarioId, "comissoes", baixada, plano);
+    }
+  }
+}
+
 const ORDEM_RECUSA: Recusa["codigo"][] = ["R1", "R2", "R10", "R13", "R3", "R4", "R5", "R7"];
 
 /**
  * Aplica a versão pós-venda `versaoId` à venda (spec §6.5): venda, versão vigente da viagem, parcelas, passageiros
  * (N16), negociação `aplicada` e a versão com o resumo. O chamador já travou a viagem. Toda recusa (§6.7) vem antes
- * de qualquer escrita. Um plano de contas diferente de `manter` ainda não é aplicado (Task 13).
+ * de qualquer escrita; contas, pagamentos e comissões seguem o plano (`aplicarContasNa`).
  * Lança `Error` quando o chamador viola o contrato: versão de outra venda, não aprovada, já aplicada, ou sem a
  * negociação em andamento que a enviou.
  */
@@ -318,11 +434,17 @@ export async function aplicarVersaoNaVendaNa(
     if (alheio) recusas.push({ codigo: "R13", alheio: true });
   }
   if (recusas.length > 0) {
+    // R7 com o nome do cartão em que o complemento cairia (o plano puro não o conhece).
+    for (const [i, r] of recusas.entries()) {
+      if (r.codigo !== "R7") continue;
+      const conta = estado.contas.find((c) => c.cicloDeHojePago && (c.fornecedor ?? c.descricao) === r.fornecedor);
+      const cartao = conta ? lido.cartoes.get(conta.id) : undefined;
+      if (cartao) recusas[i] = { ...r, cartao };
+    }
     recusas.sort((a, b) => ORDEM_RECUSA.indexOf(a.codigo) - ORDEM_RECUSA.indexOf(b.codigo));
     return { ok: false, recusas };
   }
   if ("recusas" in plano) throw new Error("Plano sem recusas e sem plano");
-  if (plano.contas.some((c) => c.acao !== "manter")) throw new Error("contas: Task 13");
 
   const agora = new Date();
 
@@ -361,6 +483,10 @@ export async function aplicarVersaoNaVendaNa(
       .returning();
     for (const x of criadas) await registrarAuditoria(tx, { usuarioId, tabela: "parcelas_receber", registroId: x.id, acao: "criar", depois: semId(x) });
   }
+
+  // Contas a pagar, pagamentos e comissões (§6.5.3), na ordem do plano: a conta que sai é cancelada ou retirada
+  // antes da conta nova do mesmo item (o índice de conta vigente por item).
+  await aplicarContasNa(tx, usuarioId, lido, { versao: ver, snapshot, plano: plano.contas, agora });
 
   // Passageiros (N16): uma auditoria por linha, `registroId` = a pessoa.
   for (const pessoaId of plano.passageiros.saem) {

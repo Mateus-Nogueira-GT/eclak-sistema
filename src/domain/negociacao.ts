@@ -381,7 +381,8 @@ export type PlanoConta =
     }
   | { acao: "criar"; gerada: ContaGerada };
 
-export type RecusaContas = { codigo: "R5"; fornecedor: string } | { codigo: "R7"; fornecedor: string };
+/** R7: `cartao` é o nome do cartão, preenchido por quem lê o banco (o plano puro não o conhece). */
+export type RecusaContas = { codigo: "R5"; fornecedor: string } | { codigo: "R7"; fornecedor: string; cartao?: string };
 
 const vigente = (c: ContaEstado): boolean => c.status !== "cancelada" && c.retiradaVersaoId === null;
 const rotuloConta = (c: ContaEstado): string => c.fornecedor ?? c.descricao;
@@ -688,7 +689,7 @@ const MSG_ANEXO = "Há um documento anexado a uma cobrança desta venda. Fale co
 /**
  * Texto da recusa (§6.7, N12). `estrategico` falso (consultor e operacional): nunca cita valor nem a situação de um
  * pagamento. Verdadeiro (Diretor e financeiro): o texto detalhado, com o dinheiro em `formatarReais`.
- * `nomes.cartao`: o nome do cartão da R7; sem ele, a frase sai sem o nome.
+ * `nomes.cartao` (ou, sem ele, `r.cartao`): o nome do cartão da R7; sem nenhum, a frase sai sem o nome.
  */
 export function mensagemDaRecusa(r: Recusa, estrategico: boolean, nomes?: { cartao?: string }): string {
   switch (r.codigo) {
@@ -708,7 +709,8 @@ export function mensagemDaRecusa(r: Recusa, estrategico: boolean, nomes?: { cart
       return estrategico ? `Remova os anexos dos pagamentos de ${r.fornecedor} antes de aplicar a negociação.` : MSG_ANEXO;
     case "R7": {
       if (!estrategico) return MSG_ANEXO;
-      const cartao = nomes?.cartao ? `cartão ${nomes.cartao}` : "cartão";
+      const nome = nomes?.cartao ?? r.cartao;
+      const cartao = nome ? `cartão ${nome}` : "cartão";
       return `A fatura do ${cartao} deste ciclo já foi paga: desfaça a baixa da fatura ou acerte o pagamento antes.`;
     }
     case "R10":

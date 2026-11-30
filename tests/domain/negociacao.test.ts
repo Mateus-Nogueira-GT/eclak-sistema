@@ -1053,6 +1053,12 @@ describe("mensagemDaRecusa (§6.7, N12)", () => {
     expect(mensagemDaRecusa({ codigo: "R7", fornecedor: "Palazzo Hotels" }, true)).toBe(
       "A fatura do cartão deste ciclo já foi paga: desfaça a baixa da fatura ou acerte o pagamento antes.",
     );
+    // O nome que vem na própria recusa (lido do banco pela aplicação), sem `nomes`; para o consultor, nada muda.
+    const comCartao = { codigo: "R7" as const, fornecedor: "Palazzo Hotels", cartao: "Visa empresarial" };
+    expect(mensagemDaRecusa(comCartao, true)).toBe(
+      "A fatura do cartão Visa empresarial deste ciclo já foi paga: desfaça a baixa da fatura ou acerte o pagamento antes.",
+    );
+    expect(mensagemDaRecusa(comCartao, false)).toBe(R4_CONSULTOR);
   });
 
   it("R1, R2, R10 e R13: os textos do §6.7", () => {
