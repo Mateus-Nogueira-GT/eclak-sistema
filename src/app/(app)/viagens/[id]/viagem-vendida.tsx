@@ -32,6 +32,7 @@ import type { ComissaoVendida, ContaVendida, PagamentoVendido, ParcelaVendida, V
 import type { FichaPrecificacao } from "@/server/queries/viagens";
 import { dataBr, dataCurta, formatarMoeda, pct1, reaisParaCampo } from "../formatos";
 import { useAcao } from "./acao";
+import { FormCorrigirDados } from "../../financeiro/faturas/acoes";
 import { Vendas } from "./vendas";
 
 type Aba = "entradas" | "saidas" | "conciliacao" | "precificacao";
@@ -298,11 +299,20 @@ function EscolhaFornecedorCartao({ viagemId, cartao, agir }: { viagemId: string;
 
 function Conferencia({ v }: { v: ViagemVendida }) {
   const { venda } = v;
+  const [corrigindo, setCorrigindo] = useState(false);
   if (venda.conferidaEm) {
     return (
-      <div className="mb-5 flex flex-wrap items-center gap-3 text-[14px]">
-        <Badge tom="agua">{venda.conferidaPor ? `Conferida por ${venda.conferidaPor} em ${dataCurta(venda.conferidaEm)}` : "Conferida no registro (antes da conferência pelo financeiro)"}</Badge>
-        {!venda.faturaEmitida && !v.conciliadaEm && <AcaoDireta mini rotulo="Desfazer conferência" executar={() => desfazerConferencia(venda.id)} />}
+      <div className="mb-5 text-[14px]">
+        <div className="flex flex-wrap items-center gap-3">
+          <Badge tom="agua">{venda.conferidaPor ? `Conferida por ${venda.conferidaPor} em ${dataCurta(venda.conferidaEm)}` : "Conferida no registro (antes da conferência pelo financeiro)"}</Badge>
+          {!venda.faturaEmitida && !v.conciliadaEm && <AcaoDireta mini rotulo="Desfazer conferência" executar={() => desfazerConferencia(venda.id)} />}
+          {!corrigindo && <Botao variante="secundario" onClick={() => setCorrigindo(true)}>Corrigir dados da fatura</Botao>}
+        </div>
+        {corrigindo && (
+          <div className="mt-3 rounded-[5px] border border-linha bg-fundo p-4">
+            <FormCorrigirDados vendaId={venda.id} faturaId={venda.fatura?.id ?? null} nome={venda.faturaNome} documento={venda.faturaDocumento} onFechar={() => setCorrigindo(false)} />
+          </div>
+        )}
       </div>
     );
   }
@@ -740,6 +750,7 @@ export function ViagemVendidaView({
 
       <p className="mb-4 text-[13.5px] text-cinza">
         Aceite em {dataBr(v.venda.aceiteEm)} · {v.venda.forma} · primeiro vencimento em {dataBr(v.venda.primeiroVencimento)} · {v.venda.faturaNome ? `Fatura em nome de ${v.venda.faturaNome} (${v.venda.faturaDocumento})` : "Fatura: a definir"}
+        {v.venda.fatura && <> · <Link href={`/financeiro/faturas?aba=arquivo&id=${v.venda.fatura.id}`} className="font-semibold text-verde hover:underline">Fatura {v.venda.fatura.numero}</Link></>}
         {v.venda.conferidaEm && v.venda.observacao ? ` · ${v.venda.observacao}` : ""}
       </p>
       {conciliada && v.conciliadaEm && (
