@@ -3,12 +3,13 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import { hojeEmCuiaba } from "@/domain/clientes";
-import { MSG_FATURA_CANCELADA_REEMITIR, MSG_FATURA_JA_CANCELADA, MSG_MOTIVO_CANCELAMENTO } from "@/domain/faturas";
+import { MSG_CORRIGIR_A_COMPLETAR, MSG_FATURA_CANCELADA_REEMITIR, MSG_FATURA_JA_CANCELADA, MSG_MOTIVO_CANCELAMENTO, MSG_NADA_MUDOU } from "@/domain/faturas";
+import { MSG_DOCUMENTO } from "@/domain/venda-entrada";
 import { ErroAcesso } from "@/server/auth";
 import { db, sql as pg } from "@/server/db/client";
 import { auditoria, clientes, parcelasReceber as parcelasReceberTabela, faturas, faturasContador, faturasVersoes, lancamentosFinanceiros, pessoas, vendas, viagens } from "@/server/db/schema";
 import { salvarCliente, type ClienteEntrada } from "@/server/actions/clientes";
-import { cancelarFatura, definirProximoNumeroFatura, emitirFatura, reemitirFatura } from "@/server/actions/faturas";
+import { cancelarFatura, corrigirDadosDaFatura, definirProximoNumeroFatura, emitirFatura, reemitirFatura } from "@/server/actions/faturas";
 import { baixarParcela, cancelarParcela, desfazerBaixaParcela } from "@/server/actions/financeiro-viagem";
 import { completarVenda } from "@/server/actions/vendas";
 import { emitirFaturaNa, motivosDasVendas } from "@/server/financeiro/faturas";
@@ -618,5 +619,64 @@ describe("cancelarFatura", () => {
     await db.update(pessoas).set({ passaporte: null }).where(eq(pessoas.nome, "Júlia Souza"));
     expect(await comSessao(x.fin.id, () => reemitirFatura(f.id))).toEqual({ ok: false, erro: MSG_PASSAPORTE });
     expect(await contador()).toBe(1406);
+  }, 60_000);
+});
+
+describe("corrigirDadosDaFatura", () => {
+  const NOVOS = { faturaNome: "Marcos A. Souza", faturaDocumento: "111.444.777-35" };
+  const emitida = async (x: Fixture) => {
+    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: true, numero: 1405 });
+    const [f] = await db.select().from(faturas).where(eq(faturas.vendaId, x.vendaId));
+    return f;
+  };
+
+  it("corrige a venda, audita, deixa a fatura desatualizada e a reemissão gera a versão 2 no mesmo número", async () => {
+    const x = await vendida();
+    const f = await emitida(x);
+    expect(await comSessao(x.fin.id, () => corrigirDadosDaFatura(x.vendaId, NOVOS))).toEqual({ ok: true, faturaId: f.id });
+    const [v] = await db.select().from(vendas).where(eq(vendas.id, x.vendaId));
+    expect(v).toMatchObject({ faturaNome: "Marcos A. Souza", faturaDocumento: "11144477735" });
+    const audits = await db.select().from(auditoria).where(and(eq(auditoria.tabela, "vendas"), eq(auditoria.registroId, x.vendaId), eq(auditoria.acao, "alterar")));
+    const aud = audits.find((a) => (a.depois as { faturaNome?: string }).faturaNome === "Marcos A. Souza");
+    expect(aud?.antes).toEqual({ faturaNome: "Marcos Souza", faturaDocumento: "52998224725" });
+    expect(aud?.depois).toEqual({ faturaNome: "Marcos A. Souza", faturaDocumento: "11144477735" });
+    expect((await comSessao(x.fin.id, () => obterFatura(f.id)))!.desatualizada).toBe(true);
+    expect((await comSessao(x.fin.id, () => listarFaturas()))[0].desatualizada).toBe(true);
+
+    expect(await comSessao(x.fin.id, () => reemitirFatura(f.id))).toEqual({ ok: true, numero: 1405, versao: 2 });
+    expect((await comSessao(x.fin.id, () => obterFatura(f.id)))!.dados.nome).toBe("Marcos A. Souza");
+    expect((await comSessao(x.fin.id, () => obterFatura(f.id, 1)))!.dados.nome).toBe("Marcos Souza");
+    expect(await contador()).toBe(1406);
+  }, 120_000);
+
+  it("mesmos dados (nome com espaços) recusa; a completar recusa; documento inválido tem erro por campo", async () => {
+    const x = await vendida();
+    await emitida(x);
+    expect(await comSessao(x.fin.id, () => corrigirDadosDaFatura(x.vendaId, { faturaNome: " Marcos Souza ", faturaDocumento: "52998224725" }))).toEqual({ ok: false, erro: MSG_NADA_MUDOU });
+    const r = await comSessao(x.fin.id, () => corrigirDadosDaFatura(x.vendaId, { faturaNome: "Marcos", faturaDocumento: "123" }));
+    expect(r).toMatchObject({ ok: false, campos: { faturaDocumento: MSG_DOCUMENTO } });
+    expect(await comSessao(x.fin.id, () => corrigirDadosDaFatura("não-é-uuid", NOVOS))).toEqual({ ok: false, erro: "Venda não encontrada" });
+    const y = await vendida({ aCompletar: true });
+    expect(await comSessao(y.fin.id, () => corrigirDadosDaFatura(y.vendaId, NOVOS))).toEqual({ ok: false, erro: MSG_CORRIGIR_A_COMPLETAR });
+  }, 120_000);
+
+  it("viagem conciliada ainda corrige; venda conferida sem fatura devolve faturaId nulo", async () => {
+    const x = await vendida();
+    await db.update(viagens).set({ conciliadaEm: new Date() }).where(eq(viagens.id, x.viagemId));
+    expect(await comSessao(x.fin.id, () => corrigirDadosDaFatura(x.vendaId, NOVOS))).toEqual({ ok: true, faturaId: null });
+  }, 60_000);
+
+  it("consultor e operacional são recusados", async () => {
+    const x = await vendida();
+    expect(await comSessao(x.u.id, () => corrigirDadosDaFatura(x.vendaId, NOVOS))).toEqual(SEM_PERMISSAO);
+    expect(await comSessao((await criarUsuarioTeste("operacional")).id, () => corrigirDadosDaFatura(x.vendaId, NOVOS))).toEqual(SEM_PERMISSAO);
+  }, 60_000);
+
+  it("só o total mudou: desatualizada, e a reemissão gera versão", async () => {
+    const x = await vendida();
+    const f = await emitida(x);
+    await db.update(vendas).set({ total: sql`${vendas.total} + 100` }).where(eq(vendas.id, x.vendaId));
+    expect((await comSessao(x.fin.id, () => obterFatura(f.id)))!.desatualizada).toBe(true);
+    expect(await comSessao(x.fin.id, () => reemitirFatura(f.id))).toEqual({ ok: true, numero: 1405, versao: 2 });
   }, 60_000);
 });

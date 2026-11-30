@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import { rotuloForma } from "@/domain/aprovacoes";
-import { parcelasMudaram, totaisDaFatura, type BloqueioFatura, type TotaisFatura } from "@/domain/faturas";
+import { retratoMudou, totaisDaFatura, type BloqueioFatura, type TotaisFatura } from "@/domain/faturas";
 import { PERFIS_FINANCEIRO } from "@/domain/perfis";
 import type { FormaPagamento } from "@/domain/precificacao";
 import type { StatusParcela } from "@/domain/venda";
@@ -10,7 +10,7 @@ import { ehUuid } from "@/server/acesso";
 import { exigirPerfil } from "@/server/auth";
 import { db } from "@/server/db/client";
 import { clientes, faturas, faturasContador, faturasVersoes, parcelasReceber, usuarios, vendas, viagens, type DadosFatura } from "@/server/db/schema";
-import { motivosDasVendas, parcelasAtuais } from "@/server/financeiro/faturas";
+import { motivosDasVendas, situacaoAtualDasVendas } from "@/server/financeiro/faturas";
 
 // Leituras das faturas (só Diretor e financeiros). "Desatualizada" é calculada aqui: retrato da última versão ×
 // parcelas atuais não canceladas (`parcelasMudaram`, a mesma regra que a reemissão usa para recusar).
@@ -117,7 +117,7 @@ export async function listarFaturas(): Promise<FaturaLista[]> {
     .innerJoin(viagens, eq(viagens.id, vendas.viagemId))
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
     .orderBy(desc(faturas.numero));
-  const atuais = await parcelasAtuais(db, linhas.map((l) => l.vendaId));
+  const atuais = await situacaoAtualDasVendas(db, linhas.map((l) => l.vendaId));
   return linhas.map((l) => ({
     id: l.id,
     numero: l.numero,
@@ -132,7 +132,7 @@ export async function listarFaturas(): Promise<FaturaLista[]> {
     versao: l.versao,
     versaoEmitidaEm: l.versaoEmitidaEm,
     recebido: BigInt(l.recebido),
-    desatualizada: parcelasMudaram(l.dados.parcelas, atuais.get(l.vendaId)!),
+    desatualizada: retratoMudou(l.dados, atuais.get(l.vendaId)!),
   }));
 }
 
@@ -203,9 +203,6 @@ export async function obterFatura(id: string, versao?: number): Promise<FaturaDe
     .from(parcelasReceber)
     .where(eq(parcelasReceber.vendaId, f.vendaId))
     .orderBy(asc(parcelasReceber.numero));
-  const naoCanceladas = parcelas
-    .filter((p) => p.status !== "cancelada")
-    .map((p) => ({ numero: p.numero, total: p.total, vencimento: p.vencimento, valor: p.valor.toString() }));
   return {
     id: f.id,
     numero: f.numero,
@@ -217,7 +214,7 @@ export async function obterFatura(id: string, versao?: number): Promise<FaturaDe
     dados: escolhida.dados,
     totais: totaisDaFatura(escolhida.dados),
     versoes: versoes.map((v) => v.versao),
-    desatualizada: parcelasMudaram(ultima.dados.parcelas, naoCanceladas),
+    desatualizada: retratoMudou(ultima.dados, (await situacaoAtualDasVendas(db, [f.vendaId])).get(f.vendaId)!),
     parcelas,
     recebido: parcelas.filter((p) => p.status === "recebida").reduce((s, p) => s + (p.valorRecebido ?? p.valor), 0n),
   };

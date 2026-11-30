@@ -4,17 +4,21 @@ import { rotuloForma } from "@/domain/aprovacoes";
 import {
   MSG_FATURA_CANCELADA_REEMITIR,
   MSG_FATURA_JA_CANCELADA,
+  MSG_CORRIGIR_A_COMPLETAR,
   MSG_JA_ATUALIZADA,
+  MSG_NADA_MUDOU,
   mensagemDoBloqueio,
   motivosParaNaoFaturar,
   msgJaTemFatura,
-  parcelasMudaram,
+  retratoMudou,
   type BloqueioFatura,
   type ParcelaRetrato,
+  type VendaAtual,
 } from "@/domain/faturas";
 import type { FormaPagamento } from "@/domain/precificacao";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { registrarAuditoria } from "@/server/auditoria";
+import { auditarAlteracao } from "./baixas-viagem";
 import { faltasDasViagens } from "@/server/clientes/faltas";
 import { db, type Transacao } from "@/server/db/client";
 import { clientes, faturas, faturasContador, faturasVersoes, parcelasReceber, vendas, viagens, type DadosFatura } from "@/server/db/schema";
@@ -44,6 +48,19 @@ export async function parcelasAtuais(leitor: Leitor, vendaIds: string[]): Promis
     .where(and(inArray(parcelasReceber.vendaId, vendaIds), ne(parcelasReceber.status, "cancelada")))
     .orderBy(asc(parcelasReceber.numero));
   for (const l of linhas) mapa.get(l.vendaId)!.push({ numero: l.numero, total: l.total, vencimento: l.vencimento, valor: l.valor.toString() });
+  return mapa;
+}
+
+/** Situação atual de cada venda para comparar com o retrato da fatura: nome, documento, total (texto) e parcelas. */
+export async function situacaoAtualDasVendas(leitor: Leitor, vendaIds: string[]): Promise<Map<string, VendaAtual>> {
+  const mapa = new Map<string, VendaAtual>();
+  if (vendaIds.length === 0) return mapa;
+  const linhas = await leitor
+    .select({ id: vendas.id, nome: vendas.faturaNome, documento: vendas.faturaDocumento, total: sql<string>`${vendas.total}::text` })
+    .from(vendas)
+    .where(inArray(vendas.id, vendaIds));
+  const parcelas = await parcelasAtuais(leitor, vendaIds);
+  for (const l of linhas) mapa.set(l.id, { nome: l.nome, documento: l.documento, total: l.total, parcelas: parcelas.get(l.id)! });
   return mapa;
 }
 
@@ -183,8 +200,9 @@ export async function reemitirFaturaNa(tx: Transacao, usuarioId: string, faturaI
     .where(eq(faturasVersoes.faturaId, faturaId))
     .orderBy(desc(faturasVersoes.versao))
     .limit(1);
+  const atual = (await situacaoAtualDasVendas(tx, [f.vendaId])).get(f.vendaId)!;
+  if (!retratoMudou(ultima.dados, atual)) return falha(MSG_JA_ATUALIZADA);
   const dados = await retratoDaVenda(tx, f.vendaId);
-  if (!parcelasMudaram(ultima.dados.parcelas, dados.parcelas)) return falha(MSG_JA_ATUALIZADA);
   const versao = ultima.versao + 1;
   const [v] = await tx.insert(faturasVersoes).values({ faturaId, versao, emitidaPor: usuarioId, dados }).returning();
   await registrarAuditoria(tx, { usuarioId, tabela: "faturas_versoes", registroId: v.id, acao: "criar", depois: { faturaId, versao, dados } });
@@ -218,4 +236,31 @@ export async function cancelarFaturaNa(tx: Transacao, usuarioId: string, faturaI
   const depois = { canceladaEm: c.canceladaEm, canceladaPor: usuarioId, motivoCancelamento: motivo };
   await registrarAuditoria(tx, { usuarioId, tabela: "faturas", registroId: faturaId, acao: "alterar", antes: { canceladaEm: null }, depois });
   return { ok: true, numero: f.numero, viagemId: achada.viagemId };
+}
+
+export type Corrigida = { ok: true; viagemId: string; faturaId: string | null };
+
+/**
+ * Corrige nome e documento da fatura na venda conferida (spec §6.4): viagem (`travarViagem`, não `naViagemVendidaNa`:
+ * viagem conciliada também corrige) → venda `for update` → recusa se a conferência não foi feita ou nada mudou →
+ * grava e audita. Não emite nem reemite: a fatura fica desatualizada até a reemissão. Os dados já vêm validados.
+ */
+export async function corrigirDadosDaFaturaNa(
+  tx: Transacao,
+  usuarioId: string,
+  vendaId: string,
+  dados: { faturaNome: string; faturaDocumento: string },
+): Promise<Corrigida | Falha> {
+  const [achada] = await tx.select({ viagemId: vendas.viagemId }).from(vendas).where(eq(vendas.id, vendaId));
+  if (!achada) return VENDA_NAO_ENCONTRADA;
+  if (!(await travarViagem(tx, achada.viagemId))) return VENDA_NAO_ENCONTRADA;
+  const [venda] = await tx.select().from(vendas).where(eq(vendas.id, vendaId)).for("update");
+  if (!venda) return VENDA_NAO_ENCONTRADA;
+  if (!venda.conferidaEm) return falha(MSG_CORRIGIR_A_COMPLETAR);
+  if (venda.faturaNome === dados.faturaNome && venda.faturaDocumento === dados.faturaDocumento) return falha(MSG_NADA_MUDOU);
+  const depois = { faturaNome: dados.faturaNome, faturaDocumento: dados.faturaDocumento };
+  await tx.update(vendas).set(depois).where(eq(vendas.id, vendaId));
+  await auditarAlteracao(tx, usuarioId, "vendas", venda, depois);
+  const [ativa] = await tx.select({ id: faturas.id }).from(faturas).where(and(eq(faturas.vendaId, vendaId), isNull(faturas.canceladaEm)));
+  return { ok: true, viagemId: achada.viagemId, faturaId: ativa?.id ?? null };
 }
