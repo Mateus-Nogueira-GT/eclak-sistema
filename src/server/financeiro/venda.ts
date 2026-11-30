@@ -1,11 +1,10 @@
 import "server-only";
 
 import { inArray } from "drizzle-orm";
-import { MSG_NAO_CALCULA, type ResultadoVersao, type Snapshot } from "@/domain/aprovacoes";
+import { type ResultadoVersao, type Snapshot } from "@/domain/aprovacoes";
 import type { FormaPagamento } from "@/domain/precificacao";
 import {
   alocarTaxasPrevistas,
-  aplicarFormaFornecedor,
   contasDoSnapshot,
   cronogramaRecebimento,
   meioDaForma,
@@ -15,8 +14,9 @@ import {
 import { MSG_PARCELAS } from "@/domain/venda-entrada";
 import { registrarAuditoria } from "@/server/auditoria";
 import type { Transacao } from "@/server/db/client";
-import { comissoes, contasPagar, fornecedores, pagamentosFornecedor, parcelasReceber, vendas, type versoesPrecificacao } from "@/server/db/schema";
+import { fornecedores, parcelasReceber, vendas, type versoesPrecificacao } from "@/server/db/schema";
 import { Desfazer, falha, type ViagemLinha } from "@/server/financeiro/baixas-viagem";
+import { criarContaDaVendaNa } from "@/server/financeiro/contas-viagem";
 import { regrasDaVersao } from "@/server/queries/regras";
 
 type VersaoLinha = typeof versoesPrecificacao.$inferSelect;
@@ -107,64 +107,7 @@ export async function lancarVendaNa(
     .returning();
   for (const x of parcelas) await audit("parcelas_receber", x);
 
-  for (const c of contas) {
-    let linhas;
-    try {
-      linhas = aplicarFormaFornecedor(c, { tipo: "a_vista", vencimento }, c.descontoAVistaPct);
-    } catch {
-      throw new Desfazer(falha(MSG_NAO_CALCULA));
-    }
-    const [conta] = await tx
-      .insert(contasPagar)
-      .values({
-        viagemId,
-        itemId: c.itemId,
-        cotacaoId: c.cotacaoId,
-        fornecedorId: c.fornecedorId,
-        descricao: c.descricao,
-        aereo: c.aereo,
-        moeda: c.moeda,
-        valorOriginal: c.valorOriginal,
-        cambioAplicado: c.cambioAplicado,
-        previstoVendaBrl: c.previstoBrl,
-        previstoBrl: c.previstoBrl,
-        comissaoPct: c.comissaoPct,
-        comissaoTipo: c.comissaoTipo,
-        comissaoTipoVenda: c.comissaoTipo,
-        descontoAVistaPct: c.descontoAVistaPct,
-        forma: "a_vista",
-      })
-      .returning();
-    await audit("contas_pagar", conta);
-    const pags = await tx
-      .insert(pagamentosFornecedor)
-      .values(
-        linhas.map((l) => ({
-          contaId: conta.id,
-          numero: l.numero,
-          vencimento: l.vencimento ?? vencimento,
-          valorOriginal: l.valorOriginal,
-          valorBrlPrevisto: l.valorBrlPrevisto,
-        })),
-      )
-      .returning();
-    for (const x of pags) await audit("pagamentos_fornecedor", x);
-    if (c.comissao) {
-      const [com] = await tx
-        .insert(comissoes)
-        .values({
-          viagemId,
-          contaId: conta.id,
-          fornecedorId: c.fornecedorId,
-          baseBrl: c.comissao.baseBrl,
-          pct: c.comissao.pct,
-          valorPrevisto: c.comissao.valor,
-          previstaPara: c.comissao.previstaPara,
-        })
-        .returning();
-      await audit("comissoes", com);
-    }
-  }
+  for (const c of contas) await criarContaDaVendaNa(tx, usuarioId, viagemId, c, vencimento);
 
   return venda;
 }

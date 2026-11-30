@@ -350,6 +350,8 @@ export function pagoNoCartao(cartao: { fornecedorCartaoId: string | null } | nul
   return cartao !== null && conta.fornecedorId !== null && cartao.fornecedorCartaoId === conta.fornecedorId;
 }
 
+export const MSG_CONTA_CANCELADA = "Conta cancelada na negociação: não há o que pagar";
+
 /**
  * Baixa do pagamento: data, valor pago na moeda da conta e conta bancária ativa; fora do real, câmbio efetivo
  * obrigatório e o valor em reais é a conversão (meio para cima). A conta fica `paga` quando todas as linhas estão
@@ -358,6 +360,8 @@ export function pagoNoCartao(cartao: { fornecedorCartaoId: string | null } | nul
 export function baixarPagamentoNa(tx: Transacao, usuarioId: string, pagamentoId: string, dados: BaixaPagamentoValidada): Promise<Feito | Falha> {
   const { pagoEm, valorOriginalPago, cambioEfetivo, contaBancariaId } = dados;
   return noPagamento(tx, usuarioId, pagamentoId, async (t, p, conta) => {
+    // A conta cancelada (na negociação) não tem o que pagar: a baixa sairia do custo real (N10). Desfazer continua.
+    if (conta.status === "cancelada") return falha(MSG_CONTA_CANCELADA);
     if (p.repasseParcelaId) return PAGO_PELO_REPASSE;
     // Compra no cartão corporativo: sai do banco pela fatura (baixa da fatura do cartão), nunca direto.
     if (p.faturaCartaoId) return COMPRA_NO_CARTAO;

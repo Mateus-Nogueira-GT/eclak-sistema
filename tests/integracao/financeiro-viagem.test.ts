@@ -6,7 +6,7 @@ import { converter } from "@/domain/cambio";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { arredondar } from "@/domain/decimal";
 import { db } from "@/server/db/client";
-import { auditoria, comissoes, contasPagar, pagamentosFornecedor, parcelasReceber, pessoas, viagens } from "@/server/db/schema";
+import { auditoria, comissoes, contasPagar, pagamentosFornecedor, parcelasReceber, pessoas, versoesPrecificacao, viagens } from "@/server/db/schema";
 import {
   atualizarPrevisto,
   baixarPagamento,
@@ -980,5 +980,56 @@ describe("conta bancária nas baixas da viagem (4a)", () => {
     // e os números são os da 3b: parcela a menos, taxa efetiva, câmbio e comissão
     expect(comConta.real.final).not.toBe(comConta.planejada.final);
     expect(comConta.ponte).toContainEqual({ rotulo: "Recebido a menos", valor: expect.any(BigInt) });
+  });
+});
+
+describe("conta retirada na negociação e conta cancelada (etapa 4)", () => {
+  beforeEach(limparBanco);
+
+  /** Cria a V2 da viagem (cópia da V1) e marca a conta como retirada nela. */
+  async function retirarNaV2(x: Fixture, contaId: string, cancelada = false) {
+    const [v1] = await db.select().from(versoesPrecificacao).where(and(eq(versoesPrecificacao.viagemId, x.viagemId), eq(versoesPrecificacao.numero, 1)));
+    const [v2] = await db.insert(versoesPrecificacao).values({ ...v1, id: undefined, numero: 2, status: "devolvida", comentario: "Teste" }).returning();
+    await db
+      .update(contasPagar)
+      .set({ retiradaVersaoId: v2.id, retiradaEm: new Date(), ...(cancelada ? { status: "cancelada" as const } : {}) })
+      .where(eq(contasPagar.id, contaId));
+    return v2;
+  }
+
+  const RETIRADA = { ok: false, erro: "Conta retirada na negociação V2: use Reembolsos ou a contestação" };
+
+  it("previsto, forma de pagamento e tipo de comissão da conta retirada: recusados com a versão, nada gravado", async () => {
+    const x = await vendida();
+    await retirarNaV2(x, x.hotel.id);
+    const antes = await estadoFinanceiro(x.viagemId);
+    expect(await comSessao(x.fin.id, () => atualizarPrevisto(x.hotel.id, "600,00", "Fornecedor reajustou"))).toEqual(RETIRADA);
+    expect(await comSessao(x.fin.id, () => definirFormaFornecedor(x.hotel.id, { tipo: "a_vista", vencimento: "2027-07-01" }))).toEqual(RETIRADA);
+    expect(await comSessao(x.fin.id, () => definirComissaoTipo(x.hotel.id, { tipo: "descontada" }))).toEqual(RETIRADA);
+    expect(await estadoFinanceiro(x.viagemId)).toBe(antes);
+    // A contestação continua (a mensagem manda para ela).
+    expect(await comSessao(x.fin.id, () => contestar(x.hotel.id, "Cobrança depois da retirada"))).toEqual({ ok: true });
+  });
+
+  it("baixa de pagamento de conta cancelada: recusada, nada gravado", async () => {
+    const x = await vendida();
+    await db.update(contasPagar).set({ status: "cancelada" }).where(eq(contasPagar.id, x.passeio.id));
+    const antes = await estadoFinanceiro(x.viagemId);
+    expect(await comSessao(x.fin.id, () => baixarPagamento(x.pagPasseio.id, { ...BAIXA_PAGAMENTO, contaBancariaId: cb }))).toEqual({
+      ok: false,
+      erro: "Conta cancelada na negociação: não há o que pagar",
+    });
+    expect(await estadoFinanceiro(x.viagemId)).toBe(antes);
+  });
+
+  it("desfazer a baixa de linha paga de conta retirada (e cancelada): aceito; a conta continua cancelada", async () => {
+    const x = await vendida();
+    expect(await comSessao(x.fin.id, () => baixarPagamento(x.pagPasseio.id, { ...BAIXA_PAGAMENTO, contaBancariaId: cb }))).toEqual({ ok: true });
+    await retirarNaV2(x, x.passeio.id, true);
+    expect(await comSessao(x.fin.id, () => desfazerBaixaPagamento(x.pagPasseio.id))).toEqual({ ok: true });
+    const [p] = await db.select().from(pagamentosFornecedor).where(eq(pagamentosFornecedor.id, x.pagPasseio.id));
+    expect(p.status).toBe("a_pagar");
+    const [c] = await db.select().from(contasPagar).where(eq(contasPagar.id, x.passeio.id));
+    expect(c.status).toBe("cancelada");
   });
 });

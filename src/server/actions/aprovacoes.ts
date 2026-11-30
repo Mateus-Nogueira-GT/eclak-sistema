@@ -1,6 +1,6 @@
 "use server";
 
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import {
   ajustarSnapshot,
@@ -17,7 +17,6 @@ import {
   precoCalculado,
   custosDoSnapshot,
   resultadoDaVersao,
-  type ItemLido,
   type ResultadoVersao,
   type Snapshot,
 } from "@/domain/aprovacoes";
@@ -29,10 +28,11 @@ import { diasDaViagem } from "@/domain/viagens";
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { db, type Transacao } from "@/server/db/client";
-import { cotacoes, fornecedores, itensViagem, pessoas, versoesPrecificacao, viagemPassageiros, viagens } from "@/server/db/schema";
+import { pessoas, versoesPrecificacao, viagemPassageiros, viagens } from "@/server/db/schema";
 import { regrasDaVersao, regrasVigentes } from "@/server/queries/regras";
 import { sincronizarTaxaRoteiro } from "@/server/taxa-roteiro";
 import { travarViagem } from "@/server/trava-viagem";
+import { lerItens } from "@/server/viagens/itens";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
 //
@@ -96,51 +96,6 @@ function falhaDeValidacao(erro: import("zod").ZodError): Falha {
 }
 
 const semId = (x: Record<string, unknown>) => Object.fromEntries(Object.entries(x).filter(([k]) => k !== "id"));
-
-/** Itens ativos da viagem com as cotações ativas (mais antigas primeiro); taxa automática por último. */
-async function lerItens(tx: Transacao, viagemId: string): Promise<ItemLido[]> {
-  const itens = await tx
-    .select()
-    .from(itensViagem)
-    .where(and(eq(itensViagem.viagemId, viagemId), isNull(itensViagem.excluidoEm)))
-    .orderBy(asc(itensViagem.automatico), asc(itensViagem.ordem));
-  if (itens.length === 0) return [];
-  const cots = await tx
-    .select({ c: cotacoes, fornecedor: fornecedores.nome, fornecedorExcluidoEm: fornecedores.excluidoEm })
-    .from(cotacoes)
-    .leftJoin(fornecedores, eq(fornecedores.id, cotacoes.fornecedorId))
-    .where(and(inArray(cotacoes.itemId, itens.map((i) => i.id)), isNull(cotacoes.excluidoEm)))
-    .orderBy(asc(cotacoes.criadoEm), asc(cotacoes.id));
-  return itens.map((i) => ({
-    id: i.id,
-    ordem: i.ordem,
-    tipo: i.tipo,
-    cidade: i.cidade,
-    servico: i.servico,
-    checkin: i.checkin,
-    checkout: i.checkout,
-    diarias: i.diarias,
-    automatico: i.automatico,
-    cotacoes: cots
-      .filter((x) => x.c.itemId === i.id)
-      .map(({ c, fornecedor, fornecedorExcluidoEm }) => ({
-        id: c.id,
-        fornecedorId: c.fornecedorId,
-        fornecedor: c.fornecedorId ? (fornecedor ?? null) : null,
-        fornecedorExcluido: c.fornecedorId !== null && fornecedorExcluidoEm !== null,
-        moeda: c.moeda,
-        valorOriginal: c.valorOriginal,
-        cambioComercial: c.cambioComercial,
-        cambioAplicado: c.cambioAplicado,
-        cambioData: c.cambioData,
-        valorBrl: c.valorBrl,
-        comissaoPct: c.comissaoPct,
-        descontoAVistaPct: c.descontoAVistaPct,
-        tarifaFixa: c.tarifaFixa,
-        escolhida: c.escolhida,
-      })),
-  }));
-}
 
 async function proximoNumero(tx: Transacao, viagemId: string): Promise<number> {
   const [r] = await tx
