@@ -6,7 +6,7 @@ import { converter } from "@/domain/cambio";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { arredondar } from "@/domain/decimal";
 import { db } from "@/server/db/client";
-import { auditoria, comissoes, contasPagar, pagamentosFornecedor, parcelasReceber, pessoas, versoesPrecificacao, viagens } from "@/server/db/schema";
+import { auditoria, comissoes, contasPagar, pagamentosFornecedor, parcelasReceber, pessoas, vendas, versoesPrecificacao, viagens } from "@/server/db/schema";
 import {
   atualizarPrevisto,
   baixarPagamento,
@@ -24,7 +24,13 @@ import {
   registrarComissao,
 } from "@/server/actions/financeiro-viagem";
 import { desativarContaBancaria } from "@/server/actions/financeiro";
-import { completarVenda } from "@/server/actions/vendas";
+import { enviarParaAprovacao } from "@/server/actions/aprovacoes";
+import { conferirNegociacao } from "@/server/actions/negociacoes";
+import { salvarRegras } from "@/server/actions/regras";
+import { completarVenda, registrarNegociacao } from "@/server/actions/vendas";
+import { formatarReais } from "@/domain/dinheiro";
+import { MSG_NEGOCIACAO_A_CONFERIR, MSG_NEGOCIACAO_EM_ANDAMENTO } from "@/domain/venda-entrada";
+import { regrasVigentes } from "@/server/queries/regras";
 import { ErroAcesso } from "@/server/auth";
 import { margensVendidas, obterVendaOperacional, obterViagemVendida } from "@/server/queries/vendas";
 import { listarOrcamentos } from "@/server/queries/viagens";
@@ -1032,4 +1038,50 @@ describe("conta retirada na negociação e conta cancelada (etapa 4)", () => {
     const [c] = await db.select().from(contasPagar).where(eq(contasPagar.id, x.passeio.id));
     expect(c.status).toBe("cancelada");
   });
+});
+
+describe("conciliação e negociação (etapa 4, C8)", () => {
+  beforeEach(limparBanco);
+
+  /** Baixa tudo o que está em aberto na viagem: parcelas, pagamentos (EUR a 6,1) e comissões (não será recebida). */
+  async function quitarTudo(x: Fixture) {
+    const fin = (acao: () => Promise<unknown>) => comSessao(x.fin.id, acao);
+    for (const p of await db.select().from(parcelasReceber).where(and(eq(parcelasReceber.vendaId, x.vendaId), eq(parcelasReceber.status, "a_receber")))) {
+      expect(await fin(() => baixarParcela(p.id, { contaBancariaId: cb, recebidaEm: "2026-11-21", valorRecebido: reais(p.valor) }))).toEqual({ ok: true });
+    }
+    const contas = await db.select().from(contasPagar).where(and(eq(contasPagar.viagemId, x.viagemId), inArray(contasPagar.status, ["a_pagar", "paga"])));
+    for (const c of contas) {
+      for (const pg of await db.select().from(pagamentosFornecedor).where(and(eq(pagamentosFornecedor.contaId, c.id), eq(pagamentosFornecedor.status, "a_pagar")))) {
+        const baixa = { contaBancariaId: cb, pagoEm: "2026-11-21", valorOriginalPago: reais(pg.valorOriginal), ...(c.moeda === "BRL" ? {} : { cambioEfetivo: "6,1" }) };
+        expect(await fin(() => baixarPagamento(pg.id, baixa))).toEqual({ ok: true });
+      }
+    }
+    for (const c of await db.select().from(comissoes).where(and(eq(comissoes.viagemId, x.viagemId), eq(comissoes.status, "prevista")))) {
+      expect(await fin(() => comissaoNaoRecebida(c.id, "Hotel não pagou"))).toEqual({ ok: true });
+    }
+  }
+
+  it("negociação aberta: em andamento; aplicada e não conferida: a conferir; conferida e quitada: concilia", async () => {
+    const x = await vendida({ regras: { custoFixoMensal: "0" } });
+    const vig = await comSessao(x.d.id, () => regrasVigentes());
+    expect((await comSessao(x.d.id, () => salvarRegras({ ...vig.valores, margemMinimaPct: "0.000" }))).ok).toBe(true);
+    const fin = () => comSessao(x.fin.id, () => conciliar(x.viagemId));
+
+    expect(await comSessao(x.u.id, () => registrarNegociacao(x.viagemId, "Cliente pediu desconto no hotel"))).toEqual({ ok: true });
+    expect(await fin()).toEqual({ ok: false, erro: MSG_NEGOCIACAO_EM_ANDAMENTO });
+
+    const [venda] = await db.select().from(vendas).where(eq(vendas.id, x.vendaId));
+    const r = await comSessao(x.u.id, () =>
+      enviarParaAprovacao(x.viagemId, { forma: { tipo: "boleto", parcelas: 2 }, alteracao: "Desconto", valorNegociado: formatarReais(venda.total - 20000n) }),
+    );
+    expect(r).toMatchObject({ ok: true, situacao: "aprovada" });
+    const v2 = (r as { id: string }).id;
+    await quitarTudo(x);
+    // Tudo baixado: só a conferência segura a conciliação.
+    expect(await fin()).toEqual({ ok: false, erro: MSG_NEGOCIACAO_A_CONFERIR });
+    expect((await db.select().from(viagens).where(eq(viagens.id, x.viagemId)))[0].conciliadaEm).toBeNull();
+
+    expect(await comSessao(x.fin.id, () => conferirNegociacao(v2, {}))).toEqual({ ok: true });
+    expect(await fin()).toEqual({ ok: true });
+  }, 90_000);
 });

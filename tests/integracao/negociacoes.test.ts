@@ -14,7 +14,13 @@ import { somarDias } from "@/domain/venda";
 import {
   MSG_DATAS_DEPOIS_DA_VENDA,
   MSG_DESISTIR_ENVIADA,
+  MSG_NEGOCIACAO_CONFERIDA,
   MSG_NEGOCIACAO_ENVIADA,
+  MSG_NOTA_CONFERENCIA,
+  MSG_ORDEM_VENCIMENTOS,
+  MSG_PARCELAS_MUDARAM,
+  MSG_VENCIMENTO_ANTES_DO_ACEITE,
+  MSG_VENCIMENTOS_NA_VENDA_A_COMPLETAR,
   MSG_VIAGEM_VENDIDA,
   msgNegociacaoEmAndamento,
 } from "@/domain/venda-entrada";
@@ -37,15 +43,15 @@ import {
   viagens,
 } from "@/server/db/schema";
 import { aprovar, aprovarComAjuste, devolver, enviarParaAprovacao } from "@/server/actions/aprovacoes";
-import { avisosDaCentral } from "@/server/avisos";
+import { avisosDaCentral, avisosDeNegociacoes } from "@/server/avisos";
 import { MSG_CONTA_CANCELADA, PAGAMENTO_NAO_ENCONTRADO } from "@/server/financeiro/baixas-viagem";
 import { baixarPagamento, baixarParcela } from "@/server/actions/financeiro-viagem";
 import { obterViagemVendida } from "@/server/queries/vendas";
 import { salvarCliente } from "@/server/actions/clientes";
-import { definirPassageirosDaNegociacao, desistirNegociacao } from "@/server/actions/negociacoes";
+import { conferirNegociacao, definirPassageirosDaNegociacao, desistirNegociacao } from "@/server/actions/negociacoes";
 import { salvarRegras } from "@/server/actions/regras";
 import { registrarNegociacao } from "@/server/actions/vendas";
-import { alterarOrcamento, escolherCotacao, removerItem, salvarCotacao, salvarItem } from "@/server/actions/viagens";
+import { alterarOrcamento, criarOrcamento, escolherCotacao, removerItem, salvarCotacao, salvarItem } from "@/server/actions/viagens";
 import { obterCliente } from "@/server/queries/clientes";
 import { regrasVigentes } from "@/server/queries/regras";
 import { listarOrcamentos, listarPedidosAprovacao } from "@/server/queries/viagens";
@@ -56,7 +62,7 @@ import { lerItens } from "@/server/viagens/itens";
 import { versaoVigenteNa } from "@/server/viagens/versoes";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { negociada } from "../helpers/negociacao";
-import { contaBancaria, souza, vendida, type Fixture } from "../helpers/venda";
+import { contaBancaria, cotacao, cpfDeTeste, fornecedor, item, souza, vendida, type Fixture } from "../helpers/venda";
 
 const MOTIVO = "Cliente quer trocar o passeio do Coliseu";
 const VENDIDA = { ok: false, erro: MSG_VIAGEM_VENDIDA };
@@ -758,5 +764,146 @@ describe("envio e decisão da negociação depois da venda", () => {
     }
     expect(await aplicadas(f)).toHaveLength(1);
     await ponteFecha(f);
+  }, 60_000);
+});
+
+describe("conferência da negociação pelo financeiro (§6.9)", () => {
+  beforeEach(limparBanco);
+
+  const BOLETO2: FormaPagamento = { tipo: "boleto", parcelas: 2 };
+  const NOTA = "Conferi as parcelas e as contas";
+  const lerVenda = async (id: string) => (await db.select().from(vendas).where(eq(vendas.id, id)))[0];
+  const versoesDa = (viagemId: string) => db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.viagemId, viagemId)).orderBy(asc(versoesPrecificacao.numero));
+  const abertas = async (vendaId: string) =>
+    (await db.select().from(parcelasReceber).where(eq(parcelasReceber.vendaId, vendaId)).orderBy(asc(parcelasReceber.numero))).filter((p) => p.status === "a_receber");
+
+  /** `vendida()` (ou a completar) com custo fixo zero e a Margem mínima 0: a negociação é aprovada sem o Diretor. */
+  async function vendidaAutomatica(o: { aCompletar?: boolean } = {}) {
+    const f = await vendida({ regras: { custoFixoMensal: "0" }, ...o });
+    const vig = await comSessao(f.d.id, () => regrasVigentes());
+    const g = await comSessao(f.d.id, () => salvarRegras({ ...vig.valores, margemMinimaPct: "0.000" }));
+    if (!g.ok) throw new Error(g.erro);
+    return f;
+  }
+
+  /** Abre a negociação e envia com o total da venda + `delta` (centavos): aprovada e aplicada. Devolve a versão. */
+  async function negociarEAplicar(f: Fixture, delta: bigint): Promise<string> {
+    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
+    const total = (await lerVenda(f.vendaId)).total;
+    const r = await comSessao(f.u.id, () => enviarParaAprovacao(f.viagemId, { forma: BOLETO2, alteracao: "Pedido do cliente", valorNegociado: formatarReais(total + delta) }));
+    expect(r).toMatchObject({ ok: true, situacao: "aprovada" });
+    return (r as { id: string }).id;
+  }
+
+  it("consultor e operacional: Sem permissão, nada gravado", async () => {
+    const f = await vendidaAutomatica();
+    const id = await negociarEAplicar(f, -20000n);
+    const op = await criarUsuarioTeste("operacional");
+    for (const uid of [f.u.id, op.id]) expect(await comSessao(uid, () => conferirNegociacao(id, { nota: NOTA }))).toEqual({ ok: false, erro: "Sem permissão" });
+    expect((await versoesDa(f.viagemId)).find((v) => v.id === id)).toMatchObject({ conferidaEm: null, conferidaPor: null, notaConferencia: null });
+  }, 60_000);
+
+  it("conferir a V3 confere também a V2 com o mesmo carimbo; a nota fica na V3; auditado; de novo: já conferida", async () => {
+    const f = await vendidaAutomatica();
+    const v2 = await negociarEAplicar(f, -20000n);
+    const v3 = await negociarEAplicar(f, -15000n);
+    expect(await comSessao(f.fin.id, () => conferirNegociacao(v3, { nota: "a".repeat(501) }))).toMatchObject({ ok: false, erro: MSG_NOTA_CONFERENCIA });
+    expect(await comSessao(f.fin.id, () => conferirNegociacao(v3, { nota: `  ${NOTA}  ` }))).toEqual({ ok: true });
+    const vs = await versoesDa(f.viagemId);
+    const [a, b] = [vs.find((v) => v.id === v2)!, vs.find((v) => v.id === v3)!];
+    expect(b).toMatchObject({ conferidaPor: f.fin.id, notaConferencia: NOTA });
+    expect(a).toMatchObject({ conferidaPor: f.fin.id, notaConferencia: null });
+    expect(b.conferidaEm).toBeInstanceOf(Date);
+    expect(a.conferidaEm).toEqual(b.conferidaEm);
+    // A V1 (revisão interna da venda) não é marcada.
+    expect(vs[0]).toMatchObject({ numero: 1, conferidaEm: null });
+    // Nenhuma aplicada fica a conferir (o predicado da fatura e da conciliação).
+    expect(vs.filter((v) => v.aplicadaEm !== null && v.conferidaEm === null)).toEqual([]);
+    // A aplicação também audita as versões: aqui só as entradas da conferência.
+    const aud = (await db.select().from(auditoria).where(and(eq(auditoria.tabela, "versoes_precificacao"), inArray(auditoria.registroId, [v2, v3])))).filter(
+      (x) => (x.depois as Record<string, unknown> | null)?.conferidaPor === f.fin.id,
+    );
+    expect(aud).toHaveLength(2);
+    expect(aud.find((x) => x.registroId === v3)).toMatchObject({ usuarioId: f.fin.id, acao: "alterar", antes: { conferidaEm: null, notaConferencia: null }, depois: { notaConferencia: NOTA } });
+    expect(await comSessao(f.fin.id, () => conferirNegociacao(v2, {}))).toEqual({ ok: false, erro: MSG_NEGOCIACAO_CONFERIDA });
+  }, 90_000);
+
+  it("vencimentos (N14): fora de ordem, antes do aceite e conjunto diferente recusados sem gravar; válido grava só o vencimento", async () => {
+    const f = await vendidaAutomatica();
+    const id = await negociarEAplicar(f, -20000n);
+    const [p1, p2] = await abertas(f.vendaId);
+    expect(p2).toBeDefined();
+    const conferir = (parcelas: { id: string; vencimento: string }[]) => comSessao(f.fin.id, () => conferirNegociacao(id, { parcelas }));
+    expect(await conferir([{ id: p1.id, vencimento: "2027-02-10" }, { id: p2.id, vencimento: "2027-01-10" }])).toMatchObject({ ok: false, erro: MSG_ORDEM_VENCIMENTOS });
+    expect(await conferir([{ id: p1.id, vencimento: "2026-11-01" }, { id: p2.id, vencimento: "2027-01-10" }])).toMatchObject({ ok: false, erro: MSG_VENCIMENTO_ANTES_DO_ACEITE });
+    expect(await conferir([{ id: p1.id, vencimento: "2027-01-10" }])).toMatchObject({ ok: false, erro: MSG_PARCELAS_MUDARAM });
+    expect(await abertas(f.vendaId)).toEqual([p1, p2]);
+    expect((await versoesDa(f.viagemId)).find((v) => v.id === id)!.conferidaEm).toBeNull();
+
+    expect(await conferir([{ id: p2.id, vencimento: "2027-02-15" }, { id: p1.id, vencimento: "2027-01-15" }])).toEqual({ ok: true });
+    const depois = await abertas(f.vendaId);
+    expect(depois).toEqual([
+      { ...p1, vencimento: "2027-01-15" },
+      { ...p2, vencimento: "2027-02-15" },
+    ]);
+    expect((await versoesDa(f.viagemId)).find((v) => v.id === id)!.conferidaEm).toBeInstanceOf(Date);
+    const aud = await db.select().from(auditoria).where(and(eq(auditoria.tabela, "parcelas_receber"), eq(auditoria.registroId, p1.id)));
+    expect(aud.at(-1)).toMatchObject({ usuarioId: f.fin.id, antes: { vencimento: p1.vencimento }, depois: { vencimento: "2027-01-15" } });
+  }, 90_000);
+
+  it("venda a completar: vencimentos vão para Venda a completar; sem eles, a conferência só registra", async () => {
+    const f = await vendidaAutomatica({ aCompletar: true });
+    const id = await negociarEAplicar(f, -20000n);
+    const ps = await abertas(f.vendaId);
+    const parcelas = ps.map((p) => ({ id: p.id, vencimento: p.vencimento }));
+    expect(await comSessao(f.fin.id, () => conferirNegociacao(id, { parcelas }))).toMatchObject({ ok: false, erro: MSG_VENCIMENTOS_NA_VENDA_A_COMPLETAR });
+    expect((await versoesDa(f.viagemId)).find((v) => v.id === id)!.conferidaEm).toBeNull();
+    expect(await comSessao(f.fin.id, () => conferirNegociacao(id, {}))).toEqual({ ok: true });
+    expect((await versoesDa(f.viagemId)).find((v) => v.id === id)!.conferidaEm).toBeInstanceOf(Date);
+    expect(await abertas(f.vendaId)).toEqual(ps);
+    expect((await lerVenda(f.vendaId)).conferidaEm).toBeNull();
+  }, 90_000);
+
+  it("negociação antes da venda: aviso 'antes da venda' com os totais ao cliente; conferir tira o aviso", async () => {
+    const u = await criarUsuarioTeste("consultor");
+    const d = await criarUsuarioTeste("diretor");
+    const fin = await criarUsuarioTeste("fin_estrategico");
+    const vig = await comSessao(d.id, () => regrasVigentes());
+    expect((await comSessao(d.id, () => salvarRegras({ ...vig.valores, custoFixoMensal: "0", margemMinimaPct: "0.000" }))).ok).toBe(true);
+    const c = await comSessao(u.id, () => salvarCliente({ ...souza, titular: { ...souza.titular, cpf: cpfDeTeste() } }));
+    if (!c.ok) throw new Error(c.erro);
+    const pessoas = (await comSessao(u.id, () => obterCliente(c.id)))!.pessoas.map((p) => p.id);
+    const o = await comSessao(u.id, () => criarOrcamento({ clienteId: c.id, destino: "Itália", inicio: "2027-08-14", fim: "2027-08-24", passageiros: pessoas }));
+    if (!o.ok) throw new Error(o.erro);
+    const roma = await fornecedor(u.id, "Roma Tours", "net", ["Passeio guiado"]);
+    await cotacao(u.id, await item(u.id, o.id, { servico: "Coliseu", cidade: "Roma" }), { valor: "5.000,00", fornecedorId: roma });
+    const e1 = await comSessao(u.id, () => enviarParaAprovacao(o.id, { forma: BOLETO2, alteracao: "Primeira versão" }));
+    if (!e1.ok) throw new Error(e1.erro);
+    expect(await comSessao(d.id, () => aprovar(e1.id))).toEqual({ ok: true });
+    const [v1] = await versoesDa(o.id);
+    const antes = BigInt((v1.resultado as { precoCliente: string }).precoCliente);
+    expect((await comSessao(u.id, () => registrarNegociacao(o.id, MOTIVO))).ok).toBe(true);
+    const r = await comSessao(u.id, () =>
+      enviarParaAprovacao(o.id, { forma: BOLETO2, alteracao: "", tipo: "negociacao_cliente", motivo: MOTIVO, valorNegociado: formatarReais(antes - 10000n) }),
+    );
+    expect(r).toMatchObject({ ok: true, numero: 2, situacao: "aprovada" });
+    const v2 = (r as { id: string }).id;
+    const avisos = await comSessao(fin.id, () => avisosDeNegociacoes());
+    expect(avisos).toEqual([
+      {
+        chave: `negociacao_a_conferir:${v2}`,
+        tipo: "negociacao_a_conferir",
+        titulo: `Negociação a conferir: ${o.codigo} (V2)`,
+        detalhe: `Aprovada sem o Diretor · antes da venda · total de ${formatarReais(antes)} para ${formatarReais(antes - 10000n)}`,
+        passo: "Conferir a negociação",
+        setor: "Financeiro",
+        href: "/financeiro/negociacoes",
+        dispensavel: true,
+      },
+    ]);
+    // Sem venda: nenhuma parcela a conferir.
+    expect(await comSessao(fin.id, () => conferirNegociacao(v2, { parcelas: [{ id: v2, vencimento: "2027-01-10" }] }))).toMatchObject({ ok: false, erro: MSG_PARCELAS_MUDARAM });
+    expect(await comSessao(fin.id, () => conferirNegociacao(v2, { parcelas: [] }))).toEqual({ ok: true });
+    expect(await comSessao(fin.id, () => avisosDeNegociacoes())).toEqual([]);
   }, 60_000);
 });

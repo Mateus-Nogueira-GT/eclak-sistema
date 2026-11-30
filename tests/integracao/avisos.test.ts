@@ -19,12 +19,15 @@ import { aprovarRoteiro, criarRoteiro } from "@/server/actions/roteiros";
 import { criarOrcamento } from "@/server/actions/viagens";
 import { obterCliente } from "@/server/queries/clientes";
 import { concluirTarefa, criarTarefa } from "@/server/actions/tarefas";
-import { avisosComerciais, avisosDaCentral, avisosDeEstoque, avisosDeReembolsos, avisosDeVendas, avisosDispensados, avisosOperacionais } from "@/server/avisos";
-import { completarVenda } from "@/server/actions/vendas";
+import { avisosComerciais, avisosDaCentral, avisosDeEstoque, avisosDeNegociacoes, avisosDeReembolsos, avisosDeVendas, avisosDispensados, avisosOperacionais } from "@/server/avisos";
+import { conferirNegociacao } from "@/server/actions/negociacoes";
+import { salvarRegras } from "@/server/actions/regras";
+import { completarVenda, registrarNegociacao } from "@/server/actions/vendas";
+import { regrasVigentes } from "@/server/queries/regras";
 import { listarLancamentos } from "@/server/queries/financeiro";
 import { ErroAcesso } from "@/server/auth";
 import { db } from "@/server/db/client";
-import { auditoria, avisosComunicados, clientes, dailies, avisosDispensados as tabelaDispensados, categoriasFinanceiras, parcelasReceber, pessoas, reembolsos, vendas, viagemPassageiros, viagens } from "@/server/db/schema";
+import { auditoria, avisosComunicados, clientes, dailies, avisosDispensados as tabelaDispensados, categoriasFinanceiras, parcelasReceber, pessoas, reembolsos, vendas, versoesPrecificacao, viagemPassageiros, viagens } from "@/server/db/schema";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { cotacao, item, souza, vendida, type Fixture } from "../helpers/venda";
 
@@ -153,6 +156,7 @@ describe("quem pode chamar cada função de avisos", () => {
       [avisosOperacionais, ["fin_operacional", "fin_estrategico"]],
       [avisosComerciais, ["fin_operacional", "fin_estrategico"]],
       [avisosDeVendas, ["consultor", "operacional"]],
+      [avisosDeNegociacoes, ["consultor", "operacional"]],
       [avisosDeEstoque, ["consultor", "operacional"]],
       [avisosDeReembolsos, ["consultor", "operacional"]],
     ];
@@ -560,6 +564,60 @@ describe("venda a completar (etapa 2 dos ajustes, §6.6)", () => {
     expect(tipos.indexOf("venda_a_completar")).toBeGreaterThanOrEqual(0);
     expect(tipos.indexOf("venda_a_completar")).toBeLessThan(tipos.indexOf("parcela"));
     expect((await doTipo(aCompletar.fin.id, "venda_a_completar")).map((a) => a.chave)).toEqual([`venda_a_completar:${aCompletar.vendaId}`]);
+  }, 120_000);
+});
+
+describe("negociação a conferir (etapa 4, §6.9)", () => {
+  beforeEach(limparBanco);
+
+  it("um aviso por viagem (a versão mais recente) só ao Financeiro; dispensar não confere; conferir tira o aviso", async () => {
+    const x = await vendida({ regras: { custoFixoMensal: "0" } });
+    const us = await usuariosDa(x);
+    const vig = await comSessao(x.d.id, () => regrasVigentes());
+    ok(await comSessao(x.d.id, () => salvarRegras({ ...vig.valores, margemMinimaPct: "0.000" })));
+    const total = async () => (await db.select({ total: vendas.total }).from(vendas).where(eq(vendas.id, x.vendaId)))[0].total;
+    /** Negociação aprovada sem o Diretor e aplicada: o total da venda + `delta`. */
+    const negociar = async (delta: bigint) => {
+      ok(await comSessao(x.u.id, () => registrarNegociacao(x.viagemId, "Cliente pediu desconto no hotel")));
+      const valor = (await total()) + delta;
+      return id(await comSessao(x.u.id, () => enviarParaAprovacao(x.viagemId, { forma: { tipo: "boleto", parcelas: 2 }, alteracao: "Desconto", valorNegociado: formatarReais(valor) })));
+    };
+    const t1 = await total();
+    await negociar(-20000n);
+    const t2 = await total();
+    const v3 = await negociar(-15000n);
+    const t3 = await total();
+    expect(t3).toBe(t2 - 15000n);
+    const esperado: AvisoCentral = {
+      chave: `negociacao_a_conferir:${v3}`,
+      tipo: "negociacao_a_conferir",
+      titulo: "Negociação a conferir: ECL-0001-01 (V3)",
+      detalhe: `Aprovada sem o Diretor · depois da venda · total de ${formatarReais(t2)} para ${formatarReais(t3)}`,
+      passo: "Conferir a negociação",
+      setor: "Financeiro",
+      href: "/financeiro/negociacoes",
+      dispensavel: true,
+    };
+    expect(t1).not.toBe(t2);
+    for (const perfil of ["diretor", "fin_estrategico", "fin_operacional"] as const) expect(await doTipo(us[perfil].id, "negociacao_a_conferir")).toEqual([esperado]);
+    for (const perfil of ["consultor", "operacional"] as const) {
+      expect(await doTipo(us[perfil].id, "negociacao_a_conferir")).toEqual([]);
+      expect(JSON.stringify(await central(us[perfil].id))).not.toContain("negociacao_a_conferir");
+    }
+    expect(await comSessao(x.u.id, () => dispensarAviso(esperado.chave, "Vou conferir amanhã cedo"))).toEqual({ ok: false, erro: "Aviso não encontrado" });
+
+    // Dispensar esconde o aviso, mas não confere.
+    expect(await comSessao(x.fin.id, () => dispensarAviso(esperado.chave, "Vou conferir amanhã cedo"))).toEqual({ ok: true });
+    expect(await doTipo(x.fin.id, "negociacao_a_conferir")).toEqual([]);
+    const aConferir = async () =>
+      (await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.viagemId, x.viagemId))).filter((v) => v.aplicadaEm !== null && v.conferidaEm === null).length;
+    expect(await aConferir()).toBe(2);
+    expect(await comSessao(x.fin.id, () => avisosDeNegociacoes())).toEqual([esperado]);
+
+    // Conferir tira o aviso da função (e não só da central).
+    ok(await comSessao(x.fin.id, () => conferirNegociacao(v3, {})));
+    expect(await aConferir()).toBe(0);
+    expect(await comSessao(x.fin.id, () => avisosDeNegociacoes())).toEqual([]);
   }, 120_000);
 });
 

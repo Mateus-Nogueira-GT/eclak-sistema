@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, or, type SQL } from "drizzle-orm";
 import { dataEmCuiaba } from "@/domain/clientes";
 import { mensagemDaRecusa, type FotoNegociacao } from "@/domain/negociacao";
 import { veCamadaEstrategica } from "@/domain/perfis";
@@ -25,6 +25,19 @@ type CotacaoLinha = typeof cotacoes.$inferSelect;
 
 /** Linha auditada sem o id (que já é o `registroId`). */
 const semId = (x: Record<string, unknown>) => Object.fromEntries(Object.entries(x).filter(([k]) => k !== "id"));
+
+/**
+ * Versões "a conferir" pelo financeiro (spec §6.9): negociação com o cliente aprovada (sem o Diretor ou por ele), ainda
+ * não conferida e, se for depois da venda, já aplicada. As anteriores a esta etapa já vêm conferidas da migração.
+ */
+export function negociacoesAConferir(): SQL {
+  return and(
+    eq(versoesPrecificacao.tipo, "negociacao_cliente"),
+    inArray(versoesPrecificacao.status, ["aprovada", "aprovada_com_ajuste"]),
+    isNull(versoesPrecificacao.conferidaEm),
+    or(isNull(versoesPrecificacao.vendaId), isNotNull(versoesPrecificacao.aplicadaEm)),
+  )!;
+}
 
 /** A negociação `aberta` ou `enviada` da viagem (travada `for update`), ou `null`. */
 export async function negociacaoEmAndamentoNa(tx: Transacao, viagemId: string): Promise<NegociacaoLinha | null> {

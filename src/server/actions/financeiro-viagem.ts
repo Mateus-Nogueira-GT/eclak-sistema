@@ -1,6 +1,6 @@
 "use server";
 
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import type { Snapshot } from "@/domain/aprovacoes";
 import { aplicarFormaFornecedor, type ComissaoTipo } from "@/domain/venda";
@@ -17,6 +17,8 @@ import {
   MSG_COMISSAO_REGISTRADA,
   MSG_JA_BAIXADO_NA_CONTA,
   MSG_NAO_CONCILIADA,
+  MSG_NEGOCIACAO_A_CONFERIR,
+  MSG_NEGOCIACAO_EM_ANDAMENTO,
   MSG_DESFACA_FATURA_CARTAO,
   MSG_NAO_USE_CARTAO_CORPORATIVO,
   MSG_SEM_FORNECEDOR,
@@ -35,6 +37,7 @@ import {
   contasPagar,
   fornecedores,
   itensViagem,
+  negociacoes,
   pagamentosFornecedor,
   parcelasReceber,
   vendas,
@@ -573,7 +576,8 @@ async function emAberto(tx: Transacao, viagemId: string): Promise<string[]> {
 /**
  * Concilia a viagem: só com tudo baixado (parcelas recebidas ou canceladas, pagamentos pagos, comissões recebidas
  * ou marcadas "não será recebida"); grava `conciliada_em`. Senão, "Ainda há valores em aberto: …". Recusada com a
- * caixa de experiência em rascunho (a caixa trava a mesma viagem: a leitura com a viagem travada vale).
+ * caixa de experiência em rascunho (a caixa trava a mesma viagem: a leitura com a viagem travada vale), com
+ * negociação em andamento ou com negociação aplicada e ainda não conferida pelo financeiro (C8, §6.9).
  */
 export async function conciliar(viagemId: string): Promise<Ok | Falha> {
   return comPerfil([...PERFIS_FINANCEIRO], async (usuario) => {
@@ -591,6 +595,13 @@ export async function conciliar(viagemId: string): Promise<Ok | Falha> {
         const [aCompletar] = await tx.select({ id: vendas.id }).from(vendas)
           .where(and(eq(vendas.viagemId, v.id), isNull(vendas.conferidaEm)));
         if (aCompletar) return falha("Complete a venda antes de conciliar");
+        // C8 (§6.9): a negociação em andamento e a pós-venda aplicada e não conferida esperam (leitura sob a trava da viagem).
+        const [andamento] = await tx.select({ id: negociacoes.id }).from(negociacoes)
+          .where(and(eq(negociacoes.viagemId, v.id), inArray(negociacoes.situacao, ["aberta", "enviada"])));
+        if (andamento) return falha(MSG_NEGOCIACAO_EM_ANDAMENTO);
+        const [aConferir] = await tx.select({ id: versoesPrecificacao.id }).from(versoesPrecificacao)
+          .where(and(eq(versoesPrecificacao.viagemId, v.id), isNotNull(versoesPrecificacao.aplicadaEm), isNull(versoesPrecificacao.conferidaEm)));
+        if (aConferir) return falha(MSG_NEGOCIACAO_A_CONFERIR);
         const abertos = await emAberto(tx, v.id);
         if (abertos.length > 0) return falha(msgEmAberto(abertos));
         const depois = { conciliadaEm: new Date() };

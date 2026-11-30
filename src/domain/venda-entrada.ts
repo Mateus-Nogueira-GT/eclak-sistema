@@ -130,6 +130,24 @@ export function msgNegociacaoEmAndamento(nome: string, dia: string): string {
   return `Já há uma negociação em andamento nesta viagem, aberta por ${nome} em ${dia.slice(8, 10)}/${dia.slice(5, 7)}.`;
 }
 
+/** C8: a conciliação espera a negociação em andamento (aberta ou enviada ao Diretor) terminar. */
+export const MSG_NEGOCIACAO_EM_ANDAMENTO = "Há uma negociação em andamento nesta viagem";
+/** C8: a conciliação espera o financeiro conferir a negociação pós-venda aplicada. */
+export const MSG_NEGOCIACAO_A_CONFERIR = "Há uma negociação a conferir nesta viagem";
+/** Conferência da negociação com a venda ainda a completar: os vencimentos são conferidos lá (§6.9). */
+export const MSG_VENCIMENTOS_NA_VENDA_A_COMPLETAR = "Venda a completar: confira os vencimentos em Venda a completar";
+export const MSG_NOTA_CONFERENCIA = "A nota tem no máximo 500 caracteres";
+export const MSG_NEGOCIACAO_NAO_ENCONTRADA = "Negociação não encontrada";
+export const MSG_NEGOCIACAO_CONFERIDA = "Esta negociação já foi conferida";
+
+/** Nota opcional da conferência da negociação (até 500 caracteres; vazia = nula). */
+export const notaConferenciaSchema = z
+  .string({ error: MSG_NOTA_CONFERENCIA })
+  .trim()
+  .max(500, MSG_NOTA_CONFERENCIA)
+  .nullish()
+  .transform((v) => (v ? v : null));
+
 /** Nova forma acordada com o cliente (negociação só de forma): forma pelos Parâmetros da versão aprovada e o motivo. */
 export function novaFormaSchema(parcelamentoMaximo: number) {
   return z.strictObject({
