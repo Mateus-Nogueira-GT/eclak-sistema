@@ -55,7 +55,8 @@ import { margensVendidas } from "@/server/queries/vendas";
 
 export type CotacaoFicha = {
   id: string;
-  fornecedor: { id: string; nome: string } | null;
+  /** `excluido`: o fornecedor foi excluído do cadastro (a cotação precisa trocar de fornecedor antes do envio). */
+  fornecedor: { id: string; nome: string; excluido: boolean } | null;
   moeda: Moeda;
   /** Centavos da moeda original. */
   valorOriginal: bigint;
@@ -225,17 +226,17 @@ async function itensDe(viagemIds: string[]): Promise<Map<string, ItemComCotacoes
     itens.length === 0
       ? []
       : await db
-          .select({ c: cotacoes, fornecedorNome: fornecedores.nome })
+          .select({ c: cotacoes, fornecedorNome: fornecedores.nome, fornecedorExcluidoEm: fornecedores.excluidoEm })
           .from(cotacoes)
           .leftJoin(fornecedores, eq(fornecedores.id, cotacoes.fornecedorId))
           .where(and(inArray(cotacoes.itemId, itens.map((i) => i.id)), isNull(cotacoes.excluidoEm)))
           .orderBy(asc(cotacoes.criadoEm), asc(cotacoes.id));
   const porItem = new Map<string, CotacaoFicha[]>();
-  for (const { c, fornecedorNome } of cots) {
+  for (const { c, fornecedorNome, fornecedorExcluidoEm } of cots) {
     const lista = porItem.get(c.itemId) ?? [];
     lista.push({
       id: c.id,
-      fornecedor: c.fornecedorId ? { id: c.fornecedorId, nome: fornecedorNome ?? "" } : null,
+      fornecedor: c.fornecedorId ? { id: c.fornecedorId, nome: fornecedorNome ?? "", excluido: fornecedorExcluidoEm !== null } : null,
       moeda: c.moeda,
       valorOriginal: c.valorOriginal,
       cambioComercial: c.cambioComercial,
