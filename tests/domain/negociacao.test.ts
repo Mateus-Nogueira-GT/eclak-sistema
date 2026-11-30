@@ -547,6 +547,7 @@ describe("contas a pagar na V2", () => {
         previstoBrl: 281000n,
         pagoAcima: 0n,
         comissaoPlano: { baseBrl: 280000n, pct: "4.000", valorPrevisto: 11200n },
+        comissaoNova: null,
       });
     });
 
@@ -564,11 +565,17 @@ describe("contas a pagar na V2", () => {
       expect(p).toMatchObject({ acao: "ajustar", comissaoPlano: { baseBrl: 280000n, pct: "4.000", valorPrevisto: 11200n } });
     });
 
-    it("comissão cancelada ou inexistente: sem plano de comissão", () => {
+    it("comissão cancelada ou inexistente na conta a receber: sem rebase, comissão nova", () => {
+      const nova = { baseBrl: 280000n, pct: "4.000", valorPrevisto: 11200n };
       const [a] = doHotel(planejar([contaHotel({ comissao: { id: "k1", status: "cancelada", valorPrevisto: 12424n } })]));
-      expect(a).toMatchObject({ acao: "ajustar", comissaoPlano: null });
+      expect(a).toMatchObject({ acao: "ajustar", comissaoPlano: null, comissaoNova: nova });
       const [b] = doHotel(planejar([contaHotel({ comissao: null })]));
-      expect(b).toMatchObject({ acao: "ajustar", comissaoPlano: null });
+      expect(b).toMatchObject({ acao: "ajustar", comissaoPlano: null, comissaoNova: nova });
+    });
+
+    it("comissão viva: rebase, sem comissão nova", () => {
+      const [p] = doHotel(planejar([contaHotel()]));
+      expect(p).toMatchObject({ acao: "ajustar", comissaoPlano: { valorPrevisto: 11200n }, comissaoNova: null });
     });
 
     it("comissão viva e percentual negociado a zero: plano zerado, não nulo", () => {
@@ -577,10 +584,16 @@ describe("contas a pagar na V2", () => {
       expect(p).toMatchObject({ acao: "ajustar", comissaoPlano: { baseBrl: 280000n, pct: "0.000", valorPrevisto: 0n } });
     });
 
-    it("comissionado sem comissão na venda (0%) e V2 com comissão: o plano não cria comissão (lacuna do brief)", () => {
+    it("V1 a 0% e V2 a 4% (comissionado, sem comissão na venda) → comissaoNova com os valores calculados", () => {
       const a = snap([hotel(hotelCot("310600", { comissaoPct: "0.000" })), traslado()]);
       const [p] = doHotel(planejar([contaHotel({ comissao: null })], DEPOIS, a));
-      expect(p).toMatchObject({ acao: "ajustar", comissaoPlano: null });
+      expect(p).toMatchObject({ acao: "ajustar", comissaoPlano: null, comissaoNova: { baseBrl: 280000n, pct: "4.000", valorPrevisto: 11200n } });
+    });
+
+    it("V2 com comissão zero e sem comissão viva → comissaoNova null", () => {
+      const d = snap([hotel(hotelCot("280000", { comissaoPct: "0.000" })), traslado()]);
+      const [p] = doHotel(planejar([contaHotel({ comissao: null })], d));
+      expect(p).toMatchObject({ acao: "ajustar", comissaoPlano: null, comissaoNova: null });
     });
 
     it("conta trocada para descontada depois da venda: o previsto atual usa o líquido nos dois snapshots", () => {
@@ -592,7 +605,7 @@ describe("contas a pagar na V2", () => {
         pagamentos: [pag("p1", { valorBrlPrevisto: 298176n })],
       });
       const [p] = doHotel(planejar([c]));
-      expect(p).toMatchObject({ acao: "ajustar", previstoBrl: 268800n, previstoVendaBrl: 280000n, pagoAcima: 0n, comissaoPlano: null });
+      expect(p).toMatchObject({ acao: "ajustar", previstoBrl: 268800n, previstoVendaBrl: 280000n, pagoAcima: 0n, comissaoPlano: null, comissaoNova: null });
     });
 
     it("sai sem nada comprometido → cancelar, com a comissão prevista", () => {

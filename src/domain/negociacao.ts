@@ -334,6 +334,11 @@ export type PlanoConta =
       /** Já pago acima do novo previsto (pendência "pago acima do novo valor"). */
       pagoAcima: bigint;
       comissaoPlano: { baseBrl: bigint; pct: string; valorPrevisto: bigint } | null;
+      /**
+       * Comissão a criar: a conta não tem comissão viva (nenhuma ou só `cancelada`), está `a_receber` e o snapshot
+       * novo nesse tipo dá comissão > 0 (a mesma regra do item novo). Com ela, `comissaoPlano` é `null`.
+       */
+      comissaoNova?: { baseBrl: bigint; pct: string; valorPrevisto: bigint } | null;
     }
   | { acao: "cancelar"; contaId: string; cancelarComissaoId: string | null }
   | {
@@ -384,6 +389,12 @@ function ajustar(c: ContaEstado, depois: ContaGerada, e: { antes: Snapshot; depo
     const g = noTipo(e.depois, c, "a_receber", e.fim);
     comissaoPlano = { baseBrl: g.valorBrl, pct: g.comissaoPct, valorPrevisto: g.comissao?.valor ?? 0n };
   }
+  let comissaoNova: { baseBrl: bigint; pct: string; valorPrevisto: bigint } | null = null;
+  if (!comissaoPlano && c.comissaoTipo === "a_receber") {
+    // Sem comissão viva: nasce como no item novo, se o tipo atual (a receber) dá comissão no snapshot novo.
+    const g = noTipo(e.depois, c, c.comissaoTipo, e.fim);
+    if (g.comissao && g.comissao.valor > 0n) comissaoNova = { baseBrl: g.comissao.baseBrl, pct: g.comissao.pct, valorPrevisto: g.comissao.valor };
+  }
 
   return {
     acao: "ajustar",
@@ -400,6 +411,7 @@ function ajustar(c: ContaEstado, depois: ContaGerada, e: { antes: Snapshot; depo
     previstoBrl,
     pagoAcima,
     comissaoPlano,
+    comissaoNova,
   };
 }
 
