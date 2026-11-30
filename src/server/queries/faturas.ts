@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import { rotuloForma } from "@/domain/aprovacoes";
-import { parcelasMudaram, totaisDaFatura, type TotaisFatura } from "@/domain/faturas";
+import { parcelasMudaram, totaisDaFatura, type BloqueioFatura, type TotaisFatura } from "@/domain/faturas";
 import { PERFIS_FINANCEIRO } from "@/domain/perfis";
 import type { FormaPagamento } from "@/domain/precificacao";
 import type { StatusParcela } from "@/domain/venda";
@@ -10,7 +10,7 @@ import { ehUuid } from "@/server/acesso";
 import { exigirPerfil } from "@/server/auth";
 import { db } from "@/server/db/client";
 import { clientes, faturas, faturasContador, faturasVersoes, parcelasReceber, usuarios, vendas, viagens, type DadosFatura } from "@/server/db/schema";
-import { parcelasAtuais } from "@/server/financeiro/faturas";
+import { motivosDasVendas, parcelasAtuais } from "@/server/financeiro/faturas";
 
 // Leituras das faturas (só Diretor e financeiros). "Desatualizada" é calculada aqui: retrato da última versão ×
 // parcelas atuais não canceladas (`parcelasMudaram`, a mesma regra que a reemissão usa para recusar).
@@ -20,9 +20,10 @@ export type VendaParaFaturar = {
   viagemId: string;
   codigoViagem: string;
   destino: string;
-  /** Cliente (grupo) e nome da fatura. */
+  clienteId: string;
+  /** Cliente (grupo) e nome da fatura (nulo enquanto a venda está a completar). */
   cliente: string;
-  faturaNome: string;
+  faturaNome: string | null;
   /** "Boleto em 2x". */
   forma: string;
   parcelas: number;
@@ -30,9 +31,11 @@ export type VendaParaFaturar = {
   total: bigint;
   /** Data da venda (aceite do cliente). */
   aceiteEm: string;
+  /** O que impede emitir agora (`motivosDasVendas`, a mesma regra dos núcleos); vazio = pode emitir. */
+  bloqueios: BloqueioFatura[];
 };
 
-/** Vendas ainda sem fatura, da mais antiga para a mais nova. */
+/** Vendas ainda sem fatura, da mais antiga para a mais nova, com os bloqueios da regra da fatura. */
 export async function vendasParaFaturar(): Promise<VendaParaFaturar[]> {
   await exigirPerfil(...PERFIS_FINANCEIRO);
   const linhas = await db
@@ -42,6 +45,7 @@ export async function vendasParaFaturar(): Promise<VendaParaFaturar[]> {
       seq: viagens.seq,
       codigoCliente: clientes.codigo,
       destino: viagens.destino,
+      clienteId: clientes.id,
       cliente: clientes.grupo,
       faturaNome: vendas.faturaNome,
       forma: vendas.forma,
@@ -56,10 +60,12 @@ export async function vendasParaFaturar(): Promise<VendaParaFaturar[]> {
     .leftJoin(faturas, eq(faturas.vendaId, vendas.id))
     .where(and(isNull(faturas.id), isNull(viagens.excluidoEm)))
     .orderBy(asc(vendas.aceiteEm), asc(vendas.criadoEm));
+  const bloqueios = await motivosDasVendas(db, linhas.map((l) => l.vendaId));
   return linhas.map(({ seq, codigoCliente, forma, ...l }) => ({
     ...l,
     codigoViagem: formatarCodigoViagem(codigoCliente, seq),
     forma: rotuloForma(forma as FormaPagamento),
+    bloqueios: bloqueios.get(l.vendaId)!,
   }));
 }
 

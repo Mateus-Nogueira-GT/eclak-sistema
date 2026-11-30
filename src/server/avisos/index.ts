@@ -3,4 +3,5 @@ export { avisosDeGestao, type DadosGestao } from "./gestao";
 export { avisosDeEstoque } from "./estoque";
 export { avisosComerciais, avisosOperacionais } from "./operacao";
 export { avisosDeReembolsos } from "./reembolsos";
+export { avisosDeVendas } from "./vendas";
 export { avisosDaCentral, avisosDispensados, type Comunicado, type Dispensado } from "./central";

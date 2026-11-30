@@ -39,7 +39,7 @@ export function avisoAgregado(tipo: Aviso["tipo"], titulo: string, detalhe: stri
 }
 
 /**
- * Avisos do setor Financeiro (spec 5b §8.3): parcelas de cliente e comissões de fornecedor vencidas, contas a pagar
+ * Avisos do setor Financeiro (spec 5b §8.3): parcelas de cliente (fora das vendas a completar) e comissões de fornecedor vencidas, contas a pagar
  * vencidas ou vencendo em 7 dias e transações do extrato sem par há mais de `DIAS_AVISO` dias. Os mesmos textos e
  * links da Visão geral, nesta ordem.
  */
@@ -50,7 +50,9 @@ export async function avisosFinanceiros(): Promise<AvisoCentral<TipoAvisoPainel>
   const limitePagar = somarDias(hoje, DIAS_A_PAGAR);
 
   const [parcelas, comissoesVencidas, aPagar, categoriaVendas, semPar] = await Promise.all([
-    emAberto(and(eq(lf.origem, "parcela"), lt(lf.vencimento, hoje))),
+    // Item 28 (etapa 2 dos ajustes): a parcela de venda a completar tem vencimento provisório e já está no aviso
+    // `venda_a_completar`. A lista única e o fluxo de caixa continuam contando a linha.
+    emAberto(and(eq(lf.origem, "parcela"), eq(lf.vendaACompletar, false), lt(lf.vencimento, hoje))),
     emAberto(and(eq(lf.origem, "comissao"), lt(lf.vencimento, hoje))),
     emAberto(and(eq(lf.lado, "pagar"), eq(lf.transitaCaixa, true), inArray(lf.origem, ["pagamento", "manual", "fatura_cartao"]), lte(lf.vencimento, limitePagar))),
     db.select({ id: categoriasFinanceiras.id }).from(categoriasFinanceiras).where(eq(categoriasFinanceiras.sistema, "vendas_viagem")),

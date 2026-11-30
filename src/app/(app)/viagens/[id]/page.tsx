@@ -3,6 +3,7 @@ import { ShieldAlert } from "lucide-react";
 import { alertasDoCliente, hojeEmCuiaba } from "@/domain/clientes";
 import { margemDaAprovacao, FORMA_REFERENCIA, FORMAS_SIMULADOR, resultadoDoPreco } from "@/domain/precificacao";
 import { podeAcessar, veCamadaEstrategica } from "@/domain/perfis";
+import type { Centro } from "@/domain/financeiro";
 import { margemAlteradaDepoisDaConciliacao } from "@/domain/reembolsos";
 import { exigirPerfil } from "@/server/auth";
 import { caixaDaViagem, produtosParaCaixa } from "@/server/queries/caixa-experiencia";
@@ -13,12 +14,13 @@ import { listarFornecedores } from "@/server/queries/fornecedores";
 import { regrasVigentes } from "@/server/queries/regras";
 import { cabecalhoDaViagem } from "@/server/queries/operacao";
 import { reembolsosDaViagem } from "@/server/queries/reembolsos";
-import { obterViagemVendida } from "@/server/queries/vendas";
+import { obterVendaOperacional, obterViagemVendida } from "@/server/queries/vendas";
 import { obterPrecificacao } from "@/server/queries/viagens";
 import { ReembolsosDaViagem } from "../../financeiro/reembolsos/reembolsos";
 import { CaixaExperiencia } from "./caixa-experiencia";
 import { Painel, type Extras } from "./painel";
 import { Trilha } from "./trilha";
+import { ViagemVendidaOperacional } from "./viagem-vendida-operacional";
 import { ViagemVendidaView } from "./viagem-vendida";
 
 /** Passaporte dos passageiros × volta (só orçamento aprovado ou viagem vendida, internacional). */
@@ -55,42 +57,47 @@ export default async function Pagina({ params }: { params: Promise<{ id: string 
   const avisos = await avisosDeEmbarque(ficha);
 
   if (ficha.status === "vendida") {
-    const vendida = await obterViagemVendida(id);
-    const cabecalho = vendida ? await cabecalhoDaViagem(id) : null;
-    if (vendida) {
-      const estrategico = veCamadaEstrategica(usuario.perfil);
-      const regras = estrategico ? (await regrasVigentes()).valores : null;
-      // Só quem age (Diretor e financeiros) recebe as contas bancárias das baixas.
-      const contas = estrategico ? (await listarContasBancarias({ ativas: true })).map((c) => ({ id: c.id, nome: c.nome })) : [];
-      const cartoes = estrategico ? await listarCartoesAtivos() : [];
-      // Caixa de experiência: os cinco perfis; conciliada fica só leitura (sem a lista de produtos).
-      const conciliada = vendida.conciliadaEm !== null;
-      const caixa = await caixaDaViagem(id);
-      const produtos = conciliada ? [] : await produtosParaCaixa(caixa?.filial ?? vendida.filial);
-      // Reembolsos: só Diretor e financeiros. Caso criado, alterado ou cancelado (ou conta dele baixada) depois da
-      // conciliação muda a margem real da conciliada.
-      const reembolsos = estrategico ? await reembolsosDaViagem(id) : [];
-      const margemAlteradaPorReembolso = margemAlteradaDepoisDaConciliacao(vendida.conciliadaEm, reembolsos);
+    const [cabecalho, caixa] = await Promise.all([cabecalhoDaViagem(id), caixaDaViagem(id)]);
+    const cab = <><BlocoEmbarque avisos={avisos} />{cabecalho && <Trilha viagem={cabecalho} ativa="viagem" />}</>;
+    async function blocoCaixa(filial: Centro, somenteLeitura: boolean) {
+      const produtos = somenteLeitura ? [] : await produtosParaCaixa(caixa?.filial ?? filial);
+      return <CaixaExperiencia viagemId={id} filial={filial} caixa={caixa} produtos={produtos} somenteLeitura={somenteLeitura} />;
+    }
+    if (!veCamadaEstrategica(usuario.perfil)) {
+      const v = await obterVendaOperacional(id);
+      if (!v) notFound();
       return (
         <div className="mx-auto max-w-[1240px]">
-          <BlocoEmbarque avisos={avisos} />
-          {cabecalho && <Trilha viagem={cabecalho} ativa="viagem" />}
-          <ViagemVendidaView
-            v={vendida}
-            ficha={ficha}
-            podeAgir={estrategico}
-            ehDiretor={usuario.perfil === "diretor"}
-            margem={regras ? { alvoPct: regras.margemAlvoPct, referenciaPct: regras.margemReferenciaPct } : null}
-            hoje={hojeEmCuiaba()}
-            contasBancarias={contas}
-            cartoes={cartoes}
-            caixa={<CaixaExperiencia viagemId={id} filial={vendida.filial} caixa={caixa} produtos={produtos} somenteLeitura={conciliada} />}
-            reembolsos={estrategico ? <ReembolsosDaViagem viagemId={id} casos={reembolsos} /> : null}
-            margemAlteradaPorReembolso={margemAlteradaPorReembolso}
-          />
+          {cab}
+          <ViagemVendidaOperacional v={v} ficha={ficha} caixa={await blocoCaixa(v.filial, v.somenteLeitura)} />
         </div>
       );
     }
+
+    const v = await obterViagemVendida(id);
+    if (!v) notFound();
+    const [regras, contas, cartoes, reembolsos, bloco] = await Promise.all([
+      regrasVigentes(), listarContasBancarias({ ativas: true }), listarCartoesAtivos(),
+      reembolsosDaViagem(id), blocoCaixa(v.filial, v.conciliadaEm !== null),
+    ]);
+    return (
+      <div className="mx-auto max-w-[1240px]">
+        {cab}
+        <ViagemVendidaView
+          v={v}
+          ficha={ficha}
+          podeAgir
+          ehDiretor={usuario.perfil === "diretor"}
+          margem={{ alvoPct: regras.valores.margemAlvoPct, referenciaPct: regras.valores.margemReferenciaPct }}
+          hoje={hojeEmCuiaba()}
+          contasBancarias={contas.map((c) => ({ id: c.id, nome: c.nome }))}
+          cartoes={cartoes}
+          caixa={bloco}
+          reembolsos={<ReembolsosDaViagem viagemId={id} casos={reembolsos} />}
+          margemAlteradaPorReembolso={margemAlteradaDepoisDaConciliacao(v.conciliadaEm, reembolsos)}
+        />
+      </div>
+    );
   }
 
   const [cliente, fornecedores] = await Promise.all([obterCliente(ficha.clienteId), listarFornecedores()]);
@@ -135,7 +142,7 @@ export default async function Pagina({ params }: { params: Promise<{ id: string 
         removidos={removidos}
         fornecedores={fornecedores.map((f) => ({ id: f.id, nome: f.nome, comissaoPct: f.comissaoPct, tarifaFixa: f.tarifaFixa, tipos: f.tipos, cidade: f.cidade }))}
         extras={extras}
-        podeFecharVenda={podeAcessar(usuario.perfil, "/vendas")}
+        podeFecharVenda={podeAcessar(usuario.perfil, "/propostas")}
       />
     </div>
   );

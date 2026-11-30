@@ -16,6 +16,7 @@ import {
   contasDoSnapshot,
   cronogramaRecebimento,
   meioDaForma,
+  primeiroVencimentoProvisorio,
   reprevisarLinhas,
   vencimentoPadraoFornecedor,
 } from "../src/domain/venda";
@@ -108,6 +109,7 @@ async function garantirFornecedor(tx: Transacao, nome: string, modalidade: "net"
 type Fechamento = {
   aceiteEm: string;
   faturaNome: string;
+  aCompletar?: boolean;
   comprovante: string;
   observacao: string;
   /** Entrada em Pix recebida no aceite; o resto vai no cronograma da forma aprovada. */
@@ -133,9 +135,10 @@ async function fechar(tx: Transacao, ctx: Contexto, c: Criado, clienteId: string
   const taxas = alocarTaxasPrevistas(BigInt(resultado.taxa), boletos.map((x) => x.valor));
   const [titular] = await tx`select cpf from pessoas where cliente_id = ${clienteId} and titular and removido_em is null`;
   const [venda] = await tx`
-    insert into vendas (viagem_id, versao_id, aceite_em, forma, parcelas, primeiro_vencimento, total, fatura_nome, fatura_documento, comprovante, observacao, criado_por)
+    insert into vendas (viagem_id, versao_id, aceite_em, forma, parcelas, primeiro_vencimento, total, fatura_nome, fatura_documento, comprovante, observacao, criado_por, conferida_em)
     values (${c.viagemId}, ${c.versaoId}, ${f.aceiteEm}, ${tx.json(forma as never)}, ${forma.parcelas}, ${f.primeiroVencimento}, ${total.toString()},
-            ${f.faturaNome}, ${titular.cpf}, ${f.comprovante}, ${f.observacao}, ${ctx.consultorId})
+            ${f.aCompletar ? null : f.faturaNome}, ${f.aCompletar ? null : titular.cpf}, ${f.comprovante}, ${f.observacao}, ${ctx.consultorId},
+            case when ${f.aCompletar ?? false} then null else now() end)
     returning id`;
 
   const nParcelas = boletos.length + (f.entrada > 0n ? 1 : 0);
@@ -334,7 +337,7 @@ const LINHAS_TEIXEIRA = (inicio: string): Linha[] => [
   ["Taxa", null, "Taxa de roteiro", null, null, null, 250, null, null],
 ];
 
-/** Família Teixeira (RS): vendida há 3 dias, à vista em Pix ainda a receber, embarque daqui a 20 dias. */
+/** Família Teixeira (RS): vendida há 3 dias, pendente de conferência, em Pix e com embarque daqui a 20 dias. */
 async function semearTeixeira(sql: Sql, ctx: Contexto, contaBancariaId: string): Promise<boolean> {
   const hoje = hojeEmCuiaba();
   const inicio = somarDias(hoje, 20);
@@ -354,13 +357,15 @@ async function semearTeixeira(sql: Sql, ctx: Contexto, contaBancariaId: string):
       alteracao: "Primeira versão do roteiro.",
     },
     async (tx, c) => {
+      const aceiteEm = somarDias(hoje, -3);
       await fechar(tx, ctx, c, cli.id, {
-        aceiteEm: somarDias(hoje, -3),
+        aceiteEm,
+        aCompletar: true,
         faturaNome: "Marcelo Teixeira",
         comprovante: "Aceite por WhatsApp.",
         observacao: "À vista em Pix, com vencimento em 5 dias.",
         entrada: 0n,
-        primeiroVencimento: somarDias(hoje, 5),
+        primeiroVencimento: primeiroVencimentoProvisorio(aceiteEm),
         baixarTudo: false,
       }, contaBancariaId);
     },

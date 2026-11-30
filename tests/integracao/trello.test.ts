@@ -26,7 +26,7 @@ const AUTORIZACAO = 'OAuth oauth_consumer_key="chave-falsa", oauth_token="token-
 const CFG = { apiKey: "chave-falsa", token: "token-falso", listaId: "lista-falsa" };
 const ITENS_VENDA = [
   "Criar grupo no WhatsApp",
-  "Encaminhar informações para emissão da fatura",
+  "Encaminhar ao financeiro nome e CPF/CNPJ da fatura",
   "Fazer comparativo de valores de fornecedores",
   "Realizar reserva da hotelaria e do transfer",
   "Abrir pasta no Google Drive",

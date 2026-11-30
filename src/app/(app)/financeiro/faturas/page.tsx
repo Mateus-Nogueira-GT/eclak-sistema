@@ -4,7 +4,7 @@ import { Badge, Card, CardHeader, Eyebrow, PageHeader } from "@/components/ui";
 import { Grade } from "@/components/kit";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { formatarReais } from "@/domain/dinheiro";
-import { ROTULO_SITUACAO_PARCELA, situacaoDaParcela, type SituacaoParcela } from "@/domain/faturas";
+import { ROTULO_BLOQUEIO_FATURA, ROTULO_SITUACAO_PARCELA, situacaoDaParcela, type SituacaoParcela } from "@/domain/faturas";
 import { formatarDocumento } from "@/domain/venda";
 import { listarFaturas, obterFatura, proximoNumeroFatura, vendasParaFaturar, type ParcelaDaFatura } from "@/server/queries/faturas";
 import { dataBr, dataCurta } from "../../viagens/formatos";
@@ -59,13 +59,28 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<P
                 <b className="font-semibold">{v.destino}</b> · <Link href={`/viagens/${v.viagemId}`} className="num text-verde hover:underline">{v.codigoViagem}</Link>
               </span>,
               v.cliente,
-              v.faturaNome,
+              v.faturaNome ?? <span key="n" className="text-cinza">a definir</span>,
               <span key="d" className="num">{dataBr(v.aceiteEm)}</span>,
               `${v.forma}, 1º vencimento ${dataBr(v.primeiroVencimento)}`,
               formatarReais(v.total),
-              <span key="e" className="flex justify-end">
-                <BotaoEmitir vendaId={v.vendaId} />
-              </span>,
+              v.bloqueios.length > 0 ? (
+                // Bloqueada pela regra da fatura (os mesmos motivos que o núcleo recusa): o selo e o caminho para resolver.
+                <span key="e" className="flex flex-col items-end gap-1.5">
+                  {v.bloqueios.map((b) => (
+                    <Badge key={b.motivo} tom="ouro">
+                      {ROTULO_BLOQUEIO_FATURA[b.motivo]}
+                      {b.detalhe ? `: ${b.detalhe}` : ""}
+                    </Badge>
+                  ))}
+                  <Link href={`/viagens/${v.viagemId}`} className="text-[13px] font-semibold text-verde hover:underline">
+                    Abrir a viagem
+                  </Link>
+                </span>
+              ) : (
+                <span key="e" className="flex justify-end">
+                  <BotaoEmitir vendaId={v.vendaId} />
+                </span>
+              ),
             ])}
           />
         )}

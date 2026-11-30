@@ -7,13 +7,13 @@ import type { Perfil } from "./perfis";
 export const SETORES = ["Gestão", "Financeiro", "Comercial", "Operacional", "Geral"] as const;
 export type Setor = (typeof SETORES)[number];
 
-/** Spec §8.2. */
+/** Spec §8.2. O operacional recebe o Comercial como o consultor (etapa 2 dos ajustes, C12). */
 export const SETORES_DO_PERFIL: Record<Perfil, Setor[]> = {
   diretor: ["Gestão", "Financeiro", "Comercial", "Operacional", "Geral"],
   fin_estrategico: ["Gestão", "Financeiro", "Geral"],
   fin_operacional: ["Financeiro", "Geral"],
   consultor: ["Comercial", "Operacional", "Geral"],
-  operacional: ["Operacional", "Geral"],
+  operacional: ["Comercial", "Operacional", "Geral"],
 };
 
 export function recebe(perfil: Perfil, setor: Setor): boolean {
@@ -22,7 +22,7 @@ export function recebe(perfil: Perfil, setor: Setor): boolean {
 
 /** Os sete avisos da Visão geral. */
 export type TipoAvisoPainel = Aviso["tipo"];
-/** Os oito avisos que só a central mostra (spec §8.3). */
+/** Os avisos que só a central mostra (spec 5b §8.3 e, da etapa 2 dos ajustes, `venda_a_completar`). */
 export const TIPOS_AVISO_CENTRAL = [
   "tarefa_vencida",
   "daily_a_gerar",
@@ -32,6 +32,7 @@ export const TIPOS_AVISO_CENTRAL = [
   "reembolso_pedir",
   "reembolso_fornecedor",
   "reembolso_cliente",
+  "venda_a_completar",
 ] as const;
 export type TipoAvisoCentral = (typeof TIPOS_AVISO_CENTRAL)[number];
 export type TipoAviso = TipoAvisoPainel | TipoAvisoCentral;
@@ -47,7 +48,7 @@ export const PASSO_AVISO: Record<Aviso["tipo"], string> = {
   aprovacao: "Aprovar ou devolver os pedidos",
 };
 
-/** Próximo passo dos oito avisos novos (spec §8.3). */
+/** Próximo passo dos avisos só da central (spec §8.3). */
 export const PASSO_AVISO_CENTRAL: Record<TipoAvisoCentral, string> = {
   tarefa_vencida: "Abrir as tarefas da viagem",
   daily_a_gerar: "Gerar o daily",
@@ -57,6 +58,7 @@ export const PASSO_AVISO_CENTRAL: Record<TipoAvisoCentral, string> = {
   reembolso_pedir: "Pedir o reembolso ao fornecedor",
   reembolso_fornecedor: "Cobrar o fornecedor",
   reembolso_cliente: "Reembolsar o cliente",
+  venda_a_completar: "Conferir vencimentos e dados da fatura",
 };
 
 /** Setor de cada tipo (spec §8.3): o que cita valor estratégico só em Gestão e Financeiro. */
@@ -72,6 +74,7 @@ export const SETOR_DO_TIPO: Record<TipoAviso, Setor> = {
   reembolso_pedir: "Financeiro",
   reembolso_fornecedor: "Financeiro",
   reembolso_cliente: "Financeiro",
+  venda_a_completar: "Financeiro",
   aniversario: "Comercial",
   tarefa_vencida: "Operacional",
   daily_a_gerar: "Operacional",

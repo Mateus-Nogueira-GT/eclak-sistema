@@ -21,12 +21,14 @@ export const MSG_AGUARDANDO_DIRETOR =
   "Orçamento aguardando aprovação do Diretor";
 export const MSG_PARCELAS = "Número de parcelas inválido";
 export const MSG_ACEITE = "Informe a data do aceite";
-export const MSG_PRIMEIRO_VENCIMENTO = "Informe o primeiro vencimento";
+export const MSG_VENCIMENTO = "Informe o vencimento";
 export const MSG_FATURA_NOME = "Informe o nome da fatura";
 export const MSG_DOCUMENTO = "CPF ou CNPJ inválido";
 export const MSG_PEDIDO_CLIENTE = "Escreva o pedido do cliente";
 export const MSG_VENCIMENTO_ANTES_DO_ACEITE =
-  "O primeiro vencimento não pode ser antes do aceite";
+  "O vencimento não pode ser antes do aceite";
+export const MSG_ORDEM_VENCIMENTOS = "Os vencimentos têm de seguir a ordem das parcelas";
+export const MSG_PARCELAS_MUDARAM = "As parcelas mudaram: recarregue a página";
 export const MSG_ACEITE_FUTURO = "Data do aceite no futuro";
 export const MSG_FORNECEDOR_CARTAO = "Escolha o fornecedor que recebeu no cartão";
 export const ALTERACAO_NOVA_FORMA =
@@ -46,51 +48,55 @@ export const obrigatorio = (msg: string, max: number) =>
 export const data = (msg: string) =>
   z.string({ error: msg }).trim().min(1, msg).refine(dataReal, "Data inválida");
 
-/**
- * Fechamento da venda. A forma é conferida com a aprovada na action (tipo, antecipação e parcelas); aqui só a
- * estrutura (até 10x). `parcelas` = número de parcelas a receber, igual às da forma. O aceite não pode ser
- * depois de `hoje` (Cuiabá) e o primeiro vencimento não pode ser antes do aceite.
- */
+export const MSG_DADOS_INVALIDOS = "Dados inválidos: recarregue a página e tente de novo";
+
+/** Chave desconhecida vem de formulário desatualizado: mensagem em pt-BR no lugar da padrão do Zod. */
+const chaveDesconhecida = {
+  error: (i: { code: string }) => (i.code === "unrecognized_keys" ? MSG_DADOS_INVALIDOS : undefined),
+};
+
+/** A forma e o parcelamento precisam coincidir com a versão aprovada. O aceite pertence ao calendário de Cuiabá. */
 export function fechamentoSchema(hoje: string = hojeEmCuiaba()) {
-  return z
-    .strictObject({
-      aceiteEm: data(MSG_ACEITE).refine((v) => v <= hoje, MSG_ACEITE_FUTURO),
-      forma: formaSchema(10),
-      parcelas: z
-        .number({ error: MSG_PARCELAS })
-        .int(MSG_PARCELAS)
-        .min(1, MSG_PARCELAS)
-        .max(10, MSG_PARCELAS),
-      primeiroVencimento: data(MSG_PRIMEIRO_VENCIMENTO),
-      faturaNome: obrigatorio(MSG_FATURA_NOME, 200),
-      /** Aceita a pontuação de CPF/CNPJ (".", "-", "/") e espaços; grava só os dígitos. Outro caractere invalida. */
-      faturaDocumento: z
-        .string({ error: MSG_DOCUMENTO })
-        .refine((v) => /^[\d.\-/\s]*$/.test(v), MSG_DOCUMENTO)
-        .transform((v) => v.replace(/[.\-/\s]/g, ""))
-        .refine(documentoValido, MSG_DOCUMENTO),
-      comprovante: texto(4000),
-      observacao: texto(4000),
-      /**
-       * Cartão direto no fornecedor: quem recebeu no cartão (exigido na action, entre os fornecedores com conta
-       * na viagem; ignorado nas outras formas). Select vazio chega como "".
-       */
-      fornecedorCartaoId: z.preprocess(
-        (v) => (v === "" || v === null ? undefined : v),
-        z.string({ error: MSG_FORNECEDOR_CARTAO }).uuid(MSG_FORNECEDOR_CARTAO).optional(),
-      ),
-    })
-    .superRefine((v, ctx) => {
-      if (v.primeiroVencimento < v.aceiteEm)
-        ctx.addIssue({
-          code: "custom",
-          message: MSG_VENCIMENTO_ANTES_DO_ACEITE,
-          path: ["primeiroVencimento"],
-        });
-    });
+  return z.strictObject({
+    aceiteEm: data(MSG_ACEITE).refine((v) => v <= hoje, MSG_ACEITE_FUTURO),
+    forma: formaSchema(10),
+    comprovante: texto(4000),
+    observacao: texto(4000),
+  }, chaveDesconhecida);
 }
 
-export type FechamentoValidado = z.output<ReturnType<typeof fechamentoSchema>>;
+/** A action verifica o conjunto e a ordem das parcelas contra o banco sob a trava. */
+export function dadosDaConferenciaSchema(aceiteEm: string) {
+  const parcela = z.strictObject({
+    id: z.uuid(MSG_PARCELAS_MUDARAM).transform((id) => id.toLowerCase()),
+    vencimento: data(MSG_VENCIMENTO).refine((v) => v >= aceiteEm, MSG_VENCIMENTO_ANTES_DO_ACEITE),
+  }, chaveDesconhecida);
+  return z.strictObject({
+    parcelas: z.array(parcela).max(10, MSG_PARCELAS_MUDARAM),
+    faturaNome: obrigatorio(MSG_FATURA_NOME, 200),
+    /** Aceita pontuação de CPF/CNPJ e espaços. Grava só os dígitos. */
+    faturaDocumento: z
+      .string({ error: MSG_DOCUMENTO })
+      .refine((v) => /^[\d.\-/\s]*$/.test(v), MSG_DOCUMENTO)
+      .transform((v) => v.replace(/[.\-/\s]/g, ""))
+      .refine(documentoValido, MSG_DOCUMENTO),
+    fornecedorCartaoId: z.preprocess(
+      (v) => (v === "" || v === null ? undefined : v),
+      z.uuid(MSG_FORNECEDOR_CARTAO).transform((id) => id.toLowerCase()).optional(),
+    ),
+  }, chaveDesconhecida);
+}
+
+/**
+ * Mesmo schema da action de conferência (fonte única). Aceita lista vazia: sem parcela aberta
+ * não há vencimento a conferir. Conjunto e ordem das parcelas são conferidos contra o banco
+ * (`vencimentosEmOrdem` só entre as abertas).
+ */
+export const completarVendaSchema = dadosDaConferenciaSchema;
+
+export function vencimentosEmOrdem(vencimentos: readonly string[]): boolean {
+  return vencimentos.every((vencimento, indice) => indice === 0 || vencimento >= vencimentos[indice - 1]);
+}
 
 /** Nova forma acordada com o cliente: forma pelos Parâmetros da versão aprovada e nota opcional. */
 export function novaFormaSchema(parcelamentoMaximo: number) {

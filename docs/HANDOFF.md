@@ -33,6 +33,7 @@ Os PRs #1 a #6 foram mergeados em `main` em ordem (merge commit, branches mantid
 | 6c Integrações (Trello, Drive, IA, agendador do daily) | `claude/fatia-6c-integracoes` | [#10](https://github.com/Mateus-Nogueira-GT/eclak-sistema/pull/10) (em `main` pelo #11, 24/11/2026) |
 | 5b Estoque, Caixa de experiência, Reembolsos e Avisos | `claude/fatia-5b` (parte de `main` em `b7b7b0f`, depois do #17) | PR a abrir com `--base main`; sem merge |
 | Etapa 1 — Ajustes de tela (call de 27/11/2026) | `claude/ajustes-1-telas` (parte de `claude/ajustes-call-2711`, 29/11/2026) | PR a abrir; sem migração; sem merge |
+| Ajustes da call, Etapa 2 (Acesso financeiro e venda dividida) | `claude/ajustes-2-acesso-financeiro-venda` (parte de `75ff256`, em `claude/ajustes-call-2711`) | merge local em `main` depois da etapa 1 (29/11/2026); sem push |
 
 **Integração da 5a com a 4b (feita em 23/11/2026).** A 5a foi construída sobre `main` sem a 4b, e as duas fatias criaram migrações com os mesmos números. Em vez de renomear, as migrações da 5a foram apagadas num commit, `main` (com a 4b) foi mergeada na branch da 5a e as migrações foram **regeneradas** depois das da 4b (0035_operacao e 0036_operacao_rls), com o SQL custom de RLS, índices parciais e CHECKs colado sem mudança. Motivo: o `drizzle-kit migrate` registra no banco só o `created_at` da última migração aplicada e **pula as entradas do journal mais antigas que ela**, então uma migração renumerada mas com data antiga nunca rodaria num banco que já tem a 4b. Quem tinha banco local da 5a antiga precisa de `npx supabase db reset && npm run db:migrate`.
 
@@ -132,7 +133,23 @@ tests/domain, tests/integracao (integração roda contra Supabase local e TRUNCA
 - Integrações (6c): segredos só em `process.env` (nunca em código, banco, log, auditoria ou tela; a tela mostra só os **nomes** das variáveis que faltam); nenhuma chamada externa dentro de `db.transaction` nem sob `travarViagem` (enfileirar sim, na transação do evento); só enfileirar com a integração configurada no momento do evento; ação do sistema (cron) audita com `usuarioId: null`; nenhum teste, seed ou verificação chama serviço real.
 
 ### Perfis e acesso
-`diretor`, `consultor`, `operacional`, `fin_operacional`, `fin_estrategico`. Mapa de rotas em `src/domain/perfis.ts` (`ROTAS_POR_PERFIL`, `podeAcessar`). **Camada estratégica** (custo, margem, compensação, imposto, rateio, ponte): só diretor e os dois financeiros (`veCamadaEstrategica`), **montada só para esses perfis no servidor** (nunca calcular e esconder). Aprovar precificação: só diretor. Baixas e conciliação: diretor e financeiros. Fechar venda: consultor, operacional, diretor. Clientes e fornecedores: todos.
+`diretor`, `consultor`, `operacional`, `fin_operacional`, `fin_estrategico`. Mapa de rotas em `src/domain/perfis.ts` (`ROTAS_POR_PERFIL`, `podeAcessar`). **Camada estratégica** (custo, margem, compensação, imposto, rateio, ponte): só diretor e os dois financeiros (`veCamadaEstrategica`), **montada só para esses perfis no servidor** (nunca calcular e esconder). Aprovar precificação: só diretor. Baixas e conciliação: diretor e financeiros. Fechar venda (registrar o aceite): os cinco perfis. Completar e conferir a venda: diretor e financeiros. Consultor e operacional não recebem nenhum dado financeiro (parcelas, contas, comissões, situação de pagamento, margem, nome e documento da fatura); a viagem vendida deles é montada por `obterVendaOperacional`. Clientes e fornecedores: todos.
+
+Matriz de acesso (Etapa 2 dos ajustes, spec `docs/superpowers/specs/2026-11-29-ajustes-2-acesso-financeiro-venda-design.md` §6.9):
+
+| O quê | Diretor | Fin. estratégico | Fin. operacional | Consultor | Operacional |
+|---|---|---|---|---|---|
+| `/propostas`: registrar aceite, nova forma, ajustes do cliente | sim | sim | sim | sim | sim |
+| Viagem vendida: Entradas, Saídas, Conciliação, resumo de valores | sim | sim | sim | não | não |
+| Viagem vendida: cartão "Venda" (aceite, forma, preço da proposta, situação da conferência) | (vê a visão completa) | (idem) | (idem) | sim | sim |
+| Completar e conferir a venda; desfazer conferência | sim | sim | sim | não | não |
+| Aviso "Venda a completar" | sim | sim | sim | não | não |
+| Avisos do setor Comercial (aniversário; da etapa 3, pré-cadastro e dados para faturar) | sim | não | não | sim | sim |
+| Status Recebendo e Conciliada | sim | sim | sim | não (vê "Concluída") | não (vê "Concluída") |
+| Margem, custo, imposto, rateio, ponte (camada estratégica) | sim | sim | sim | não | não |
+| Baixas, conciliação, faturas, lançamentos, relatórios | sim | sim | sim | não | não |
+| Preço de apresentação e proposta | sim | sim | sim | sim | sim |
+| Caixa de experiência (sem valores para consultor e operacional) | sim | sim | sim | sim | sim |
 
 **Tela inicial por perfil (29/11/2026, Etapa 1).** É o primeiro item de cada lista em `ROTAS_POR_PERFIL`, usado pela raiz `/` e pelo logo. Consultor e operacional: `/viagens`. Financeiro operacional: `/financeiro/lancamentos`. Diretor e financeiro estratégico: `/visao-geral` (sem mudança). Viagens saiu de "Operação" e ficou só em "Comercial"; por isso `/viagens/<id>/tarefas`, `/roteiro` e `/dailies` acendem "Comercial" no menu de cima. O acesso das rotas não mudou.
 
@@ -258,6 +275,58 @@ Rulings da tarefa do agendador (Task 7):
   - **R4.** A busca sem acento do navegador é `normalizarBusca`.
   - **Ruling do T8:** o teste `vendas.test.ts` (aéreo) manteve um fornecedor líquido "Aérea Teste" para preservar os números financeiros; a recusa do aéreo sem fornecedor é testada em `aprovacoes.test.ts`.
 - **Pendências menores (não bloqueiam):** o painel de erro do seletor pode ficar velho depois de cancelar e reabrir; o sufixo da margem usa `margemDaVersao`, não `daVersao`; o detalhamento na visão da versão usa o cálculo atual; o destaque do Simulador (índice 2) cai na Compensação, como antes; o helper `cotacao` está repetido em 4 testes; a comparação tem `try/catch` silencioso nos menores; `<dd>` vazio quando não há desconto; o filtro compacto remove "ecl" em qualquer posição.
+
+**Etapa 2 — Acesso financeiro e venda dividida** (ajustes da call de 27/11/2026; branch `claude/ajustes-2-acesso-financeiro-venda`, a partir de `75ff256`; merge local em `main` depois da etapa 1, sem push). Desenho `docs/superpowers/specs/2026-11-29-ajustes-2-acesso-financeiro-venda-design.md` (o §4 é o inventário dos 30 pontos), plano `docs/superpowers/plans/2026-11-29-ajustes-2-acesso-financeiro-venda.md`. Migrações 0064 e 0065:
+- **0064_vendas_conferencia:** `vendas.fatura_nome` e `fatura_documento` passam a aceitar nulo; entram `conferida_em` (nula = a completar) e `conferida_por` (FK `usuarios`, `on delete restrict`), os CHECKs `vendas_conferida_completa` (conferida tem nome e documento) e `vendas_conferida_por`, e o índice parcial `vendas_a_completar_idx`. Dados: as vendas que já existiam ficam conferidas (`conferida_em = criado_em`, sem `conferida_por`; a tela mostra "Conferida no registro").
+- **0065_view_venda_a_completar:** nova versão da view `lancamentos_financeiros` (cópia da 0054): no ramo da parcela, `pessoa` = `coalesce(fatura_nome, grupo do cliente)` e a coluna nova `venda_a_completar` no fim (falsa nos outros ramos).
+- **Acesso:** `/vendas` sai de todos os perfis e o aceite vai para `/propostas` (os cinco perfis, menu "Propostas" no Comercial). `listarPropostas` exige `PERFIS_VENDA` (agora os cinco, em `src/domain/perfis.ts`) e não devolve mais parcelas, titular nem fornecedores. `obterViagemVendida` passa a `PERFIS_FINANCEIRO`. Consultor e operacional recebem a viagem vendida por `obterVendaOperacional` (tipo fechado, sem valor além do preço da proposta) e o componente `ViagemVendidaOperacional` (cartão "Venda" com aceite, forma, preço e situação da conferência; sem Entradas, Saídas e Conciliação). Status "Recebendo" e "Conciliada" viram "Concluída" para quem não tem a camada estratégica (`statusOperacionalDaViagem`). O chat (`resumo_da_viagem`) dá ao comercial só `venda: { aceiteEm, forma, conferidaPeloFinanceiro }`. A caixa de experiência do comercial recebe só `somenteLeitura` ("Sem caixa de experiência."), e as três actions da caixa omitem a razão da recusa por conciliação para eles.
+- **Venda dividida:** `fecharVenda` (os cinco perfis) grava aceite, forma, comprovante e observação; a venda nasce a completar, com nome, documento e fornecedor do cartão nulos e o primeiro vencimento provisório = aceite + 7 dias (`DIAS_VENCIMENTO_PROVISORIO`), mensais depois; tarefas, Trello, Drive, contas e comissões saem na hora, como antes. O financeiro confere no bloco "Venda a completar" da ficha (`completarVenda`: vencimentos das parcelas em aberto, nome e documento da fatura e, no cartão direto, o fornecedor; meio, forma e valores ficam os aprovados) e pode `desfazerConferencia` enquanto não há fatura. As duas actions usam `PERFIS_FINANCEIRO` e a trava da viagem.
+- **Aviso e lista:** aviso `venda_a_completar` (setor Financeiro, um por venda, não dispensável, antes dos avisos financeiros na central); o aviso de parcela vencida ignora as parcelas de venda a completar; a lista única e o fluxo de caixa mostram essas parcelas nas datas provisórias, com o selo ouro "Venda a completar". O operacional passa a receber o setor Comercial (aniversário).
+- **Fatura:** a fila mostra o selo ouro no lugar de "Emitir fatura" e "a definir" no nome; `emitirFaturaNa` e `reemitirFaturaNa` recusam pela regra antes do contador.
+- **Seed:** a venda da Família Teixeira nasce a completar (Pix, vencimento provisório), para a tela, o aviso e o bloqueio aparecerem no seed local.
+
+Contratos para as próximas etapas:
+- **Regra da fatura (§6.8, dona: esta etapa):** `src/domain/faturas.ts` tem `MotivoBloqueioFatura` (hoje só `venda_a_completar`), `BloqueioFatura`, `ROTULO_BLOQUEIO_FATURA`, `MSG_BLOQUEIO_FATURA`, `mensagemDoBloqueio`, `SituacaoParaFaturar`, `motivosParaNaoFaturar` e `podeFaturar`. O único caminho de leitura é `motivosDasVendas(leitor, vendaIds)` em `src/server/financeiro/faturas.ts`, usado pela fila (`vendasParaFaturar`, que entrega `bloqueios`, `faturaNome` e `clienteId`) e pelos dois núcleos depois de `travarViagem`. Venda ausente no mapa = recusa ("Venda não encontrada").
+  - **Etapa 3 (M2):** acrescenta `dados_para_faturar` (uma linha em cada mapa), o campo `faltas` e a leitura do titular e dos passageiros dentro de `motivosDasVendas`; pode ler as pessoas `for share` sempre (em autocommit a trava não prende nada). Não mexe nos núcleos.
+  - **Etapa 4:** acrescenta `negociacao_a_conferir` e `negociacaoAConferir`. A V2 depois da venda não devolve a venda para "a completar" (C2).
+  - **Etapa 5:** dona da tela da fila; lê `bloqueios` de `vendasParaFaturar` sem recalcular a regra; cria a correção de nome e documento (M4) e troca "fatura" por "fatura ativa" nas recusas (`desfazerConferencia` e `faturaEmitida`).
+- **Schema da conferência:** o de referência é `dadosDaConferenciaSchema` (`src/domain/venda-entrada.ts`), o mesmo que a action usa; `completarVendaSchema` é só um alias dele. Aceita a lista de parcelas vazia (sem parcela aberta); o conjunto das parcelas e a ordem dos vencimentos (só entre as abertas, `vencimentosEmOrdem`) a action confere contra o banco. Chave desconhecida volta com "Dados inválidos: recarregue a página e tente de novo".
+- **View (§5.2):** toda versão futura de `lancamentos_financeiros` (a da etapa 5 inclusive) parte da 0065 e mantém `cliente_grupo`, o `coalesce` de `pessoa` e a coluna `venda_a_completar` no fim.
+
+Merge com a etapa 1 (feito em `main`, 29/11/2026): conflitos resolvidos em `perfis.ts` (ordem da etapa 1 com `/propostas`), na lista de Viagens (grupos da etapa 1 com o mapa de tons da etapa 2), em `queries/viagens.ts` e nos testes. O filtro "Incluir concluídas" da etapa 1 escondia só as conciliadas: entre as viagens já terminadas, que o comercial vê todas como "Concluída", sumiriam só as conciliadas, e a lista revelaria a conciliação. Para consultor e operacional ele esconde agora exatamente o que eles veem como "Concluída" (conciliada ou já terminada); a gestão segue com a regra da etapa 1 (teste em `viagens.test.ts`). A conciliada antes do fim também sai da lista do comercial, o mesmo caso do M1.
+
+Para o merge (revisão final, I1):
+- Fazer o merge desta etapa depois da etapa 1, rebaseada em cima dela.
+- As migrações 0064 e 0065 colidem em número com as da etapa 3 (`0064_furry_lyja`); a etapa 3 renumera e regenera as dela (journal e snapshots) depois deste merge.
+- Conflitos em `src/domain/perfis.ts` e `src/components/shell.tsx`: manter `/propostas` no lugar de `/vendas` em todos os perfis, na ordem da etapa 1.
+- Conflitos em `src/app/(app)/viagens/[id]/page.tsx` e `src/server/queries/viagens.ts`: manter a bifurcação por perfil (`obterVendaOperacional` para consultor e operacional) e `statusOperacionalDaViagem`.
+- Depois do merge, rodar de novo `tests/domain/perfis.test.ts`, `tests/integracao/{financeiro-viagem,inventario-acesso,chat}.test.ts` e o smoke HTML/RSC autenticado.
+
+Rulings da execução (registrados no ledger da etapa):
+- Sem parcela aberta (Pix integral recebido antes da conferência), `completarVenda` aceita a lista vazia e preserva os vencimentos, para a venda não ficar sem caminho para faturar (custo de trocar: aceitar o bloqueio ou impedir a baixa integral antes da conferência).
+- As três actions da caixa de experiência devolvem ao consultor e ao operacional uma mensagem genérica na recusa por conciliação; os financeiros continuam com a mensagem de conciliada (custo: uma condição).
+- No ramo financeiro da ficha, viagem `vendida` sem linha em `vendas` dá `notFound()` (estado inexistente; custo: nenhum).
+- `motivosDasVendas` omite a venda que não existe e os núcleos tratam a ausência como "Venda não encontrada" (nunca liberar por ausência).
+- O aviso `venda_a_completar` ignora viagens excluídas e ordena por aceite, criação e id.
+- Validação local: com o Kong local parado, um encaminhador em loopback (`.superpowers/.../api-local.py`, porta 55439) serviu Auth, PostgREST e Storage; com o Kong de volta, a worktree voltou para a 54321.
+
+Para o Mateus conferir (spec §7; os itens com custo de trocar estão lá):
+- **Pergunta em aberto:** o vencimento provisório de 7 dias depois do aceite serve, ou o Augusto prefere outro padrão (o dia do aceite, o dia 10 do mês seguinte)? Muda uma constante e os testes de data.
+- C3: a conferência ajusta só vencimentos e dados da fatura; trocar a forma continua sendo `pedirNovaForma`, que vai ao Diretor (estreita a D1, que falava também em meio).
+- C4: os financeiros também registram o aceite.
+- C13: quem vê a caixa só leitura consegue deduzir que a viagem está conciliada (aceito: não revela valor).
+- 14: "Recebendo" e "Conciliada" viram "Concluída" para o comercial.
+- 15: o comercial vê o preço da proposta e a forma na viagem vendida.
+- 17 e 18: baixa antes da conferência continua permitida; conciliar exige venda conferida.
+- 19: o texto da tarefa automática passou a "Encaminhar ao financeiro nome e CPF/CNPJ da fatura" (só nas tarefas novas; a chave `venda.fatura` não mudou).
+- 21: as parcelas a completar ficam fora só do aviso de parcela vencida; a lista e o fluxo de caixa as contam, e o link do aviso pode abrir mais linhas do que a contagem.
+- 22: "Desfazer conferência" volta a venda inteira para "a completar" (selo e aviso voltam).
+- M1 (revisão final): viagem conciliada aparece como "Concluída" para o comercial mesmo antes do fim da viagem (é o §6.5 ao pé da letra). Alternativa: derivar o status operacional só das datas, ignorando a conciliação.
+- M4: a ordem dos vencimentos é conferida só entre as parcelas em aberto (as recebidas ficam como estão); decidir se as não abertas entram na checagem.
+- M8: o aviso de caixa a montar some quando a viagem é conciliada, e dá para deduzir a conciliação (mesma classe da C13, herdada da 5b).
+- Recomendação: rodar a 0064 numa cópia da produção antes do deploy (a suíte não exercita o upgrade com dados reais).
+
+Testes: lint e typecheck limpos; domínio 667 (36 arquivos); integração completa sob a trava, com `rls.test.ts`, 879/879 em 54 arquivos (rodada com `--testTimeout=60000 --hookTimeout=60000`: com o tempo padrão de 5 s e a máquina sobrecarregada por outros projetos, alguns testes estouraram o tempo); `npm run build` ok. Cada um dos 30 pontos do inventário §4 tem teste de recusa ou de projeção (`tests/integracao/inventario-acesso.test.ts` cobre tarefas, roteiros, dailies, cabeçalho, busca por código, proposta, precificação e fornecedores como consultor e operacional, e as actions de lançamentos recusadas pelos dois), ou verificação do HTML autenticado: com o seed, em 1440 e 390, consultor e operacional não recebem no HTML nem no payload RSC da viagem vendida e de `/propostas` nenhum valor de parcela, CPF do titular, "Recebido", "A receber", "fatura em nome", "conciliada" ou chave financeira (a única exceção é por desenho: o cartão "Venda" mostra a observação que o comercial escreveu no aceite, e na Ribeiro do seed ela cita a entrada de R$ 25.000,00; a observação é texto livre do comercial e pode trazer valores); o fin_operacional vê o aviso, o selo na fila e na lista, confere a Teixeira e o aviso some e "Emitir fatura" aparece.
 
 ## 6. Decisões tomadas (todas)
 

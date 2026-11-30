@@ -114,7 +114,7 @@ const semId = (x: Record<string, unknown>) => Object.fromEntries(Object.entries(
 function revalidar(viagemId: string) {
   revalidatePath("/viagens");
   revalidatePath(`/viagens/${viagemId}`);
-  revalidatePath("/vendas");
+  revalidatePath("/propostas");
   revalidatePath("/financeiro", "layout");
   revalidatePath("/visao-geral");
 }
@@ -685,6 +685,9 @@ export async function conciliar(viagemId: string): Promise<Ok | Falha> {
           .from(caixasExperiencia)
           .where(and(eq(caixasExperiencia.viagemId, v.id), eq(caixasExperiencia.situacao, "rascunho")));
         if (rascunho) return falha(MSG_CAIXA_EM_RASCUNHO);
+        const [aCompletar] = await tx.select({ id: vendas.id }).from(vendas)
+          .where(and(eq(vendas.viagemId, v.id), isNull(vendas.conferidaEm)));
+        if (aCompletar) return falha("Complete a venda antes de conciliar");
         const abertos = await emAberto(tx, v.id);
         if (abertos.length > 0) return falha(msgEmAberto(abertos));
         const depois = { conciliadaEm: new Date() };

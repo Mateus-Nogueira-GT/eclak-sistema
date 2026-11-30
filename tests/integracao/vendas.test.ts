@@ -10,6 +10,7 @@ import {
   auditoria,
   comissoes,
   contasPagar,
+  lancamentosFinanceiros,
   pagamentosFornecedor,
   parcelasReceber,
   vendas,
@@ -37,7 +38,6 @@ const souza: ClienteEntrada = {
   acompanhantes: [{ nome: "Júlia Souza", parentesco: "Esposa" }],
 };
 
-const SEM_PERMISSAO = { ok: false, erro: "Sem permissão" };
 const VENDIDA = { ok: false, erro: "Viagem vendida: ajustes de valor vão em Contas a pagar" };
 const JA_VENDIDA = { ok: false, erro: "Esta viagem já foi vendida" };
 const BOLETO4: FormaPagamento = { tipo: "boleto", parcelas: 4 };
@@ -45,10 +45,6 @@ const BOLETO4: FormaPagamento = { tipo: "boleto", parcelas: 4 };
 const fechamento: FechamentoEntrada = {
   aceiteEm: "2026-11-20",
   forma: BOLETO4,
-  parcelas: 4,
-  primeiroVencimento: "2026-12-10",
-  faturaNome: "Marcos Souza",
-  faturaDocumento: "529.982.247-25",
   comprovante: "Aceite pelo WhatsApp em 20/11/2026",
   observacao: "Emitir fatura em nome do titular",
 };
@@ -203,10 +199,13 @@ describe("fecharVenda", () => {
       aceiteEm: "2026-11-20",
       forma: BOLETO4,
       parcelas: 4,
-      primeiroVencimento: "2026-12-10",
+      primeiroVencimento: "2026-11-27",
       total,
-      faturaNome: "Marcos Souza",
-      faturaDocumento: "52998224725",
+      faturaNome: null,
+      faturaDocumento: null,
+      fornecedorCartaoId: null,
+      conferidaEm: null,
+      conferidaPor: null,
       comprovante: "Aceite pelo WhatsApp em 20/11/2026",
       observacao: "Emitir fatura em nome do titular",
       criadoPor: u.id,
@@ -214,10 +213,10 @@ describe("fecharVenda", () => {
 
     const ps = await db.select().from(parcelasReceber).where(eq(parcelasReceber.vendaId, venda.id)).orderBy(asc(parcelasReceber.numero));
     expect(ps.map((p) => [p.numero, p.totalParcelas, p.vencimento, p.meio, p.status])).toEqual([
-      [1, 4, "2026-12-10", "boleto", "a_receber"],
-      [2, 4, "2027-01-10", "boleto", "a_receber"],
-      [3, 4, "2027-02-10", "boleto", "a_receber"],
-      [4, 4, "2027-03-10", "boleto", "a_receber"],
+      [1, 4, "2026-11-27", "boleto", "a_receber"],
+      [2, 4, "2026-12-27", "boleto", "a_receber"],
+      [3, 4, "2027-01-27", "boleto", "a_receber"],
+      [4, 4, "2027-02-27", "boleto", "a_receber"],
     ]);
     expect(ps.reduce((a, p) => a + p.valor, 0n)).toBe(total);
     expect(ps[0].valor).toBe(total / 4n);
@@ -312,62 +311,53 @@ describe("fecharVenda", () => {
     await nadaGravado(viagemId);
   });
 
-  it("forma diferente da aprovada recusada; validações; perfis", async () => {
-    const { u, d, viagemId } = await aprovada();
+  it("recusa forma diferente da aprovada, aceite inválido e o payload antigo dos dois perfis comerciais", async () => {
+    const { u, viagemId } = await aprovada();
     const f = (x: Partial<FechamentoEntrada>) => comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, ...x }));
     const DIF = { ok: false, erro: "A forma acordada é diferente da aprovada. Envie a nova forma para o Diretor." };
     expect(await f({ forma: { tipo: "credito", parcelas: 4 } })).toEqual(DIF);
-    expect(await f({ forma: { tipo: "boleto", parcelas: 3 }, parcelas: 3 })).toEqual(DIF);
-    expect(await f({ parcelas: 3 })).toEqual(DIF);
+    expect(await f({ forma: { tipo: "boleto", parcelas: 3 } })).toEqual(DIF);
     expect(await f({ aceiteEm: "" })).toMatchObject({ ok: false, erro: "Informe a data do aceite" });
-    expect(await f({ primeiroVencimento: "" })).toMatchObject({ ok: false, erro: "Informe o primeiro vencimento" });
-    expect(await f({ faturaNome: " " })).toMatchObject({ ok: false, erro: "Informe o nome da fatura" });
-    expect(await f({ faturaDocumento: "111.111.111-11" })).toMatchObject({ ok: false, erro: "CPF ou CNPJ inválido" });
-    expect(await f({ parcelas: 0 })).toMatchObject({ ok: false, erro: "Número de parcelas inválido" });
-    expect(await f({ aceiteEm: "2999-01-01", primeiroVencimento: "2999-02-01" })).toMatchObject({ ok: false, erro: "Data do aceite no futuro" });
-    expect(await f({ primeiroVencimento: "2026-11-19" })).toMatchObject({ ok: false, erro: "O primeiro vencimento não pode ser antes do aceite" });
+    expect(await f({ aceiteEm: "2999-01-01" })).toMatchObject({ ok: false, erro: "Data do aceite no futuro" });
     expect(await comSessao(u.id, () => fecharVenda("x", fechamento))).toEqual({ ok: false, erro: "Orçamento não encontrado" });
-    await nadaGravado(viagemId);
-
-    const fin = await criarUsuarioTeste("fin_operacional");
-    expect(await comSessao(fin.id, () => fecharVenda(viagemId, fechamento))).toEqual(SEM_PERMISSAO);
-    expect(await comSessao(fin.id, () => pedirNovaForma(viagemId, { forma: { tipo: "pix", parcelas: 1 } }))).toEqual(SEM_PERMISSAO);
-    expect(await comSessao(fin.id, () => registrarAjustesCliente(viagemId, "Trocar hotel"))).toEqual(SEM_PERMISSAO);
-    await nadaGravado(viagemId);
-    expect((await viagem(viagemId)).status).toBe("aprovado");
-
-    // operacional e diretor fecham
     const op = await criarUsuarioTeste("operacional");
-    expect(await comSessao(op.id, () => fecharVenda(viagemId, fechamento))).toMatchObject({ ok: true });
-    expect(await comSessao(d.id, () => fecharVenda(viagemId, fechamento))).toEqual(JA_VENDIDA);
+    const chavesAntigas = {
+      parcelas: 4, primeiroVencimento: "2026-12-10", faturaNome: "Marcos Souza",
+      faturaDocumento: "52998224725", fornecedorCartaoId: "5b0d4a52-6a28-4f6f-8b0e-2f1c7d9f3a11",
+    };
+    for (const usuarioId of [u.id, op.id]) {
+      for (const [chave, valor] of Object.entries(chavesAntigas)) {
+        const entrada = { ...fechamento, [chave]: valor } as unknown as FechamentoEntrada;
+        expect([chave, await comSessao(usuarioId, () => fecharVenda(viagemId, entrada))])
+          .toMatchObject([chave, { ok: false, erro: "Dados inválidos: recarregue a página e tente de novo" }]);
+        await nadaGravado(viagemId);
+      }
+    }
+    expect((await viagem(viagemId)).status).toBe("aprovado");
   });
 
-  it("cartão direto no fornecedor: exige o fornecedor com conta na viagem; grava fornecedor_cartao_id", async () => {
-    const CARTAO: FormaPagamento = { tipo: "cartao_fornecedor", parcelas: 1 };
-    const { u, viagemId, palazzo } = await aprovada(CARTAO);
-    const f = (x: Partial<FechamentoEntrada>) => comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, forma: CARTAO, parcelas: 1, ...x }));
-    const ESCOLHA = { ok: false, erro: "Escolha o fornecedor que recebeu no cartão", campos: { fornecedorCartaoId: "Escolha o fornecedor que recebeu no cartão" } };
-    expect(await f({})).toEqual(ESCOLHA);
-    expect(await f({ fornecedorCartaoId: "" })).toEqual(ESCOLHA);
-    expect(await f({ fornecedorCartaoId: null })).toEqual(ESCOLHA);
-    expect(await f({ fornecedorCartaoId: "x" })).toEqual(ESCOLHA);
-    // fornecedor sem conta na viagem (não é de nenhum item)
-    const outro = await fornecedor(u.id, "Outro Hotel", "net", ["Hotelaria"]);
-    expect(await f({ fornecedorCartaoId: outro })).toEqual(ESCOLHA);
-    await nadaGravado(viagemId);
+  it.each(["fin_operacional", "fin_estrategico", "operacional", "diretor"] as const)(
+    "permite registrar o aceite como %s",
+    async (perfil) => {
+      const { viagemId } = await aprovada();
+      const usuario = await criarUsuarioTeste(perfil);
+      expect(await comSessao(usuario.id, () => fecharVenda(viagemId, fechamento))).toMatchObject({ ok: true });
+      const [venda] = await db.select().from(vendas).where(eq(vendas.viagemId, viagemId));
+      expect(venda).toMatchObject({ criadoPor: usuario.id, conferidaEm: null });
+    },
+  );
 
-    expect(await f({ fornecedorCartaoId: palazzo })).toMatchObject({ ok: true });
+  it("aceita cartão direto sem fornecedor e sinaliza que precisa ser escolhido", async () => {
+    const forma: FormaPagamento = { tipo: "cartao_fornecedor", parcelas: 1 };
+    const { u, viagemId } = await aprovada(forma);
+    const r = await comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, forma }));
+    expect(r.ok).toBe(true);
     const [venda] = await db.select().from(vendas).where(eq(vendas.viagemId, viagemId));
-    expect(venda.fornecedorCartaoId).toBe(palazzo);
-    const [a] = await db.select().from(auditoria).where(and(eq(auditoria.tabela, "vendas"), eq(auditoria.registroId, venda.id)));
-    expect((a.depois as Record<string, unknown>).fornecedorCartaoId).toBe(palazzo);
-  });
-
-  it("outras formas: fornecedor do cartão ignorado (fica nulo)", async () => {
-    const { u, viagemId, palazzo } = await aprovada();
-    expect(await comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, fornecedorCartaoId: palazzo }))).toMatchObject({ ok: true });
-    const [venda] = await db.select().from(vendas).where(eq(vendas.viagemId, viagemId));
-    expect(venda.fornecedorCartaoId).toBeNull();
+    expect(venda).toMatchObject({ forma, fornecedorCartaoId: null, conferidaEm: null });
+    const [l] = await db.select().from(lancamentosFinanceiros).where(and(
+      eq(lancamentosFinanceiros.viagemId, viagemId), eq(lancamentosFinanceiros.origem, "parcela"),
+    ));
+    expect(l).toMatchObject({ descricao: "Repasse: escolha o fornecedor na viagem", exigeIndividual: true, vendaACompletar: true });
   });
 
   it("não aprovado: recusado", async () => {
@@ -440,7 +430,7 @@ describe("pedirNovaForma", () => {
     expect(await comSessao(d.id, () => aprovar(r.id))).toEqual({ ok: true });
     expect(await viagem(viagemId)).toMatchObject({ status: "aprovado", versaoAprovadaId: r.id });
     expect((await comSessao(u.id, () => fecharVenda(viagemId, fechamento))).ok).toBe(false);
-    const f = await comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, forma: nova, parcelas: 6 }));
+    const f = await comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, forma: nova }));
     expect(f.ok).toBe(true);
     const [venda] = await db.select().from(vendas).where(eq(vendas.viagemId, viagemId));
     expect(venda).toMatchObject({ versaoId: r.id, forma: nova, parcelas: 6, total: BigInt(r2.precoCliente!) });
@@ -562,9 +552,10 @@ describe("listarPropostas", () => {
     await aprovada(); // outra, editada sem nota: fora
     const fora = (await db.select().from(viagens)).map((v) => v.id).find((id) => ![a.viagemId, b.viagemId, c.viagemId].includes(id))!;
     await item(a.u.id, fora, { servico: "Vaticano" });
-    expect((await comSessao(b.u.id, () => fecharVenda(b.viagemId, { ...fechamento, forma: { tipo: "pix", parcelas: 1 }, parcelas: 1 }))).ok).toBe(true);
+    expect((await comSessao(b.u.id, () => fecharVenda(b.viagemId, { ...fechamento, forma: { tipo: "pix", parcelas: 1 } }))).ok).toBe(true);
     expect((await comSessao(c.u.id, () => registrarAjustesCliente(c.viagemId, "Trocar hotel"))).ok).toBe(true);
 
+    await db.update(versoesPrecificacao).set({ forma: { ...BOLETO4, custoLegado: "privado" } }).where(eq(versoesPrecificacao.id, a.versaoId));
     const fin = await criarUsuarioTeste("fin_operacional");
     const l = await comSessao(fin.id, () => listarPropostas());
     expect(l.map((x) => x.id).sort()).toEqual([a.viagemId, b.viagemId, c.viagemId].sort());
@@ -586,14 +577,18 @@ describe("listarPropostas", () => {
       notaCliente: null,
     });
     expect(pa.aprovadoEm).toBeInstanceOf(Date);
-    // fornecedores com conta na viagem (itens não-Taxa com fornecedor), para o select do cartão direto
-    expect(pa.fornecedores).toEqual(
-      [
-        { id: a.aerea, nome: "Aérea Teste" },
-        { id: a.palazzo, nome: "Palazzo Hotels" },
-        { id: a.roma, nome: "Roma Tours" },
-      ].sort((x, y) => x.nome.localeCompare(y.nome)),
-    );
+    const op = await criarUsuarioTeste("operacional");
+    const campos = ["id", "codigo", "estado", "numeroVersao", "cliente", "destino", "inicio", "fim", "passageiros", "consultor",
+      "precoCliente", "forma", "aprovadoEm", "aprovadoPor", "vendidaEm", "notaCliente", "formaAprovada"];
+    for (const usuario of [fin, a.u, op]) {
+      const propostas = await comSessao(usuario.id, listarPropostas);
+      expect(propostas).toHaveLength(3);
+      for (const proposta of propostas) {
+        expect(Object.keys(proposta).sort()).toEqual([...campos, ...(proposta.estado === "vendida" ? ["conferencia"] : [])].sort());
+        expect(proposta.formaAprovada).toEqual(proposta.id === b.viagemId ? { tipo: "pix", parcelas: 1 } : BOLETO4);
+        if (proposta.estado === "vendida") expect(proposta.conferencia).toEqual({ conferidaEm: null });
+      }
+    }
     expect(l.find((x) => x.id === b.viagemId)).toMatchObject({ estado: "vendida", forma: "Pix" });
     expect(l.find((x) => x.id === b.viagemId)!.vendidaEm).toBeInstanceOf(Date);
     expect(l.find((x) => x.id === c.viagemId)).toMatchObject({ estado: "ajustes", notaCliente: "Trocar hotel" });
