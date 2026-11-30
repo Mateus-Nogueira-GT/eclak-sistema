@@ -449,13 +449,6 @@
       "when": 1795647123125,
       "tag": "0063_estoque_movimentos_seq",
       "breakpoints": true
-    },
-    {
-      "idx": 64,
-      "version": "7",
-      "when": 1795980643862,
-      "tag": "0064_furry_lyja",
-      "breakpoints": true
     }
   ]
 }

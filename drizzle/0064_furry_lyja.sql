@@ -1,1 +1,0 @@
-ALTER TABLE "clientes" ADD COLUMN "pre_cadastro" boolean DEFAULT false NOT NULL;
