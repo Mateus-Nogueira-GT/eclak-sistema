@@ -229,7 +229,7 @@ const emMaiusculas = (t: string) =>
     .replace(/[^A-Z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
-export function nomeArquivo(prefixo: "RT" | "TAREFAS", titular: string, destino: string, inicio: string, fim: string): string {
+export function nomeArquivo(prefixo: "RT" | "TAREFAS" | `FATURA_${number}`, titular: string, destino: string, inicio: string, fim: string): string {
   return `${prefixo}_${emMaiusculas(ultimoSobrenome(titular))}_${emMaiusculas(destino)}_${inicio.replaceAll("-", "")}-${fim.replaceAll("-", "")}`;
 }
 

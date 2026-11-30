@@ -1,13 +1,15 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import Link from "next/link";
+import { useState, useTransition } from "react";
 import { Paperclip, Plus, Search, X } from "lucide-react";
 import { Anexos } from "@/components/anexos";
 import { Badge, Botao, Campo, Card, Eyebrow, Select, cx, inputCls } from "@/components/ui";
 import { formatarReais } from "@/domain/dinheiro";
 import { NOTAS_POR_PAGINA, type FiltroNotas } from "@/domain/notas-fiscais";
 import { formatarDocumento } from "@/domain/venda";
+import { linkDoAnexo } from "@/server/actions/anexos";
 import { cancelarNotaFiscal, criarNotaFiscal, editarNotaFiscal } from "@/server/actions/notas-fiscais";
 import type { AnexoItem } from "@/server/queries/anexos";
 import type { ListaNotasFiscais, OpcaoViagem } from "@/server/queries/notas-fiscais";
@@ -26,6 +28,7 @@ function urlDe(f: FiltroNotas, mudar: Record<string, string | number | undefined
   const v: Record<string, string | number | undefined> = { ...f, pagina: 1, ...mudar };
   const q = new URLSearchParams();
   for (const [k, x] of Object.entries(v)) if (x !== undefined && x !== "" && !(k === "pagina" && x === 1)) q.set(k, String(x));
+  if (v.de === undefined || v.ate === undefined) q.set("periodo", "todo");
   const s = q.toString();
   return s ? `${BASE}?${s}` : BASE;
 }
@@ -47,7 +50,6 @@ function periodos(hoje: string): { id: string; rotulo: string; de: string; ate: 
     p("ult30", "Últimos 30 dias", [somarDias(hoje, -29), hoje]),
     p("ult90", "Últimos 90 dias", [somarDias(hoje, -89), hoje]),
     p("ano", "Este ano", [`${ano}-01-01`, `${ano}-12-31`]),
-    p("tudo", "Mostrar tudo", ["2000-01-01", "2099-12-31"]),
   ];
 }
 
@@ -73,10 +75,10 @@ export function NotasFiscais({
   viagens: OpcaoViagem[];
 }) {
   const router = useRouter();
-  const [busca, setBusca] = useState(f.destinatario ?? "");
+  const [busca, setBusca] = useState(f.busca ?? "");
   const ir = (mudar: Record<string, string | number | undefined>) => router.push(urlDe(f, mudar));
   const opcoes = periodos(hoje);
-  const periodoAtual = opcoes.find((x) => x.de === f.de && x.ate === f.ate)?.id ?? "personalizado";
+  const periodoAtual = !f.de && !f.ate ? "todo" : (opcoes.find((x) => x.de === f.de && x.ate === f.ate)?.id ?? "personalizado");
   const ultimaPagina = Math.max(1, Math.ceil(lista.totalLinhas / NOTAS_POR_PAGINA));
   const primeira = (f.pagina - 1) * NOTAS_POR_PAGINA + 1;
   const ultima = Math.min(f.pagina * NOTAS_POR_PAGINA, lista.totalLinhas);
@@ -108,16 +110,17 @@ export function NotasFiscais({
           className="flex flex-wrap items-end gap-3 px-5 pt-5"
           onSubmit={(e) => {
             e.preventDefault();
-            ir({ destinatario: busca.trim() || undefined });
+            ir({ busca: busca.trim() || undefined });
           }}
         >
           <label className="relative min-w-[240px] flex-1">
             <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-cinza" />
-            <input value={busca} onChange={(e) => setBusca(e.target.value)} aria-label="Destinatário" placeholder="Nome de quem recebeu a nota" className={cx(inputCls, "pl-9")} />
+            <input value={busca} onChange={(e) => setBusca(e.target.value)} aria-label="Buscar" placeholder="Número, destinatário ou código da viagem" className={cx(inputCls, "pl-9")} />
           </label>
           <Select
             value={periodoAtual}
             onChange={(id) => {
+              if (id === "todo") return ir({ de: undefined, ate: undefined });
               const x = opcoes.find((y) => y.id === id);
               if (x) ir({ de: x.de, ate: x.ate });
             }}
@@ -125,12 +128,13 @@ export function NotasFiscais({
             {opcoes.map((x) => (
               <option key={x.id} value={x.id}>{x.rotulo}</option>
             ))}
+            <option value="todo">Todo o período</option>
             <option value="personalizado" disabled>Personalizado</option>
           </Select>
-          <input type="date" aria-label="De" className={cx(inputCls, "!w-[150px]")} value={f.de} onChange={(e) => e.target.value && ir({ de: e.target.value })} />
-          <input type="date" aria-label="Até" className={cx(inputCls, "!w-[150px]")} value={f.ate} onChange={(e) => e.target.value && ir({ ate: e.target.value })} />
-          {f.destinatario && (
-            <button type="button" className="cursor-pointer py-2 text-[13px] font-semibold text-verde hover:underline" onClick={() => { setBusca(""); ir({ destinatario: undefined }); }}>
+          <input type="date" aria-label="De" className={cx(inputCls, "!w-[150px]")} value={f.de ?? ""} onChange={(e) => e.target.value && ir({ de: e.target.value })} />
+          <input type="date" aria-label="Até" className={cx(inputCls, "!w-[150px]")} value={f.ate ?? ""} onChange={(e) => e.target.value && ir({ ate: e.target.value })} />
+          {f.busca && (
+            <button type="button" className="cursor-pointer py-2 text-[13px] font-semibold text-verde hover:underline" onClick={() => { setBusca(""); ir({ busca: undefined }); }}>
               Limpar busca
             </button>
           )}
@@ -151,7 +155,7 @@ export function NotasFiscais({
               {lista.linhas.length === 0 && (
                 <tr>
                   <td colSpan={7} className="px-3 py-10 text-center text-[14px] text-cinza">
-                    {f.destinatario ? "Nenhuma nota deste destinatário no período." : "Nenhuma nota no período."}
+                    {f.busca ? "Nenhuma nota encontrada para esta busca." : "Nenhuma nota no período."}
                   </td>
                 </tr>
               )}
@@ -167,13 +171,22 @@ export function NotasFiscais({
                     </td>
                     <td className={cx("min-w-[220px] px-3 py-3", cancelada && "text-cinza line-through")}>
                       <b className="font-semibold">{n.destinatario}</b>
+                      {n.viagemId && n.viagemCodigo && (
+                        <Link href={`/viagens/${n.viagemId}`} onClick={(e) => e.stopPropagation()} className="num block text-[12px] font-semibold text-verde hover:underline">
+                          {n.viagemCodigo}
+                        </Link>
+                      )}
                     </td>
                     <td className="num whitespace-nowrap px-3 py-3 text-[13px] text-cinza">{n.documento ? formatarDocumento(n.documento) : "—"}</td>
                     <td className={cx("num whitespace-nowrap px-3 py-3 text-right font-semibold", cancelada && "text-cinza line-through")}>{reaisParaCampo(n.valor)}</td>
                     <td className="whitespace-nowrap px-3 py-3">
-                      <span className={cx("inline-flex items-center gap-1 text-[13px] font-semibold", n.anexos > 0 ? "text-verde" : "text-[#A7A9AC]")}>
-                        <Paperclip size={14} aria-hidden /> {n.anexos > 0 ? n.anexos : "sem PDF"}
-                      </span>
+                      {n.ultimoAnexoId ? (
+                        <BotaoPdf anexoId={n.ultimoAnexoId} />
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#A7A9AC]">
+                          <Paperclip size={14} aria-hidden /> sem PDF
+                        </span>
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-3 py-3">
                       {cancelada ? <Badge tom="ouro">Cancelada</Badge> : <Badge tom="agua">Emitida</Badge>}
@@ -212,6 +225,45 @@ export function NotasFiscais({
         />
       )}
     </div>
+  );
+}
+
+const MSG_FALHA_PDF = "Não foi possível abrir o arquivo. Tente de novo.";
+
+/** Abre o PDF mais recente da nota numa aba nova; o erro aparece na própria linha. */
+function BotaoPdf({ anexoId }: { anexoId: string }) {
+  const [erro, setErro] = useState<string | null>(null);
+  const [pendente, iniciar] = useTransition();
+  function abrir(e: React.MouseEvent) {
+    e.stopPropagation();
+    setErro(null);
+    // A aba abre já no clique (senão o bloqueador de pop-up barra); o endereço chega depois.
+    const aba = window.open("about:blank", "_blank");
+    iniciar(async () => {
+      try {
+        const r = await linkDoAnexo(anexoId);
+        if (r.ok) {
+          if (aba) {
+            aba.opener = null;
+            aba.location.href = r.url;
+          } else window.location.assign(r.url);
+        } else {
+          aba?.close();
+          setErro(r.erro);
+        }
+      } catch {
+        aba?.close();
+        setErro(MSG_FALHA_PDF);
+      }
+    });
+  }
+  return (
+    <>
+      <button type="button" onClick={abrir} disabled={pendente} className="inline-flex cursor-pointer items-center gap-1 text-[13px] font-semibold text-verde hover:underline disabled:opacity-60">
+        <Paperclip size={14} aria-hidden /> PDF
+      </button>
+      {erro && <span role="alert" className="block max-w-[200px] whitespace-normal text-[12px] text-cinza">{erro}</span>}
+    </>
   );
 }
 

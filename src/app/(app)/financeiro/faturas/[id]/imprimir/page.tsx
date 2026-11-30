@@ -1,8 +1,10 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { formatarReais } from "@/domain/dinheiro";
-import { ROTULO_SITUACAO_PARCELA, situacaoDaParcela } from "@/domain/faturas";
+import { MSG_FATURA_DESATUALIZADA, nomeArquivoFatura, ROTULO_SITUACAO_PARCELA, situacaoDaParcela } from "@/domain/faturas";
 import { formatarDocumento } from "@/domain/venda";
 import { obterFatura, type ParcelaDaFatura } from "@/server/queries/faturas";
 import { BotaoImprimir } from "../../../../viagens/[id]/proposta/imprimir";
@@ -12,11 +14,26 @@ import { dataBr, dataCurta } from "../../../../viagens/formatos";
 // última) e, ao lado de cada parcela do retrato, a situação atual dela (na data da impressão, não na da emissão).
 // Layout provisório do protótipo até chegar o modelo FATURA_1405.
 
+const carregar = cache((id: string, versao?: number) => obterFatura(id, versao));
+
+const versaoValida = (v: string | undefined) => v === undefined || /^[1-9]\d{0,5}$/.test(v);
+
+// O <title> é o nome do arquivo que o navegador sugere ao salvar em PDF.
+export async function generateMetadata({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ versao?: string }> }): Promise<Metadata> {
+  const { id } = await params;
+  const { versao } = await searchParams;
+  if (!versaoValida(versao)) return {};
+  const f = await carregar(id, versao === undefined ? undefined : Number(versao));
+  if (!f) return {};
+  const d = f.dados;
+  return { title: nomeArquivoFatura({ numero: f.numero, nome: d.nome, destino: d.destino, inicio: d.inicio, fim: d.fim, versao: f.versao }) };
+}
+
 export default async function Pagina({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ versao?: string }> }) {
   const { id } = await params;
   const { versao } = await searchParams;
-  if (versao !== undefined && !/^[1-9]\d{0,5}$/.test(versao)) notFound();
-  const f = await obterFatura(id, versao === undefined ? undefined : Number(versao));
+  if (!versaoValida(versao)) notFound();
+  const f = await carregar(id, versao === undefined ? undefined : Number(versao));
   if (!f) notFound();
   const d = f.dados;
   const t = f.totais;
@@ -34,10 +51,16 @@ export default async function Pagina({ params, searchParams }: { params: Promise
         <BotaoImprimir />
       </div>
 
-      {ultima && f.desatualizada && (
+      {f.canceladaEm && (
+        // Visível também na impressão: uma fatura cancelada nunca sai sem a marca.
+        <p role="status" className="mb-6 rounded-[5px] border border-ouro bg-ouro/15 px-4 py-3 text-[14px] text-texto print:bg-transparent">
+          <b className="font-semibold">CANCELADA em <span className="num">{dataCurta(f.canceladaEm)}</span></b> · Motivo: {f.motivoCancelamento}
+        </p>
+      )}
+      {ultima && f.desatualizada && !f.canceladaEm && (
         // Visível também na impressão: uma fatura desatualizada nunca sai sem aviso.
         <p role="status" className="mb-6 rounded-[5px] border border-ouro bg-ouro/15 px-4 py-3 text-[14px] text-texto print:bg-transparent">
-          <b className="font-semibold">Fatura desatualizada.</b> As parcelas da venda mudaram depois desta emissão: reemita na tela Faturas antes de enviar ao cliente.
+          <b className="font-semibold">{MSG_FATURA_DESATUALIZADA}</b> Reemita na tela Faturas antes de enviar ao cliente.
         </p>
       )}
       {!ultima && (

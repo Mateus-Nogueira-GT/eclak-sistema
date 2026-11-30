@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { temFaltas, textoDasFaltas, type FaltasParaFaturar } from "./clientes";
+import { dataReal } from "./clientes-entrada";
+import { nomeArquivo } from "./roteiro";
 import type { StatusParcela } from "./venda";
 
 // Faturas (spec §6.4): uma por venda, numeradas na emissão pelo financeiro; reemissão mantém o número com um novo
@@ -128,3 +130,86 @@ export function motivosParaNaoFaturar(s: SituacaoParaFaturar): BloqueioFatura[] 
 }
 
 export const podeFaturar = (s: SituacaoParaFaturar) => motivosParaNaoFaturar(s).length === 0;
+
+// Etapa 5: arquivo, correção e cancelamento.
+
+export const MSG_FATURA_DESATUALIZADA = "Fatura desatualizada: os dados da venda mudaram depois da última emissão.";
+export const MSG_FATURA_JA_CANCELADA = "Fatura já cancelada";
+export const MSG_FATURA_CANCELADA_REEMITIR = "Fatura cancelada não pode ser reemitida";
+export const MSG_MOTIVO_CANCELAMENTO = "Escreva o motivo do cancelamento (de 5 a 500 caracteres)";
+export const MSG_CORRIGIR_A_COMPLETAR = "Venda a completar: corrija na conferência";
+export const MSG_NADA_MUDOU = "Nada mudou";
+export const msgConferenciaComFatura = (numero: number) =>
+  `Fatura ${numero} emitida: a conferência não pode ser desfeita. Para corrigir nome ou documento, use Corrigir dados da fatura`;
+
+export const motivoCancelamentoFaturaSchema = z
+  .string({ error: MSG_MOTIVO_CANCELAMENTO })
+  .trim()
+  .min(5, MSG_MOTIVO_CANCELAMENTO)
+  .max(500, MSG_MOTIVO_CANCELAMENTO);
+
+/** O que o retrato guarda e a venda atual precisa igualar (o resto do retrato não conta). */
+export type RetratoComparavel = { nome: string; documento: string; total: string; parcelas: readonly ParcelaRetrato[] };
+export type VendaAtual = { nome: string | null; documento: string | null; total: string; parcelas: readonly ParcelaRetrato[] };
+
+/** A venda mudou depois da emissão? Nome ou documento nulo na venda conta como mudança. */
+export function retratoMudou(retrato: RetratoComparavel, atual: VendaAtual): boolean {
+  return (
+    parcelasMudaram(retrato.parcelas, atual.parcelas) ||
+    retrato.nome !== atual.nome ||
+    retrato.documento !== atual.documento ||
+    retrato.total !== atual.total
+  );
+}
+
+/** Aonde o financeiro vai para resolver cada bloqueio da fila. `Record`: motivo novo exige entrada nova. */
+export const ONDE_RESOLVER_BLOQUEIO: Record<MotivoBloqueioFatura, (v: { viagemId: string; clienteId: string }) => { href: string; rotulo: string }> = {
+  venda_a_completar: (v) => ({ href: `/viagens/${v.viagemId}`, rotulo: "Abrir a viagem" }),
+  dados_para_faturar: (v) => ({ href: `/clientes/${v.clienteId}`, rotulo: "Abrir o cadastro do cliente" }),
+};
+
+export const SITUACOES_FATURA = ["emitidas", "desatualizadas", "canceladas", "todas"] as const;
+export type SituacaoFiltroFatura = (typeof SITUACOES_FATURA)[number];
+export const FATURAS_POR_PAGINA = 50;
+
+export type FiltroFaturas = { busca?: string; de?: string; ate?: string; situacao: SituacaoFiltroFatura; pagina: number };
+
+const dataFiltro = z.string().refine(dataReal, "Data inválida");
+
+const formaDoFiltro = {
+  busca: z.string().trim().min(1).max(100, "Busca muito longa").optional(),
+  de: dataFiltro.optional(),
+  ate: dataFiltro.optional(),
+  situacao: z.enum(SITUACOES_FATURA),
+  pagina: z.number({ error: "Página inválida" }).int("Página inválida").min(1, "Página inválida"),
+};
+export const filtroFaturasSchema: z.ZodType<FiltroFaturas> = z.strictObject(formaDoFiltro);
+
+/** Filtro a partir da URL: campo inválido ou vazio vale o padrão; período invertido é descartado. */
+export function filtroFaturasDaUrl(params: Record<string, string | string[] | undefined>): FiltroFaturas {
+  const forma = formaDoFiltro;
+  const filtro: Record<string, unknown> = { situacao: "emitidas", pagina: 1 };
+  for (const [k, bruto] of Object.entries(params)) {
+    if (!Object.hasOwn(forma, k)) continue;
+    const t = (Array.isArray(bruto) ? bruto[0] : bruto)?.trim();
+    if (!t) continue;
+    const r = forma[k as keyof typeof forma].safeParse(k === "pagina" ? Number(t) : t);
+    if (r.success && r.data !== undefined) filtro[k] = r.data;
+  }
+  if (typeof filtro.de === "string" && typeof filtro.ate === "string" && filtro.de > filtro.ate) {
+    delete filtro.de;
+    delete filtro.ate;
+  }
+  return filtroFaturasSchema.parse(filtro);
+}
+
+/** Busca só de dígitos (1 a 6) é o número da fatura; qualquer outra é texto. */
+export function buscaPorNumero(busca: string): number | null {
+  return /^\d{1,6}$/.test(busca) ? Number(busca) : null;
+}
+
+/** FATURA_<número>_<sobrenome>_<destino>_<início>-<fim>, com `_V<n>` a partir da 2ª versão. */
+export function nomeArquivoFatura(f: { numero: number; nome: string; destino: string; inicio: string; fim: string; versao: number }): string {
+  const base = nomeArquivo(`FATURA_${f.numero}`, f.nome, f.destino, f.inicio, f.fim);
+  return f.versao > 1 ? `${base}_V${f.versao}` : base;
+}

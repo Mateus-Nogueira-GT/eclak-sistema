@@ -3,12 +3,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import { formatarReais } from "@/domain/dinheiro";
-import { emitirFatura } from "@/server/actions/faturas";
+import { msgConferenciaComFatura } from "@/domain/faturas";
+import { cancelarFatura, emitirFatura } from "@/server/actions/faturas";
 import { definirFornecedorCartao } from "@/server/actions/financeiro";
 import { baixarParcela, baixarPagamento, cancelarParcela, conciliar } from "@/server/actions/financeiro-viagem";
 import { completarVenda, desfazerConferencia } from "@/server/actions/vendas";
 import { db } from "@/server/db/client";
-import { auditoria, clientes, fornecedores, lancamentosFinanceiros, parcelasReceber, vendas, viagens } from "@/server/db/schema";
+import { auditoria, clientes, faturas, fornecedores, lancamentosFinanceiros, parcelasReceber, vendas, viagens } from "@/server/db/schema";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { contaBancaria, vendida, type Fixture } from "../helpers/venda";
 
@@ -183,7 +184,10 @@ describe("conferência da venda", () => {
     expect(await comSessao(fin, () => desfazerConferencia(x.vendaId))).toEqual({ ok: false, erro: "Esta venda ainda não foi conferida" });
     expect(await comSessao(fin, () => completarVenda(x.vendaId, dados(x)))).toEqual({ ok: true });
     expect(await comSessao(fin, () => emitirFatura(x.vendaId))).toEqual({ ok: true, numero: 1405 });
-    expect(await comSessao(fin, () => desfazerConferencia(x.vendaId))).toEqual({ ok: false, erro: "Fatura 1405 emitida: a conferência não pode ser desfeita" });
+    expect(await comSessao(fin, () => desfazerConferencia(x.vendaId))).toEqual({ ok: false, erro: msgConferenciaComFatura(1405) });
+    const [f] = await db.select({ id: faturas.id }).from(faturas).where(eq(faturas.vendaId, x.vendaId));
+    expect(await comSessao(fin, () => cancelarFatura(f.id, "Emitida por engano"))).toEqual({ ok: true, numero: 1405 });
+    expect(await comSessao(fin, () => desfazerConferencia(x.vendaId))).toEqual({ ok: true });
   });
 
   it("a view conserva as datas provisórias e usa o grupo na pessoa apenas para parcelas sem nome", async () => {

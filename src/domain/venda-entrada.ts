@@ -65,6 +65,19 @@ export function fechamentoSchema(hoje: string = hojeEmCuiaba()) {
   }, chaveDesconhecida);
 }
 
+export const faturaNomeSchema = obrigatorio(MSG_FATURA_NOME, 200);
+
+/** Aceita pontuação de CPF/CNPJ e espaços. Grava só os dígitos. */
+export const faturaDocumentoSchema = z
+  .string({ error: MSG_DOCUMENTO })
+  .refine((v) => /^[\d.\-/\s]*$/.test(v), MSG_DOCUMENTO)
+  .transform((v) => v.replace(/[.\-/\s]/g, ""))
+  .refine(documentoValido, MSG_DOCUMENTO);
+
+/** Nome e documento da fatura (correção depois da emissão e a conferência usam o mesmo par). */
+export const dadosDaFaturaSchema = z.strictObject({ faturaNome: faturaNomeSchema, faturaDocumento: faturaDocumentoSchema }, chaveDesconhecida);
+export type DadosDaFaturaEntrada = z.input<typeof dadosDaFaturaSchema>;
+
 /** A action verifica o conjunto e a ordem das parcelas contra o banco sob a trava. */
 export function dadosDaConferenciaSchema(aceiteEm: string) {
   const parcela = z.strictObject({
@@ -73,13 +86,8 @@ export function dadosDaConferenciaSchema(aceiteEm: string) {
   }, chaveDesconhecida);
   return z.strictObject({
     parcelas: z.array(parcela).max(10, MSG_PARCELAS_MUDARAM),
-    faturaNome: obrigatorio(MSG_FATURA_NOME, 200),
-    /** Aceita pontuação de CPF/CNPJ e espaços. Grava só os dígitos. */
-    faturaDocumento: z
-      .string({ error: MSG_DOCUMENTO })
-      .refine((v) => /^[\d.\-/\s]*$/.test(v), MSG_DOCUMENTO)
-      .transform((v) => v.replace(/[.\-/\s]/g, ""))
-      .refine(documentoValido, MSG_DOCUMENTO),
+    faturaNome: faturaNomeSchema,
+    faturaDocumento: faturaDocumentoSchema,
     fornecedorCartaoId: z.preprocess(
       (v) => (v === "" || v === null ? undefined : v),
       z.uuid(MSG_FORNECEDOR_CARTAO).transform((id) => id.toLowerCase()).optional(),

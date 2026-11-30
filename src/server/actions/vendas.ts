@@ -1,8 +1,9 @@
 "use server";
 
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { MSG_NAO_CALCULA, resultadoDaVersao, type ResultadoVersao, type Snapshot } from "@/domain/aprovacoes";
+import { msgConferenciaComFatura } from "@/domain/faturas";
 import { mesmaForma } from "@/domain/negociacao";
 import { PERFIS_FINANCEIRO, PERFIS_VENDA } from "@/domain/perfis";
 import type { FormaPagamento, Rateio } from "@/domain/precificacao";
@@ -285,8 +286,9 @@ export async function completarVenda(vendaId: string, dados: CompletarVendaEntra
 
 export async function desfazerConferencia(vendaId: string): Promise<Ok | Falha> {
   return comPerfil([...PERFIS_FINANCEIRO], (usuario) => naVendaVendida(vendaId, "Erro ao desfazer a conferência", async (tx, venda) => {
-    const [fatura] = await tx.select({ numero: faturas.numero }).from(faturas).where(eq(faturas.vendaId, venda.id));
-    if (fatura) return falha(`Fatura ${fatura.numero} emitida: a conferência não pode ser desfeita`);
+    // Só a fatura ativa trava (C5): a venda de uma fatura cancelada pode ter a conferência revista.
+    const [fatura] = await tx.select({ numero: faturas.numero }).from(faturas).where(and(eq(faturas.vendaId, venda.id), isNull(faturas.canceladaEm)));
+    if (fatura) return falha(msgConferenciaComFatura(fatura.numero));
     if (!venda.conferidaEm) return falha("Esta venda ainda não foi conferida");
     const depois = { conferidaEm: null, conferidaPor: null };
     await tx.update(vendas).set(depois).where(eq(vendas.id, venda.id));

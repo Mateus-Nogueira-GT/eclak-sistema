@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import { DONOS_ANEXO, type DonoAnexo } from "@/domain/anexos";
 import { PERFIS_FINANCEIRO } from "@/domain/perfis";
 import { ehUuid } from "@/server/acesso";
@@ -53,5 +53,25 @@ export async function contarAnexosDe(donos: { donoTipo: DonoAnexo; donoId: strin
     .where(and(isNull(anexos.excluidoEm), sql`(${anexos.donoTipo}, ${anexos.donoId}) in (${pares})`))
     .groupBy(anexos.donoTipo, anexos.donoId);
   for (const r of rs) m.set(`${r.donoTipo}:${r.donoId}`, r.n);
+  return m;
+}
+
+/**
+ * Id do anexo mais recente (`enviado_em` desc) não removido por dono, numa única consulta.
+ * Chave `${donoTipo}:${donoId}`; quem não tem anexo não aparece. Sem checagem de perfil: só para queries que já a fizeram.
+ */
+export async function ultimosAnexosDe(donos: { donoTipo: DonoAnexo; donoId: string }[]): Promise<Map<string, string>> {
+  const m = new Map<string, string>();
+  if (donos.length === 0) return m;
+  const pares = sql.join(
+    donos.map((d) => sql`(${d.donoTipo}::text, ${d.donoId}::uuid)`),
+    sql`, `,
+  );
+  const rs = await db
+    .selectDistinctOn([anexos.donoTipo, anexos.donoId], { donoTipo: anexos.donoTipo, donoId: anexos.donoId, id: anexos.id })
+    .from(anexos)
+    .where(and(isNull(anexos.excluidoEm), sql`(${anexos.donoTipo}, ${anexos.donoId}) in (${pares})`))
+    .orderBy(anexos.donoTipo, anexos.donoId, desc(anexos.enviadoEm), desc(anexos.id));
+  for (const r of rs) m.set(`${r.donoTipo}:${r.donoId}`, r.id);
   return m;
 }
