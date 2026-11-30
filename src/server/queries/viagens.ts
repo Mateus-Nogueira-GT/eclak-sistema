@@ -192,7 +192,7 @@ export type OrcamentoLista = {
   status: StatusOrcamento;
   /** Número da versão aprovada. */
   versaoAprovada: number | null;
-  /** Negociação depois da venda em andamento (aberta ou no Diretor): o selo da lista (§7.1). Todos os perfis. */
+  /** Negociação depois da venda `aberta` (não a enviada ao Diretor): o selo da lista (§7.1). Todos os perfis. */
   negociacaoAberta: boolean;
   /**
    * Só para a camada estratégica: preço do pacote e margem líquida na forma de referência, pelo pior custo
@@ -415,14 +415,14 @@ export async function listarOrcamentos(
   const ids = linhas.map((l) => l.v.id);
   const passageiros = await passageirosDe(ids);
   const vendidas = linhas.filter((l) => l.v.status === "vendida").map((l) => l.v.id);
-  const emNegociacao = new Set(
+  const comNegociacaoAberta = new Set(
     vendidas.length === 0
       ? []
       : (
           await db
             .select({ viagemId: negociacoes.viagemId })
             .from(negociacoes)
-            .where(and(inArray(negociacoes.viagemId, vendidas), inArray(negociacoes.situacao, ["aberta", "enviada"])))
+            .where(and(inArray(negociacoes.viagemId, vendidas), eq(negociacoes.situacao, "aberta")))
         ).map((n) => n.viagemId),
   );
   const estrategico = veCamadaEstrategica(usuario.perfil);
@@ -446,7 +446,7 @@ export async function listarOrcamentos(
       consultor: l.consultor,
       status: l.v.status,
       versaoAprovada: l.versaoAprovada ?? null,
-      negociacaoAberta: emNegociacao.has(l.v.id),
+      negociacaoAberta: comNegociacaoAberta.has(l.v.id),
     };
     if (estrategico) linha.vendaACompletar = l.v.status === "vendida" && l.conferidaEm === null;
     if (l.v.status === "vendida") {

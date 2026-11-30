@@ -3,7 +3,7 @@
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { PERFIS_VENDA } from "@/domain/perfis";
-import { MSG_DESISTIR_ENVIADA, MSG_NAO_VENDIDA, MSG_NEGOCIACAO_ENVIADA, MSG_SEM_NEGOCIACAO } from "@/domain/venda-entrada";
+import { MSG_DESISTIR_ENVIADA, MSG_NAO_VENDIDA, MSG_NEGOCIACAO_ENVIADA, MSG_SEM_NEGOCIACAO, MSG_VIAGEM_VENDIDA } from "@/domain/venda-entrada";
 import { passageirosSchema } from "@/domain/viagens-entrada";
 import { comPerfil, ehUuid } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
@@ -25,6 +25,8 @@ type VersaoLinha = typeof versoesPrecificacao.$inferSelect;
 const ORCAMENTO_NAO_ENCONTRADO: Falha = { ok: false, erro: "Orçamento não encontrado" };
 const NAO_VENDIDA: Falha = { ok: false, erro: MSG_NAO_VENDIDA };
 const SEM_NEGOCIACAO: Falha = { ok: false, erro: MSG_SEM_NEGOCIACAO };
+/** R11: editar a vendida (passageiros) sem negociação aberta. */
+const VENDIDA: Falha = { ok: false, erro: MSG_VIAGEM_VENDIDA };
 const ENVIADA: Falha = { ok: false, erro: MSG_NEGOCIACAO_ENVIADA };
 const DESISTIR_ENVIADA: Falha = { ok: false, erro: MSG_DESISTIR_ENVIADA };
 
@@ -42,11 +44,12 @@ function revalidar(viagemId: string) {
   revalidatePath(`/viagens/${viagemId}`);
 }
 
-/** Viagem vendida travada com a negociação em andamento (travada); `enviada` → a falha dada. */
+/** Viagem vendida travada com a negociação em andamento (travada); sem ela ou `enviada` → as falhas dadas. */
 async function travarNegociacao(
   tx: Transacao,
   viagemId: string,
   enviada: Falha,
+  semNegociacao: Falha,
 ): Promise<{ v: ViagemLinha; n: NegociacaoLinha; vigente: VersaoLinha | null } | Falha> {
   const v = await travarViagem(tx, viagemId);
   if (!v) return ORCAMENTO_NAO_ENCONTRADO;
@@ -54,7 +57,7 @@ async function travarNegociacao(
   // A versão da venda antes da negociação (ordem das travas).
   const vigente = await versaoVigenteNa(tx, v);
   const n = await negociacaoEmAndamentoNa(tx, v.id);
-  if (!n) return SEM_NEGOCIACAO;
+  if (!n) return semNegociacao;
   if (n.situacao !== "aberta") return enviada;
   return { v, n, vigente };
 }
@@ -72,7 +75,7 @@ export async function definirPassageirosDaNegociacao(viagemId: string, pessoaIds
     let r: Falha | null;
     try {
       r = await db.transaction(async (tx) => {
-        const t = await travarNegociacao(tx, viagemId, ENVIADA);
+        const t = await travarNegociacao(tx, viagemId, ENVIADA, VENDIDA);
         if (ehFalha(t)) return t;
         const alheio = await conferirPassageiros(tx, t.v.clienteId, p.data);
         if (alheio) return alheio;
@@ -106,7 +109,7 @@ export async function desistirNegociacao(viagemId: string): Promise<{ ok: true }
     let r: Falha | null;
     try {
       r = await db.transaction(async (tx) => {
-        const t = await travarNegociacao(tx, viagemId, DESISTIR_ENVIADA);
+        const t = await travarNegociacao(tx, viagemId, DESISTIR_ENVIADA, SEM_NEGOCIACAO);
         if (ehFalha(t)) return t;
         await desistirNegociacaoNa(tx, usuario.id, t.v, t.n, t.vigente);
         return null;

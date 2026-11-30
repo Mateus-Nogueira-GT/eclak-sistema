@@ -146,6 +146,9 @@ describe("abrir a negociação depois da venda", () => {
       expect(await comSessao(uid, () => listarOrcamentos())).toMatchObject([{ id: f.viagemId, negociacaoAberta: true }]);
     }
     expect(json(await comSessao(op.id, () => listarOrcamentos()))).not.toMatch(/margem|custo|estrategico/i);
+    // Enviada ao Diretor: o selo de "aberta" sai.
+    await db.update(negociacoes).set({ situacao: "enviada" }).where(eq(negociacoes.id, n.id));
+    expect(await comSessao(f.u.id, () => listarOrcamentos())).toMatchObject([{ id: f.viagemId, negociacaoAberta: false }]);
   });
 
   it("R6: registrar de novo recusa com quem abriu e o dia", async () => {
@@ -251,7 +254,7 @@ describe("passageiros da negociação", () => {
     const antes = await atuais();
     expect(antes).toHaveLength(2);
     // Sem negociação: R11.
-    expect(await comSessao(f.u.id, () => definirPassageirosDaNegociacao(f.viagemId, antes))).toEqual({ ok: false, erro: "Não há negociação aberta nesta viagem" });
+    expect(await comSessao(f.u.id, () => definirPassageirosDaNegociacao(f.viagemId, antes))).toEqual(VENDIDA);
     expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
 
     expect(await comSessao(f.u.id, () => definirPassageirosDaNegociacao(f.viagemId, []))).toEqual({
@@ -286,6 +289,15 @@ describe("desistir da negociação", () => {
 
   it("itens e cotações voltam à foto; o criado depois sai; desistida e notaCliente nulo; auditado", async () => {
     const f = await vendida();
+    // Item excluído antes da negociação, com a cotação ainda ativa e escolhida: a desistência não o toca.
+    const [velho] = await db
+      .insert(itensViagem)
+      .values({ viagemId: f.viagemId, ordem: 99, tipo: "Passeio", servico: "Antigo", excluidoEm: new Date("2026-11-01T12:00:00Z") })
+      .returning();
+    const [cotVelha] = await db
+      .insert(cotacoes)
+      .values({ itemId: velho.id, moeda: "BRL", valorOriginal: 10000n, valorBrl: 10000n, escolhida: true, fornecedorId: f.fornecedores.roma })
+      .returning();
     const linhasAntes = await ativos(f.viagemId);
     expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
     const fin = await financeiro(f);
@@ -318,7 +330,10 @@ describe("desistir da negociação", () => {
     const [cotacaoNova] = await db.select().from(cotacoes).where(eq(cotacoes.id, outraTransfer.id));
     expect(cotacaoNova).toMatchObject({ excluidoEm: expect.any(Date), escolhida: false });
     expect(await financeiro(f)).toBe(fin);
+    expect(json(await db.select().from(cotacoes).where(eq(cotacoes.id, cotVelha.id)))).toBe(json([cotVelha]));
+    expect(json(await db.select().from(itensViagem).where(eq(itensViagem.id, velho.id)))).toBe(json([velho]));
     const aud = await db.select().from(auditoria).where(eq(auditoria.usuarioId, op.id)).orderBy(asc(auditoria.id));
+    expect(aud.some((a) => a.registroId === cotVelha.id || a.registroId === velho.id)).toBe(false);
     expect(aud.map((a) => `${a.tabela}:${a.acao}`)).toEqual(
       expect.arrayContaining(["itens_viagem:excluir", "itens_viagem:alterar", "cotacoes:excluir", "cotacoes:alterar", "negociacoes:alterar", "viagens:alterar"]),
     );

@@ -139,8 +139,11 @@ export async function desistirNegociacaoNa(
 
   // 1. Cotações: as criadas depois saem e as que não são a escolhida da foto deixam de ser escolhidas, antes de
   // marcar as escolhidas (o índice único parcial permite uma escolhida ativa por item).
+  const itemExcluidoForaDaFoto = new Set(itens.filter((i) => i.excluidoEm !== null && !itensFoto.has(i.id)).map((i) => i.id));
   for (const c of cots) {
     const f = cotacoesFoto.get(c.id);
+    // Item excluído antes da negociação (fora da foto): as cotações dele não são tocadas.
+    if (!f && itemExcluidoForaDaFoto.has(c.itemId)) continue;
     if (!f) {
       if (c.excluidoEm === null) await alterar("cotacoes", c, { excluidoEm: agora, escolhida: false }, "excluir");
       else if (c.escolhida) await alterar("cotacoes", c, { escolhida: false }, "alterar");
