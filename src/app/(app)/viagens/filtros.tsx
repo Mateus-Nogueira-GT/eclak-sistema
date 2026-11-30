@@ -10,6 +10,11 @@ type Valores = { busca: string; status: string; consultor: string; de: string; a
 
 const campoData = "rounded-[5px] border border-[#C9CDD1] bg-white px-3 py-2 text-[14px] text-texto outline-none focus:border-verde";
 
+/** Vazia ou com o ano já completo: o input de data do Chrome emite "0002-…", "0202-…" enquanto se digita o ano. */
+function dataPronta(x: string): boolean {
+  return x === "" || (/^\d{4}-\d{2}-\d{2}$/.test(x) && Number(x.slice(0, 4)) >= 1900);
+}
+
 export function Filtros({ inicial, consultores }: { inicial: Valores; consultores: { id: string; nome: string }[] }) {
   const router = useRouter();
   const [v, setV] = useState<Valores>(inicial);
@@ -60,11 +65,23 @@ export function Filtros({ inicial, consultores }: { inicial: Valores; consultore
       </Select>
       <label className="flex items-center gap-2 text-[13px] text-cinza">
         De
-        <input type="date" aria-label="Viagens de" className={campoData} value={v.de} onChange={(e) => aplicar({ ...v, de: e.target.value })} />
+        <input type="date" aria-label="Viagens de" className={campoData} value={v.de}
+          onChange={(e) => {
+            const novo = { ...v, de: e.target.value };
+            if (dataPronta(novo.de)) aplicar(novo);
+            else setV(novo);
+          }}
+        />
       </label>
       <label className="flex items-center gap-2 text-[13px] text-cinza">
         Até
-        <input type="date" aria-label="Viagens até" className={campoData} value={v.ate} onChange={(e) => aplicar({ ...v, ate: e.target.value })} />
+        <input type="date" aria-label="Viagens até" className={campoData} value={v.ate}
+          onChange={(e) => {
+            const novo = { ...v, ate: e.target.value };
+            if (dataPronta(novo.ate)) aplicar(novo);
+            else setV(novo);
+          }}
+        />
       </label>
       <label className="flex cursor-pointer items-center gap-2 text-[14px] text-texto">
         <input type="checkbox" className="h-4 w-4 accent-verde" checked={v.encerradas} onChange={(e) => aplicar({ ...v, encerradas: e.target.checked })} />

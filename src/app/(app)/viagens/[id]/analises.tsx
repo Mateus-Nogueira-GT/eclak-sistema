@@ -81,7 +81,7 @@ export function Comparacao({ ficha, editavel, fornecedores }: { ficha: FichaPrec
                       <article key={c.id} className={`flex flex-col rounded-[6px] bg-white p-4 ${menor ? "border-2 border-terracota" : "border border-linha"}`}>
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <p className="text-[14px] font-bold text-texto"><NomeFornecedor nome={c.fornecedor?.nome} /></p>
+                            <p className="text-[14px] font-bold text-texto"><NomeFornecedor nome={c.fornecedor?.nome} excluido={c.fornecedor?.excluido} /></p>
                             {cidade && <p className="text-[12.5px] text-cinza">{cidade}</p>}
                           </div>
                           {menor && <span className="shrink-0 text-[11px] font-bold uppercase tracking-[0.06em] text-terracota">Menor custo</span>}
@@ -206,8 +206,8 @@ export function PorProduto({ ficha, est }: { ficha: FichaPrecificacao; est: Est 
     rows.push([
       i.tipo,
       <b key="s" className="font-semibold">{i.servico}</b>,
-      <NomeFornecedor key="p" nome={pior?.fornecedor?.nome} />,
-      <NomeFornecedor key="f" nome={escolhida?.fornecedor?.nome} />,
+      <NomeFornecedor key="p" nome={pior?.fornecedor?.nome} excluido={pior?.fornecedor?.excluido} />,
+      <NomeFornecedor key="f" nome={escolhida?.fornecedor?.nome} excluido={escolhida?.fornecedor?.excluido} />,
       ...x.precoPorForma.map(reais),
     ]);
   }

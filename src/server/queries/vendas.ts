@@ -900,7 +900,8 @@ export async function obterViagemVendida(viagemId: string): Promise<ViagemVendid
       faturaEmitida: l.faturaId !== null,
       titularNome: l.titularDocumento ? l.titularNome : null,
       titularDocumento: l.titularDocumento ? formatarDocumento(l.titularDocumento) : null,
-      cartaoDireto: (venda.forma as FormaPagamento).tipo === "cartao_fornecedor" ? { fornecedorId: venda.fornecedorCartaoId, opcoes } : null,
+      // Mesma regra da action de conferência: parcela do cartão não cancelada.
+      cartaoDireto: parcelaCartao ? { fornecedorId: venda.fornecedorCartaoId, opcoes } : null,
       comprovante: venda.comprovante,
       observacao: venda.observacao,
     },
