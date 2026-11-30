@@ -577,6 +577,12 @@ describe("contas a pagar na V2", () => {
       expect(p).toMatchObject({ acao: "ajustar", comissaoPlano: { baseBrl: 280000n, pct: "0.000", valorPrevisto: 0n } });
     });
 
+    it("comissionado sem comissão na venda (0%) e V2 com comissão: o plano não cria comissão (lacuna do brief)", () => {
+      const a = snap([hotel(hotelCot("310600", { comissaoPct: "0.000" })), traslado()]);
+      const [p] = doHotel(planejar([contaHotel({ comissao: null })], DEPOIS, a));
+      expect(p).toMatchObject({ acao: "ajustar", comissaoPlano: null });
+    });
+
     it("conta trocada para descontada depois da venda: o previsto atual usa o líquido nos dois snapshots", () => {
       // definirComissaoTipo: 298176 (líquido) + 310600 − 310600; a comissão prevista foi cancelada.
       const c = contaHotel({
