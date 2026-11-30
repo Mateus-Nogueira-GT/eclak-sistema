@@ -303,6 +303,8 @@ Para o merge (revisão final, I1):
 - Conflitos em `src/app/(app)/viagens/[id]/page.tsx` e `src/server/queries/viagens.ts`: manter a bifurcação por perfil (`obterVendaOperacional` para consultor e operacional) e `statusOperacionalDaViagem`.
 - Depois do merge, rodar de novo `tests/domain/perfis.test.ts`, `tests/integracao/{financeiro-viagem,inventario-acesso,chat}.test.ts` e o smoke HTML/RSC autenticado.
 
+Revisão depois do merge (29/11/2026, decisão do Mateus): na conferência, a parcela **já recebida** passa a vencer na data em que foi recebida (`recebidaEm`), com auditoria. O vencimento provisório (aceite + 7) não vai mais para a fatura. Com só parcelas recebidas (Pix integral), o `primeiroVencimento` da venda vira essa data. A cancelada não muda.
+
 Rulings da execução (registrados no ledger da etapa):
 - Sem parcela aberta (Pix integral recebido antes da conferência), `completarVenda` aceita a lista vazia e preserva os vencimentos, para a venda não ficar sem caminho para faturar (custo de trocar: aceitar o bloqueio ou impedir a baixa integral antes da conferência).
 - As três actions da caixa de experiência devolvem ao consultor e ao operacional uma mensagem genérica na recusa por conciliação; os financeiros continuam com a mensagem de conciliada (custo: uma condição).
