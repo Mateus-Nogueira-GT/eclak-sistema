@@ -3,7 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
-import { MSG_SEM_FORNECEDOR } from "@/domain/aprovacoes";
+import { MOTIVO_SUBSTITUIDA, MSG_JA_DECIDIDO, MSG_SEM_FORNECEDOR } from "@/domain/aprovacoes";
+import { formatarReais } from "@/domain/dinheiro";
+import type { FormaPagamento } from "@/domain/precificacao";
+import type { Regras } from "@/domain/regras";
+import type { LinhaPonte, MargemReal } from "@/domain/venda";
 import { dataEmCuiaba, hojeEmCuiaba } from "@/domain/clientes";
 import type { FotoNegociacao } from "@/domain/negociacao";
 import { somarDias } from "@/domain/venda";
@@ -17,6 +21,7 @@ import {
 import { MSG_PASSAGEIRO_ALHEIO, MSG_SEM_PASSAGEIRO } from "@/domain/viagens-entrada";
 import { db } from "@/server/db/client";
 import {
+  anexos,
   auditoria,
   comissoes,
   contasPagar,
@@ -26,10 +31,16 @@ import {
   negociacoes,
   pagamentosFornecedor,
   parcelasReceber,
+  vendas,
   versoesPrecificacao,
   viagemPassageiros,
   viagens,
 } from "@/server/db/schema";
+import { aprovar, aprovarComAjuste, devolver, enviarParaAprovacao } from "@/server/actions/aprovacoes";
+import { avisosDaCentral } from "@/server/avisos";
+import { MSG_CONTA_CANCELADA, PAGAMENTO_NAO_ENCONTRADO } from "@/server/financeiro/baixas-viagem";
+import { baixarPagamento, baixarParcela } from "@/server/actions/financeiro-viagem";
+import { obterViagemVendida } from "@/server/queries/vendas";
 import { salvarCliente } from "@/server/actions/clientes";
 import { definirPassageirosDaNegociacao, desistirNegociacao } from "@/server/actions/negociacoes";
 import { salvarRegras } from "@/server/actions/regras";
@@ -37,7 +48,7 @@ import { registrarNegociacao } from "@/server/actions/vendas";
 import { alterarOrcamento, escolherCotacao, removerItem, salvarCotacao, salvarItem } from "@/server/actions/viagens";
 import { obterCliente } from "@/server/queries/clientes";
 import { regrasVigentes } from "@/server/queries/regras";
-import { listarOrcamentos } from "@/server/queries/viagens";
+import { listarOrcamentos, listarPedidosAprovacao } from "@/server/queries/viagens";
 import { travarViagem } from "@/server/trava-viagem";
 import { montarVersaoNa, type VersaoMontada } from "@/server/vendas/montar-versao";
 import { negociacaoEmAndamentoNa } from "@/server/vendas/negociacao";
@@ -45,7 +56,7 @@ import { lerItens } from "@/server/viagens/itens";
 import { versaoVigenteNa } from "@/server/viagens/versoes";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { negociada } from "../helpers/negociacao";
-import { souza, vendida, type Fixture } from "../helpers/venda";
+import { contaBancaria, souza, vendida, type Fixture } from "../helpers/venda";
 
 const MOTIVO = "Cliente quer trocar o passeio do Coliseu";
 const VENDIDA = { ok: false, erro: MSG_VIAGEM_VENDIDA };
@@ -443,4 +454,309 @@ describe("montar a versão depois da venda", () => {
     expect(await viagem(g.viagemId)).toMatchObject({ status: "vendida", versaoAprovadaId: aprovadaAntes });
     expect(await financeiro(g)).toBe(fin);
   });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Task 14: envio pós-venda, decisões do Diretor e corrida (spec §6.4, §6.7; Review Focus 1 e 3)
+// ---------------------------------------------------------------------------------------------------------------
+
+describe("envio e decisão da negociação depois da venda", () => {
+  beforeEach(limparBanco);
+
+  const BOLETO2: FormaPagamento = { tipo: "boleto", parcelas: 2 };
+  const DEVOLUCAO = "Desconto alto demais: rever com o cliente";
+  const R3_CONSULTOR = "O novo valor não cabe na venda como está. Fale com o financeiro.";
+
+  const lerVenda = async (id: string) => (await db.select().from(vendas).where(eq(vendas.id, id)))[0];
+  const lerVersao = async (id: string) => (await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, id)))[0];
+  const versoesDa = (viagemId: string) => db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.viagemId, viagemId)).orderBy(asc(versoesPrecificacao.numero));
+  const lerParcelas = (vendaId: string) => db.select().from(parcelasReceber).where(eq(parcelasReceber.vendaId, vendaId)).orderBy(asc(parcelasReceber.numero));
+  const soma = (xs: bigint[]) => xs.reduce((a, x) => a + x, 0n);
+  /** Versões aplicadas da venda (Review Focus 1: sempre uma por corrida). */
+  const aplicadas = async (f: Fixture) => (await versoesDa(f.viagemId)).filter((v) => v.aplicadaEm !== null && v.vendaId === f.vendaId);
+
+  /** `vendida()` com custo fixo zero antes do primeiro envio (N17) e a Margem mínima `margem` nos Parâmetros. */
+  async function vendidaSemFixo(margem: string) {
+    const f = await vendida({ regras: { custoFixoMensal: "0" } });
+    const vig = await comSessao(f.d.id, () => regrasVigentes());
+    const patch: Partial<Regras> = { margemMinimaPct: margem };
+    const g = await comSessao(f.d.id, () => salvarRegras({ ...vig.valores, ...patch }));
+    if (!g.ok) throw new Error(g.erro);
+    return f;
+  }
+
+  async function abrir(f: Fixture) {
+    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
+  }
+
+  /** Envio sem sessão própria (para rodar dentro de `comSessao`): `delta` em centavos sobre o total da venda. */
+  async function envio(f: Fixture, delta: bigint, forma: FormaPagamento = BOLETO2) {
+    const total = (await lerVenda(f.vendaId)).total;
+    return () => enviarParaAprovacao(f.viagemId, { forma, alteracao: "Pedido do cliente", valorNegociado: formatarReais(total + delta) });
+  }
+
+  const editar = (f: Fixture) => comSessao(f.u.id, () => salvarItem(f.viagemId, { tipo: "Passeio", servico: "Vaticano" }));
+
+  /** A ponte da viagem (Diretor): não é erro e termina na margem real. */
+  async function ponteFecha(f: Fixture) {
+    const v = await comSessao(f.d.id, () => obterViagemVendida(f.viagemId));
+    const e = v!.estrategico!;
+    expect(e.ponte).not.toHaveProperty("erro");
+    expect(e.real).not.toHaveProperty("erro");
+    expect((e.ponte as LinhaPonte[]).at(-1)).toEqual({ rotulo: "Margem real", valor: (e.real as MargemReal).final });
+  }
+
+  it("consultor envia dentro da margem: aprovada e aplicada na mesma transação; a viagem fica vendida", async () => {
+    const f = await vendidaSemFixo("0.000");
+    await abrir(f);
+    const r = await comSessao(f.u.id, await envio(f, -20000n));
+    expect(Object.keys(r).sort()).toEqual(["id", "numero", "ok", "situacao"]);
+    expect(r).toMatchObject({ ok: true, numero: 2, situacao: "aprovada" });
+    const id = (r as { id: string }).id;
+    expect(await lerVersao(id)).toMatchObject({ status: "aprovada", aprovadaAutomaticamente: true, vendaId: f.vendaId, tipo: "negociacao_cliente", motivo: MOTIVO });
+    expect((await lerVersao(id)).aplicadaEm).not.toBeNull();
+    expect((await lerVenda(f.vendaId)).versaoId).toBe(id);
+    expect(await viagem(f.viagemId)).toMatchObject({ status: "vendida", versaoAprovadaId: id, notaCliente: null });
+    expect(await negociacaoDa(f.viagemId)).toMatchObject({ situacao: "aplicada", versaoId: id });
+    expect(soma((await lerParcelas(f.vendaId)).map((p) => p.valor))).toBe((await lerVenda(f.vendaId)).total);
+    // Sem negociação aberta, outro envio é R11.
+    expect(await comSessao(f.u.id, await envio(f, -100n))).toEqual(VENDIDA);
+  });
+
+  it("fora da margem: aguardando no Diretor, viagem vendida, edição travada; devolver reabre; reenviar e aprovar aplicam", async () => {
+    const f = await vendidaSemFixo("99.000");
+    await abrir(f);
+    const versaoDaVenda = (await lerVenda(f.vendaId)).versaoId;
+    const r = await comSessao(f.u.id, await envio(f, -20000n));
+    expect(Object.keys(r).sort()).toEqual(["id", "numero", "ok", "situacao"]);
+    expect(r).toMatchObject({ ok: true, numero: 2, situacao: "diretor" });
+    const id = (r as { id: string }).id;
+    expect(await lerVersao(id)).toMatchObject({ status: "aguardando", vendaId: f.vendaId, aplicadaEm: null });
+    expect(await viagem(f.viagemId)).toMatchObject({ status: "vendida", notaCliente: MOTIVO });
+    expect((await lerVenda(f.vendaId)).versaoId).toBe(versaoDaVenda);
+    expect(await negociacaoDa(f.viagemId)).toMatchObject({ situacao: "enviada", versaoId: id });
+    const pedidos = await comSessao(f.d.id, () => listarPedidosAprovacao());
+    expect(pedidos.aguardando.map((p) => p.versaoId)).toContain(id);
+    const avisos = (await comSessao(f.d.id, () => avisosDaCentral({}))).abertos.filter((a) => a.tipo === "aprovacao");
+    expect(avisos.map((a) => a.titulo)).toEqual(["1 pedido aguardando aprovação"]);
+    expect(await editar(f)).toEqual({ ok: false, erro: MSG_NEGOCIACAO_ENVIADA });
+    // Enviada: outro envio também é recusado.
+    expect(await comSessao(f.u.id, await envio(f, -100n))).toEqual({ ok: false, erro: MSG_NEGOCIACAO_ENVIADA });
+
+    expect(await comSessao(f.d.id, () => devolver(id, DEVOLUCAO))).toEqual({ ok: true });
+    expect(await lerVersao(id)).toMatchObject({ status: "devolvida", comentario: DEVOLUCAO });
+    expect(await negociacaoDa(f.viagemId)).toMatchObject({ situacao: "aberta" });
+    expect((await viagem(f.viagemId)).status).toBe("vendida");
+    // Edição liberada (um item sem cotação recusaria o envio: a cotação do passeio muda).
+    const cot = await cotacaoDoItem(f.passeio.itemId);
+    expect((await comSessao(f.u.id, () => salvarCotacao(f.passeio.itemId, { moeda: "BRL", valor: "450,00", fornecedorId: f.fornecedores.roma }, cot.id))).ok).toBe(true);
+
+    const r2 = await comSessao(f.u.id, await envio(f, -10000n));
+    expect(r2).toEqual({ ok: true, id: expect.any(String), numero: 3, situacao: "diretor" });
+    const id2 = (r2 as { id: string }).id;
+    expect(id2).not.toBe(id);
+    expect(await comSessao(f.d.id, () => aprovar(id2))).toEqual({ ok: true });
+    expect(await lerVersao(id2)).toMatchObject({ status: "aprovada", decididoPor: f.d.id });
+    expect((await lerVersao(id2)).aplicadaEm).not.toBeNull();
+    expect((await lerVenda(f.vendaId)).versaoId).toBe(id2);
+    expect(await viagem(f.viagemId)).toMatchObject({ status: "vendida", versaoAprovadaId: id2, notaCliente: null });
+    expect(await negociacaoDa(f.viagemId)).toMatchObject({ situacao: "aplicada", versaoId: id2 });
+    expect(soma((await lerParcelas(f.vendaId)).map((p) => p.valor))).toBe((await lerVenda(f.vendaId)).total);
+    await ponteFecha(f);
+  });
+
+  it("aprovarComAjuste: a nova aprovada_com_ajuste com venda_id é a aplicada", async () => {
+    const f = await vendidaSemFixo("99.000");
+    await abrir(f);
+    const r = await comSessao(f.u.id, await envio(f, -20000n));
+    const id = (r as { id: string }).id;
+    const ver = await lerVersao(id);
+    const aj = await comSessao(f.d.id, () => aprovarComAjuste(id, { preco: formatarReais(ver.preco + 5000n), forma: BOLETO2 }));
+    expect(aj).toMatchObject({ ok: true, numero: 3 });
+    const nova = await lerVersao((aj as { id: string }).id);
+    expect(nova).toMatchObject({ status: "aprovada_com_ajuste", vendaId: f.vendaId, tipo: "negociacao_cliente", motivo: MOTIVO, preco: ver.preco + 5000n });
+    expect(nova.aplicadaEm).not.toBeNull();
+    expect(await lerVersao(id)).toMatchObject({ status: "devolvida", comentario: MOTIVO_SUBSTITUIDA, aplicadaEm: null });
+    expect((await lerVenda(f.vendaId)).versaoId).toBe(nova.id);
+    expect(await viagem(f.viagemId)).toMatchObject({ status: "vendida", versaoAprovadaId: nova.id });
+    expect(await negociacaoDa(f.viagemId)).toMatchObject({ situacao: "aplicada", versaoId: nova.id });
+    expect(await aplicadas(f)).toHaveLength(1);
+  });
+
+  it("R4 entre o envio e a aprovação: o Diretor recebe a mensagem detalhada e a versão continua aguardando", async () => {
+    const f = await vendidaSemFixo("99.000");
+    await abrir(f);
+    const r = await comSessao(f.u.id, await envio(f, -20000n, { tipo: "boleto", parcelas: 1 }));
+    expect(r).toMatchObject({ ok: true, situacao: "diretor" });
+    const id = (r as { id: string }).id;
+    await db.insert(anexos).values({
+      donoTipo: "parcela",
+      donoId: f.parcelas[1].id,
+      caminho: `parcela/${f.parcelas[1].id}/boleto.pdf`,
+      nome: "boleto.pdf",
+      mime: "application/pdf",
+      tamanho: 100,
+      enviadoPor: f.fin.id,
+    });
+    const venda = await lerVenda(f.vendaId);
+    const parcelas = json(await lerParcelas(f.vendaId));
+    expect(await comSessao(f.d.id, () => aprovar(id))).toEqual({ ok: false, erro: "Remova o anexo da parcela 2 de 2 antes de aplicar a negociação." });
+    expect(await lerVersao(id)).toMatchObject({ status: "aguardando", decididoPor: null, aplicadaEm: null });
+    expect(await negociacaoDa(f.viagemId)).toMatchObject({ situacao: "enviada", versaoId: id });
+    expect(await lerVenda(f.vendaId)).toEqual(venda);
+    expect(json(await lerParcelas(f.vendaId))).toBe(parcelas);
+  });
+
+  it.each(["0.000", "99.000"])("R3 (Margem mínima %s): consultor recebe a mensagem sem valores, o Diretor a detalhada; nada gravado", async (margem) => {
+    const f = await vendidaSemFixo(margem);
+    const cb = await contaBancaria(f.fin.id);
+    for (const p of f.parcelas) {
+      expect(await comSessao(f.fin.id, () => baixarParcela(p.id, { contaBancariaId: cb, recebidaEm: hojeEmCuiaba(), valorRecebido: formatarReais(p.valor) }))).toEqual({ ok: true });
+    }
+    await abrir(f);
+    const antes = await versoesDa(f.viagemId);
+    const fin = await financeiro(f);
+    const r = await comSessao(f.u.id, await envio(f, -100n));
+    expect(r).toEqual({ ok: false, erro: R3_CONSULTOR });
+    expect(json(r)).not.toMatch(/R\$/);
+    const op = await criarUsuarioTeste("operacional");
+    expect(await comSessao(op.id, await envio(f, -100n))).toEqual({ ok: false, erro: R3_CONSULTOR });
+    const d = await comSessao(f.d.id, await envio(f, -100n));
+    expect(d).toMatchObject({ ok: false, erro: expect.stringMatching(/^O novo total \(R\$ .+\) é menor que o já recebido e cancelado \(R\$ .+\)\./) });
+    expect(await versoesDa(f.viagemId)).toEqual(antes);
+    expect(await negociacaoDa(f.viagemId)).toMatchObject({ situacao: "aberta", versaoId: null });
+    expect(await financeiro(f)).toBe(fin);
+  });
+
+  it("R10: V3 sem nada mudado em relação à V2 vendida é recusada (as duas Margens)", async () => {
+    const f = await vendidaSemFixo("0.000");
+    await abrir(f);
+    const total = (await lerVenda(f.vendaId)).total;
+    const enviar = () => enviarParaAprovacao(f.viagemId, { forma: BOLETO2, alteracao: "Desconto", valorNegociado: formatarReais(total - 20000n) });
+    expect(await comSessao(f.u.id, enviar)).toMatchObject({ ok: true, numero: 2, situacao: "aprovada" });
+    await abrir(f);
+    const antes = await versoesDa(f.viagemId);
+    const R10 = { ok: false, erro: "Nada mudou em relação à versão vendida." };
+    expect(await comSessao(f.u.id, enviar)).toEqual(R10);
+    const vig = await comSessao(f.d.id, () => regrasVigentes());
+    expect((await comSessao(f.d.id, () => salvarRegras({ ...vig.valores, margemMinimaPct: "99.000" }))).ok).toBe(true);
+    expect(await comSessao(f.u.id, enviar)).toEqual(R10);
+    expect(await versoesDa(f.viagemId)).toEqual(antes);
+    const [aberta] = await db.select().from(negociacoes).where(and(eq(negociacoes.viagemId, f.viagemId), eq(negociacoes.situacao, "aberta")));
+    expect(aberta).toMatchObject({ versaoId: null });
+  });
+
+  it("segunda negociação depois de uma V2 aplicada: aprovar e devolver acham a enviada (não a antiga); motivo padrão da negociação", async () => {
+    const f = await vendidaSemFixo("0.000");
+    await abrir(f);
+    expect(await comSessao(f.u.id, await envio(f, -20000n))).toMatchObject({ ok: true, numero: 2, situacao: "aprovada" });
+    const vig = await comSessao(f.d.id, () => regrasVigentes());
+    expect((await comSessao(f.d.id, () => salvarRegras({ ...vig.valores, margemMinimaPct: "99.000" }))).ok).toBe(true);
+    await abrir(f);
+    // Tipo informado sem motivo: depois da venda vale o motivo da negociação aberta.
+    const total = (await lerVenda(f.vendaId)).total;
+    const r = await comSessao(f.u.id, () =>
+      enviarParaAprovacao(f.viagemId, { forma: BOLETO2, alteracao: "Outro desconto", tipo: "negociacao_cliente", valorNegociado: formatarReais(total - 10000n) }),
+    );
+    expect(r).toMatchObject({ ok: true, numero: 3, situacao: "diretor" });
+    const id = (r as { id: string }).id;
+    expect(await lerVersao(id)).toMatchObject({ motivo: MOTIVO });
+    expect(await comSessao(f.d.id, () => devolver(id, DEVOLUCAO))).toEqual({ ok: true });
+    const emAndamento = async () => (await db.select().from(negociacoes).where(and(eq(negociacoes.viagemId, f.viagemId), inArray(negociacoes.situacao, ["aberta", "enviada"]))));
+    expect(await emAndamento()).toMatchObject([{ situacao: "aberta" }]);
+    const r2 = await comSessao(f.u.id, await envio(f, -15000n));
+    expect(r2).toMatchObject({ ok: true, numero: 4, situacao: "diretor" });
+    const id2 = (r2 as { id: string }).id;
+    expect(await comSessao(f.d.id, () => aprovar(id2))).toEqual({ ok: true });
+    expect(await aplicadas(f)).toHaveLength(2);
+    expect((await lerVenda(f.vendaId)).versaoId).toBe(id2);
+    expect(await emAndamento()).toEqual([]);
+    const ns = await db.select().from(negociacoes).where(eq(negociacoes.viagemId, f.viagemId));
+    expect(ns.map((n) => n.situacao).sort()).toEqual(["aplicada", "aplicada"]);
+    expect(soma((await lerParcelas(f.vendaId)).map((p) => p.valor))).toBe((await lerVenda(f.vendaId)).total);
+  });
+
+  it("desistir com a negociação enviada ao Diretor: R12", async () => {
+    const f = await vendidaSemFixo("99.000");
+    await abrir(f);
+    expect(await comSessao(f.u.id, await envio(f, -20000n))).toMatchObject({ ok: true, situacao: "diretor" });
+    expect(await comSessao(f.u.id, () => desistirNegociacao(f.viagemId))).toEqual({ ok: false, erro: MSG_DESISTIR_ENVIADA });
+    expect(await negociacaoDa(f.viagemId)).toMatchObject({ situacao: "enviada" });
+  });
+
+  it("corrida 1: dois envios dentro da margem — um aprovado, o outro R11; uma aplicação", async () => {
+    const f = await vendidaSemFixo("0.000");
+    await abrir(f);
+    const e = await envio(f, -20000n);
+    // Uma sessão só para as duas (o mock de sessão é um global).
+    const rs = await comSessao(f.u.id, () => Promise.all([e(), e()]));
+    expect(rs.filter((r) => r.ok)).toHaveLength(1);
+    expect(rs.find((r) => r.ok)).toMatchObject({ situacao: "aprovada" });
+    expect(rs.find((r) => !r.ok)).toEqual(VENDIDA);
+    expect(await aplicadas(f)).toHaveLength(1);
+    expect(soma((await lerParcelas(f.vendaId)).map((p) => p.valor))).toBe((await lerVenda(f.vendaId)).total);
+  }, 60_000);
+
+  it("corrida 2: duas aprovações da mesma versão — uma ok, a outra MSG_JA_DECIDIDO; uma aplicação", async () => {
+    const f = await vendidaSemFixo("99.000");
+    await abrir(f);
+    const id = ((await comSessao(f.u.id, await envio(f, -20000n))) as { id: string }).id;
+    const rs = await comSessao(f.d.id, () => Promise.all([aprovar(id), aprovar(id)]));
+    expect(rs).toContainEqual({ ok: true });
+    expect(rs).toContainEqual({ ok: false, erro: MSG_JA_DECIDIDO });
+    expect(await aplicadas(f)).toHaveLength(1);
+    expect(soma((await lerParcelas(f.vendaId)).map((p) => p.valor))).toBe((await lerVenda(f.vendaId)).total);
+  }, 60_000);
+
+  it("corrida 3: baixa da parcela 2 junto da aprovação de uma V2 maior — Σ parcelas = total, a parcela 1 intacta", async () => {
+    const f = await vendidaSemFixo("99.000");
+    const cb = await contaBancaria(f.fin.id);
+    const [p1, p2] = f.parcelas;
+    expect(await comSessao(f.fin.id, () => baixarParcela(p1.id, { contaBancariaId: cb, recebidaEm: hojeEmCuiaba(), valorRecebido: formatarReais(p1.valor) }))).toEqual({ ok: true });
+    const recebida = (await lerParcelas(f.vendaId))[0];
+    await abrir(f);
+    // Total maior e mesma forma: a baixa vencedora nunca leva a R3.
+    const id = ((await comSessao(f.u.id, await envio(f, 50000n))) as { id: string }).id;
+    const [baixa, aprovacao] = await comSessao(f.d.id, () =>
+      Promise.all([baixarParcela(p2.id, { contaBancariaId: cb, recebidaEm: hojeEmCuiaba(), valorRecebido: formatarReais(p2.valor) }), aprovar(id)]),
+    );
+    expect(aprovacao).toEqual({ ok: true });
+    expect(baixa.ok === true || ("erro" in baixa && typeof baixa.erro === "string")).toBe(true);
+    const ps = await lerParcelas(f.vendaId);
+    expect(soma(ps.map((p) => p.valor))).toBe((await lerVenda(f.vendaId)).total);
+    expect(ps.find((p) => p.id === p1.id)).toEqual(recebida);
+    const p2depois = ps.find((p) => p.id === p2.id)!;
+    // Ou a baixa venceu (a 2 recebida pelo valor antigo e o novo total numa parcela nova), ou a aprovação venceu
+    // (a 2 alterada em aberto antes da baixa).
+    const baixaVenceu = p2depois.status === "recebida" && p2depois.valor === p2.valor;
+    if (baixaVenceu) expect(ps.length).toBeGreaterThan(2);
+    else expect(p2depois.valor).not.toBe(p2.valor);
+    expect(await aplicadas(f)).toHaveLength(1);
+  }, 60_000);
+
+  it("corrida 4: baixa do pagamento do passeio junto da aprovação que retira o passeio — retirada paga ou cancelada sem baixa; a ponte fecha", async () => {
+    const f = await vendidaSemFixo("99.000");
+    const cb = await contaBancaria(f.fin.id);
+    await abrir(f);
+    expect(await comSessao(f.u.id, () => removerItem(f.passeio.itemId))).toEqual({ ok: true });
+    const id = ((await comSessao(f.u.id, await envio(f, -20000n))) as { id: string }).id;
+    const [baixa, aprovacao] = await comSessao(f.d.id, () =>
+      Promise.all([baixarPagamento(f.pagPasseio.id, { pagoEm: "2026-11-21", valorOriginalPago: "500,00", contaBancariaId: cb }), aprovar(id)]),
+    );
+    expect(aprovacao).toEqual({ ok: true });
+    const [conta] = await db.select().from(contasPagar).where(eq(contasPagar.id, f.passeio.id));
+    const linhas = await db.select().from(pagamentosFornecedor).where(eq(pagamentosFornecedor.contaId, f.passeio.id));
+    expect(conta.retiradaVersaoId).toBe(id);
+    if (baixa.ok) {
+      expect(conta).toMatchObject({ status: "paga", previstoVendaBrl: 0n });
+      expect(linhas).toHaveLength(1);
+      expect(linhas[0]).toMatchObject({ status: "pago" });
+    } else {
+      expect(conta.status).toBe("cancelada");
+      expect([MSG_CONTA_CANCELADA, PAGAMENTO_NAO_ENCONTRADO.erro]).toContain(baixa.erro);
+      expect(linhas.every((l) => l.status !== "pago")).toBe(true);
+    }
+    expect(await aplicadas(f)).toHaveLength(1);
+    await ponteFecha(f);
+  }, 60_000);
 });

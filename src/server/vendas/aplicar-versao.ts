@@ -394,22 +394,13 @@ async function aplicarContasNa(
 const ORDEM_RECUSA: Recusa["codigo"][] = ["R1", "R2", "R10", "R13", "R3", "R4", "R5", "R7"];
 
 /**
- * Aplica a versão pós-venda `versaoId` à venda (spec §6.5): venda, versão vigente da viagem, parcelas, passageiros
- * (N16), negociação `aplicada` e a versão com o resumo. O chamador já travou a viagem. Toda recusa (§6.7) vem antes
- * de qualquer escrita; contas, pagamentos e comissões seguem o plano (`aplicarContasNa`).
- * Lança `Error` quando o chamador viola o contrato: versão de outra venda, não aprovada, já aplicada, ou sem a
- * negociação em andamento que a enviou.
+ * Lê o estado travado e planeja a aplicação de `ver` (sem escrever nada): o plano, ou as recusas do §6.7 em ordem.
+ * Lança `Error` para versão de outra venda ou sem a negociação em andamento que a enviou (contrato do chamador).
  */
-export async function aplicarVersaoNaVendaNa(
+async function planejarNa(
   tx: Transacao,
-  usuarioId: string,
-  versaoId: string,
-): Promise<{ ok: true; resumo: ResumoAplicacao } | { ok: false; recusas: Recusa[] }> {
-  const [ver] = await tx.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, versaoId)).for("update");
-  if (!ver) throw new Error("Versão não encontrada");
-  if (ver.status !== "aprovada" && ver.status !== "aprovada_com_ajuste") throw new Error("Versão não aprovada");
-  if (ver.aplicadaEm !== null) throw new Error("Versão já aplicada");
-
+  ver: VersaoLinha,
+): Promise<{ lido: EstadoLido; n: NegociacaoLinha; plano: PlanoAplicacao } | { recusas: Recusa[] }> {
   const lido = await lerNa(tx, ver.viagemId, true);
   const { estado, viagem, venda, negociacao: n } = lido;
   if (ver.vendaId !== venda.id) throw new Error("Versão de outra venda");
@@ -442,9 +433,47 @@ export async function aplicarVersaoNaVendaNa(
       if (cartao) recusas[i] = { ...r, cartao };
     }
     recusas.sort((a, b) => ORDEM_RECUSA.indexOf(a.codigo) - ORDEM_RECUSA.indexOf(b.codigo));
-    return { ok: false, recusas };
+    return { recusas };
   }
   if ("recusas" in plano) throw new Error("Plano sem recusas e sem plano");
+  return { lido, n, plano };
+}
+
+/**
+ * As recusas (§6.7, em ordem) que a aplicação da versão `versaoId` teria agora, sem escrever nada: o envio fora da
+ * Margem mínima confere a versão `aguardando` antes de mandá-la ao Diretor (toda recusa recusa o envio). O chamador
+ * já travou a viagem; a negociação já aponta para a versão (`versao_id`). Vazio = a aplicação passaria.
+ */
+export async function recusasDaAplicacaoNa(tx: Transacao, versaoId: string): Promise<Recusa[]> {
+  const [ver] = await tx.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, versaoId)).for("update");
+  if (!ver) throw new Error("Versão não encontrada");
+  if (ver.aplicadaEm !== null) throw new Error("Versão já aplicada");
+  const r = await planejarNa(tx, ver);
+  return "recusas" in r ? r.recusas : [];
+}
+
+/**
+ * Aplica a versão pós-venda `versaoId` à venda (spec §6.5): venda, versão vigente da viagem, parcelas, passageiros
+ * (N16), negociação `aplicada` e a versão com o resumo. O chamador já travou a viagem. Toda recusa (§6.7) vem antes
+ * de qualquer escrita; contas, pagamentos e comissões seguem o plano (`aplicarContasNa`).
+ * Lança `Error` quando o chamador viola o contrato: versão de outra venda, não aprovada, já aplicada, ou sem a
+ * negociação em andamento que a enviou.
+ */
+export async function aplicarVersaoNaVendaNa(
+  tx: Transacao,
+  usuarioId: string,
+  versaoId: string,
+): Promise<{ ok: true; resumo: ResumoAplicacao } | { ok: false; recusas: Recusa[] }> {
+  const [ver] = await tx.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, versaoId)).for("update");
+  if (!ver) throw new Error("Versão não encontrada");
+  if (ver.status !== "aprovada" && ver.status !== "aprovada_com_ajuste") throw new Error("Versão não aprovada");
+  if (ver.aplicadaEm !== null) throw new Error("Versão já aplicada");
+
+  const r = await planejarNa(tx, ver);
+  if ("recusas" in r) return { ok: false, recusas: r.recusas };
+  const { lido, n, plano } = r;
+  const { viagem, venda } = lido;
+  const snapshot = ver.snapshot as Snapshot;
 
   const agora = new Date();
 
