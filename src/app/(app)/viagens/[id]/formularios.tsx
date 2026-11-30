@@ -144,6 +144,8 @@ export function FormCotacao({
   const [nComissao, setNComissao] = useState("");
   const novo = useAcao();
   const [comissao, setComissao] = useState(cotacao ? pctParaCampo(cotacao.comissaoPct) : "");
+  // A comissão no campo veio do padrão do fornecedor escolhido (e não foi digitada)?
+  const [comissaoDoPadrao, setComissaoDoPadrao] = useState(false);
   const [desconto, setDesconto] = useState(cotacao?.descontoAVistaPct ? pctParaCampo(cotacao.descontoAVistaPct) : "");
   const [tarifa, setTarifa] = useState(cotacao && cotacao.tarifaFixa > 0n ? reaisParaCampo(cotacao.tarifaFixa) : "");
 
@@ -188,6 +190,9 @@ export function FormCotacao({
         setNovosFornecedores((l) => [...l, f]);
         setFornecedorId(id);
         if (nComissao.trim()) setComissao(nComissao.trim());
+        // Sem comissão no cadastro: o padrão do fornecedor anterior não passa para o novo (que fica com 0%).
+        else if (comissaoDoPadrao) setComissao(pctParaCampo("0.000"));
+        setComissaoDoPadrao(!!nComissao.trim() || comissaoDoPadrao);
         if (aereo) setTarifa("");
         a.limparCampo("fornecedorId");
         setCadastrado(id);
@@ -201,8 +206,10 @@ export function FormCotacao({
     const f = todos.find((x) => x.id === id);
     if (!f) return;
     setComissao(pctParaCampo(f.comissaoPct));
+    setComissaoDoPadrao(true);
     if (aereo) setTarifa(f.tarifaFixa > 0n ? reaisParaCampo(f.tarifaFixa) : "");
     a.limparCampo("comissao");
+    a.limparCampo("fornecedorId");
   }
 
   function salvar() {
@@ -260,7 +267,7 @@ export function FormCotacao({
           )}
         </Campo>
         <Campo label="Comissão (%)">
-          <input inputMode="decimal" placeholder="0" className={`${inputCls} ${marca("comissao")}`} value={comissao} onChange={(e) => { setComissao(e.target.value); a.limparCampo("comissao"); }} />
+          <input inputMode="decimal" placeholder="0" className={`${inputCls} ${marca("comissao")}`} value={comissao} onChange={(e) => { setComissao(e.target.value); setComissaoDoPadrao(false); a.limparCampo("comissao"); }} />
           <Erro texto={a.campos.comissao} />
         </Campo>
         <Campo label="Desconto à vista (%)">

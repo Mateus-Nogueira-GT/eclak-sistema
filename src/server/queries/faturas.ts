@@ -65,7 +65,8 @@ export async function vendasParaFaturar(): Promise<VendaParaFaturar[]> {
     ...l,
     codigoViagem: formatarCodigoViagem(codigoCliente, seq),
     forma: rotuloForma(forma as FormaPagamento),
-    bloqueios: bloqueios.get(l.vendaId)!,
+    // Venda ausente no mapa: falha fechado, como nos núcleos de emissão.
+    bloqueios: bloqueios.get(l.vendaId) ?? [{ motivo: "venda_a_completar" as const, detalhe: null }],
   }));
 }
 
