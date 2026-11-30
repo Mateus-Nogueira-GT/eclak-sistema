@@ -7,6 +7,9 @@ import {
   completarVendaSchema,
   contestacaoSchema,
   dadosDaConferenciaSchema,
+  dadosDaFaturaSchema,
+  MSG_DADOS_INVALIDOS,
+  MSG_DOCUMENTO,
   fechamentoSchema,
   vencimentosEmOrdem,
   formaFornecedorSchema,
@@ -176,5 +179,21 @@ describe("entradas do financeiro da viagem", () => {
     expect(msg(contestacaoSchema.safeParse(""))).toBe("Escreva a contestação");
     expect(msg(motivoSchema.safeParse(""))).toBe("Escreva o motivo");
     expect(motivoSchema.parse("  Fornecedor faliu ")).toBe("Fornecedor faliu");
+  });
+});
+
+describe("dadosDaFaturaSchema", () => {
+  it("apara o nome e guarda só os dígitos do documento", () => {
+    expect(dadosDaFaturaSchema.parse({ faturaNome: " Ana ", faturaDocumento: "529.982.247-25" })).toEqual({
+      faturaNome: "Ana",
+      faturaDocumento: "52998224725",
+    });
+  });
+
+  it("documento inválido e chave extra falham com as mensagens do domínio", () => {
+    expect(dadosDaFaturaSchema.safeParse({ faturaNome: "Ana", faturaDocumento: "123" }).error?.issues[0].message).toBe(MSG_DOCUMENTO);
+    expect(
+      dadosDaFaturaSchema.safeParse({ faturaNome: "Ana", faturaDocumento: "52998224725", x: 1 }).error?.issues[0].message,
+    ).toBe(MSG_DADOS_INVALIDOS);
   });
 });
