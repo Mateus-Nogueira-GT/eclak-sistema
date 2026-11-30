@@ -264,7 +264,15 @@ Contratos para as próximas etapas:
   - **Etapa 3 (M2):** acrescenta `dados_para_faturar` (uma linha em cada mapa), o campo `faltas` e a leitura do titular e dos passageiros dentro de `motivosDasVendas`; pode ler as pessoas `for share` sempre (em autocommit a trava não prende nada). Não mexe nos núcleos.
   - **Etapa 4:** acrescenta `negociacao_a_conferir` e `negociacaoAConferir`. A V2 depois da venda não devolve a venda para "a completar" (C2).
   - **Etapa 5:** dona da tela da fila; lê `bloqueios` de `vendasParaFaturar` sem recalcular a regra; cria a correção de nome e documento (M4) e troca "fatura" por "fatura ativa" nas recusas (`desfazerConferencia` e `faturaEmitida`).
+- **Schema da conferência:** o de referência é `dadosDaConferenciaSchema` (`src/domain/venda-entrada.ts`), o mesmo que a action usa; `completarVendaSchema` é só um alias dele. Aceita a lista de parcelas vazia (sem parcela aberta); o conjunto das parcelas e a ordem dos vencimentos (só entre as abertas, `vencimentosEmOrdem`) a action confere contra o banco. Chave desconhecida volta com "Dados inválidos: recarregue a página e tente de novo".
 - **View (§5.2):** toda versão futura de `lancamentos_financeiros` (a da etapa 5 inclusive) parte da 0065 e mantém `cliente_grupo`, o `coalesce` de `pessoa` e a coluna `venda_a_completar` no fim.
+
+Para o merge (revisão final, I1):
+- Fazer o merge desta etapa depois da etapa 1, rebaseada em cima dela.
+- As migrações 0064 e 0065 colidem em número com as da etapa 3 (`0064_furry_lyja`); a etapa 3 renumera e regenera as dela (journal e snapshots) depois deste merge.
+- Conflitos em `src/domain/perfis.ts` e `src/components/shell.tsx`: manter `/propostas` no lugar de `/vendas` em todos os perfis, na ordem da etapa 1.
+- Conflitos em `src/app/(app)/viagens/[id]/page.tsx` e `src/server/queries/viagens.ts`: manter a bifurcação por perfil (`obterVendaOperacional` para consultor e operacional) e `statusOperacionalDaViagem`.
+- Depois do merge, rodar de novo `tests/domain/perfis.test.ts`, `tests/integracao/{financeiro-viagem,inventario-acesso,chat}.test.ts` e o smoke HTML/RSC autenticado.
 
 Rulings da execução (registrados no ledger da etapa):
 - Sem parcela aberta (Pix integral recebido antes da conferência), `completarVenda` aceita a lista vazia e preserva os vencimentos, para a venda não ficar sem caminho para faturar (custo de trocar: aceitar o bloqueio ou impedir a baixa integral antes da conferência).
@@ -285,6 +293,10 @@ Para o Mateus conferir (spec §7; os itens com custo de trocar estão lá):
 - 19: o texto da tarefa automática passou a "Encaminhar ao financeiro nome e CPF/CNPJ da fatura" (só nas tarefas novas; a chave `venda.fatura` não mudou).
 - 21: as parcelas a completar ficam fora só do aviso de parcela vencida; a lista e o fluxo de caixa as contam, e o link do aviso pode abrir mais linhas do que a contagem.
 - 22: "Desfazer conferência" volta a venda inteira para "a completar" (selo e aviso voltam).
+- M1 (revisão final): viagem conciliada aparece como "Concluída" para o comercial mesmo antes do fim da viagem (é o §6.5 ao pé da letra). Alternativa: derivar o status operacional só das datas, ignorando a conciliação.
+- M4: a ordem dos vencimentos é conferida só entre as parcelas em aberto (as recebidas ficam como estão); decidir se as não abertas entram na checagem.
+- M8: o aviso de caixa a montar some quando a viagem é conciliada, e dá para deduzir a conciliação (mesma classe da C13, herdada da 5b).
+- Recomendação: rodar a 0064 numa cópia da produção antes do deploy (a suíte não exercita o upgrade com dados reais).
 
 Testes: lint e typecheck limpos; domínio 667 (36 arquivos); integração completa sob a trava, com `rls.test.ts`, 879/879 em 54 arquivos (rodada com `--testTimeout=60000 --hookTimeout=60000`: com o tempo padrão de 5 s e a máquina sobrecarregada por outros projetos, alguns testes estouraram o tempo); `npm run build` ok. Cada um dos 30 pontos do inventário §4 tem teste de recusa ou de projeção (`tests/integracao/inventario-acesso.test.ts` cobre tarefas, roteiros, dailies, cabeçalho, busca por código, proposta, precificação e fornecedores como consultor e operacional, e as actions de lançamentos recusadas pelos dois), ou verificação do HTML autenticado: com o seed, em 1440 e 390, consultor e operacional não recebem no HTML nem no payload RSC da viagem vendida e de `/propostas` nenhum valor de parcela, CPF do titular, "Recebido", "A receber", "fatura em nome", "conciliada" ou chave financeira (a única exceção é por desenho: o cartão "Venda" mostra a observação que o comercial escreveu no aceite, e na Ribeiro do seed ela cita a entrada de R$ 25.000,00; a observação é texto livre do comercial e pode trazer valores); o fin_operacional vê o aviso, o selo na fila e na lista, confere a Teixeira e o aviso some e "Emitir fatura" aparece.
 

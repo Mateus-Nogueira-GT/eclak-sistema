@@ -8,6 +8,7 @@ import {
   contestacaoSchema,
   dadosDaConferenciaSchema,
   fechamentoSchema,
+  vencimentosEmOrdem,
   formaFornecedorSchema,
   motivoPrevistoSchema,
   motivoSchema,
@@ -36,7 +37,7 @@ describe("fechamentoSchema", () => {
     for (const dadosAntigos of [
       { parcelas: 4 }, { primeiroVencimento: HOJE }, { faturaNome: "Marcos Souza" },
       { faturaDocumento: "52998224725" }, { fornecedorCartaoId: CB },
-    ]) expect(erro(dadosAntigos)).not.toBeNull();
+    ]) expect(erro(dadosAntigos)).toBe("Dados inválidos: recarregue a página e tente de novo");
   });
 
   it("valida a data do aceite e o parcelamento da forma", () => {
@@ -74,25 +75,24 @@ describe("completarVendaSchema", () => {
     }
   });
 
-  it("exige de 1 a 10 parcelas, vencimentos depois do aceite e em ordem", () => {
-    expect(erro({ parcelas: [] })).not.toBeNull();
+  it("aceita lista vazia, até 10 parcelas, vencimentos depois do aceite; a ordem é de vencimentosEmOrdem", () => {
+    expect(completarVendaSchema).toBe(dadosDaConferenciaSchema);
+    expect(erro({ parcelas: [] })).toBeNull();
     expect(erro({ parcelas: Array(11).fill(parcela) })).not.toBeNull();
     expect(erro({ parcelas: [{ ...parcela, vencimento: "2026-11-19" }] })).toBe("O vencimento não pode ser antes do aceite");
     expect(erro({ parcelas: [{ ...parcela, vencimento: aceite.aceiteEm }] })).toBeNull();
-    expect(erro({ parcelas: [parcela, { id: "2b7cf38e-ad55-4382-9721-495fc24b03b1", vencimento: aceite.aceiteEm }] }))
-      .toBe("Os vencimentos têm de seguir a ordem das parcelas");
+    expect(vencimentosEmOrdem([HOJE, aceite.aceiteEm])).toBe(false);
+    expect(vencimentosEmOrdem([aceite.aceiteEm, HOJE])).toBe(true);
   });
 
   it("delega o conjunto e a ordem das parcelas à action quando o banco é a referência", () => {
-    const dadosDaAction = dadosDaConferenciaSchema(aceite.aceiteEm);
     const parcelas = [parcela, { id: "2b7cf38e-ad55-4382-9721-495fc24b03b1", vencimento: aceite.aceiteEm }];
-    expect(dadosDaAction.safeParse({ ...fatura, parcelas }).success).toBe(true);
-    expect(dadosDaAction.safeParse({ ...fatura, parcelas: [] }).success).toBe(true);
+    expect(schema.safeParse({ ...fatura, parcelas }).success).toBe(true);
   });
 
   it("recusa chaves extras na entrada e nas parcelas", () => {
-    expect(erro({ forma: { tipo: "pix", parcelas: 1 } })).not.toBeNull();
-    expect(erro({ parcelas: [{ ...parcela, meio: "pix" }] })).not.toBeNull();
+    expect(erro({ forma: { tipo: "pix", parcelas: 1 } })).toBe("Dados inválidos: recarregue a página e tente de novo");
+    expect(erro({ parcelas: [{ ...parcela, meio: "pix" }] })).toBe("Dados inválidos: recarregue a página e tente de novo");
   });
 });
 

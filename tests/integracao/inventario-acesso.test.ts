@@ -62,7 +62,11 @@ let x: Fixture;
 let op: string;
 let codigo: string;
 
-/** Sem chave financeira, sem valor de parcela, sem CPF e sem situação de pagamento. */
+/**
+ * Sem chave financeira, sem valor de parcela, sem CPF e sem situação de pagamento.
+ * Limite: a checagem de chave olha só `"chave":` no JSON; um valor financeiro sob outro nome de
+ * chave, ou dentro de texto livre, só é pego pela checagem dos valores das parcelas e do CPF/situação.
+ */
 function semDadoFinanceiro(rotulo: string, resposta: unknown) {
   const texto = json(resposta);
   for (const k of CHAVES_FINANCEIRAS) expect([rotulo, texto.includes(`"${k}":`)]).toEqual([rotulo, false]);

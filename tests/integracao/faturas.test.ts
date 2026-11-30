@@ -166,6 +166,20 @@ describe("bloqueio da fatura (etapa 2 dos ajustes, §6.8)", () => {
   }, 60_000);
 });
 
+describe("reemitirFatura com a fatura em dia", () => {
+  it("bloqueio forçado recusa com o motivo da venda a completar, não com 'já está atualizada', e nada muda", async () => {
+    const x = await vendida();
+    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: true, numero: 1405 });
+    const [f] = await db.select().from(faturas).where(eq(faturas.vendaId, x.vendaId));
+    await db.update(vendas).set({ conferidaEm: null, conferidaPor: null }).where(eq(vendas.id, x.vendaId));
+    const auditorias = (await db.select().from(auditoria).where(eq(auditoria.tabela, "faturas_versoes"))).length;
+    expect(await comSessao(x.fin.id, () => reemitirFatura(f.id))).toEqual({ ok: false, erro: MSG_A_COMPLETAR });
+    expect(await db.select().from(faturasVersoes).where(eq(faturasVersoes.faturaId, f.id))).toHaveLength(1);
+    expect(await db.select().from(auditoria).where(eq(auditoria.tabela, "faturas_versoes"))).toHaveLength(auditorias);
+    expect(await contador()).toBe(1406);
+  }, 60_000);
+});
+
 describe("reemitirFatura", () => {
   it("parcela cancelada depois da emissão: desatualizada; reemite a versão 2 com o mesmo número; a versão 1 fica fixa", async () => {
     const x = await vendida();

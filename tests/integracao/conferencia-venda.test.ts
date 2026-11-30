@@ -126,6 +126,23 @@ describe("conferência da venda", () => {
     expect(await lerVenda(x.vendaId)).toMatchObject({ fornecedorCartaoId: x.fornecedores.roma });
   });
 
+  it("cartão direto com a parcela do cartão cancelada antes da conferência não exige fornecedor", async () => {
+    const x = await vendida({ aCompletar: true, cartao: "hotel" });
+    const doCartao = (await lerParcelas(x.vendaId)).filter((p) => p.meio === "cartao_fornecedor");
+    expect(doCartao.length).toBeGreaterThan(0);
+    for (const p of doCartao) {
+      expect(await comSessao(x.fin.id, () => cancelarParcela(p.id, "Cliente trocou a forma de pagamento"))).toEqual({ ok: true });
+    }
+    const abertas = (await lerParcelas(x.vendaId)).filter((p) => p.status === "a_receber");
+    const r = await comSessao(x.fin.id, () => completarVenda(x.vendaId, {
+      ...FATURA,
+      parcelas: abertas.map((p) => ({ id: p.id, vencimento: p.vencimento })),
+    }));
+    expect(r).toEqual({ ok: true });
+    expect(await lerVenda(x.vendaId)).toMatchObject({ fornecedorCartaoId: null, faturaDocumento: "52998224725" });
+    expect((await lerVenda(x.vendaId)).conferidaEm).not.toBeNull();
+  });
+
   it("serializa duas conferências e grava uma única auditoria de transição", async () => {
     const x = await vendida({ aCompletar: true });
     const e = dados(x);

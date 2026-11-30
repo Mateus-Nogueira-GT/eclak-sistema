@@ -48,6 +48,13 @@ export const obrigatorio = (msg: string, max: number) =>
 export const data = (msg: string) =>
   z.string({ error: msg }).trim().min(1, msg).refine(dataReal, "Data inválida");
 
+export const MSG_DADOS_INVALIDOS = "Dados inválidos: recarregue a página e tente de novo";
+
+/** Chave desconhecida vem de formulário desatualizado: mensagem em pt-BR no lugar da padrão do Zod. */
+const chaveDesconhecida = {
+  error: (i: { code: string }) => (i.code === "unrecognized_keys" ? MSG_DADOS_INVALIDOS : undefined),
+};
+
 /** A forma e o parcelamento precisam coincidir com a versão aprovada. O aceite pertence ao calendário de Cuiabá. */
 export function fechamentoSchema(hoje: string = hojeEmCuiaba()) {
   return z.strictObject({
@@ -55,7 +62,7 @@ export function fechamentoSchema(hoje: string = hojeEmCuiaba()) {
     forma: formaSchema(10),
     comprovante: texto(4000),
     observacao: texto(4000),
-  });
+  }, chaveDesconhecida);
 }
 
 /** A action verifica o conjunto e a ordem das parcelas contra o banco sob a trava. */
@@ -63,7 +70,7 @@ export function dadosDaConferenciaSchema(aceiteEm: string) {
   const parcela = z.strictObject({
     id: z.uuid(MSG_PARCELAS_MUDARAM).transform((id) => id.toLowerCase()),
     vencimento: data(MSG_VENCIMENTO).refine((v) => v >= aceiteEm, MSG_VENCIMENTO_ANTES_DO_ACEITE),
-  });
+  }, chaveDesconhecida);
   return z.strictObject({
     parcelas: z.array(parcela).max(10, MSG_PARCELAS_MUDARAM),
     faturaNome: obrigatorio(MSG_FATURA_NOME, 200),
@@ -77,17 +84,15 @@ export function dadosDaConferenciaSchema(aceiteEm: string) {
       (v) => (v === "" || v === null ? undefined : v),
       z.uuid(MSG_FORNECEDOR_CARTAO).transform((id) => id.toLowerCase()).optional(),
     ),
-  });
+  }, chaveDesconhecida);
 }
 
-/** Validação do formulário com as linhas na ordem do número da parcela. */
-export function completarVendaSchema(aceiteEm: string) {
-  const dados = dadosDaConferenciaSchema(aceiteEm);
-  return dados.extend({ parcelas: dados.shape.parcelas.min(1, MSG_PARCELAS_MUDARAM) }).refine(
-    ({ parcelas }) => vencimentosEmOrdem(parcelas.map((p) => p.vencimento)),
-    { message: MSG_ORDEM_VENCIMENTOS, path: ["parcelas"] },
-  );
-}
+/**
+ * Mesmo schema da action de conferência (fonte única). Aceita lista vazia: sem parcela aberta
+ * não há vencimento a conferir. Conjunto e ordem das parcelas são conferidos contra o banco
+ * (`vencimentosEmOrdem` só entre as abertas).
+ */
+export const completarVendaSchema = dadosDaConferenciaSchema;
 
 export function vencimentosEmOrdem(vencimentos: readonly string[]): boolean {
   return vencimentos.every((vencimento, indice) => indice === 0 || vencimento >= vencimentos[indice - 1]);

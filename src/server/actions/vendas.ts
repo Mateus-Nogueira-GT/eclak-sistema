@@ -254,7 +254,8 @@ export async function completarVenda(vendaId: string, dados: CompletarVendaEntra
     const ajustes = abertas.map((p) => ({ parcela: p, vencimento: datasPorId.get(p.id)! }));
     if (!vencimentosEmOrdem(ajustes.map((a) => a.vencimento))) return falha(MSG_ORDEM_VENCIMENTOS, "parcelas");
 
-    const cartaoDireto = (venda.forma as FormaPagamento).tipo === "cartao_fornecedor";
+    // Igual à view e a obterViagemVendida: cartão direto = há parcela do cartão não cancelada.
+    const cartaoDireto = parcelas.some((p) => p.meio === "cartao_fornecedor" && p.status !== "cancelada");
     if (cartaoDireto && !e.fornecedorCartaoId && !venda.fornecedorCartaoId) return FORNECEDOR_CARTAO;
     if (cartaoDireto && e.fornecedorCartaoId) {
       const parcelasCartao = parcelas.filter((p) => p.meio === "cartao_fornecedor");

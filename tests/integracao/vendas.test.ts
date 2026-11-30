@@ -317,11 +317,18 @@ describe("fecharVenda", () => {
     expect(await f({ aceiteEm: "2999-01-01" })).toMatchObject({ ok: false, erro: "Data do aceite no futuro" });
     expect(await comSessao(u.id, () => fecharVenda("x", fechamento))).toEqual({ ok: false, erro: "Orçamento não encontrado" });
     const op = await criarUsuarioTeste("operacional");
-    const entradaAntiga = { ...fechamento, primeiroVencimento: "2026-12-10" };
+    const chavesAntigas = {
+      parcelas: 4, primeiroVencimento: "2026-12-10", faturaNome: "Marcos Souza",
+      faturaDocumento: "52998224725", fornecedorCartaoId: "5b0d4a52-6a28-4f6f-8b0e-2f1c7d9f3a11",
+    };
     for (const usuarioId of [u.id, op.id]) {
-      expect(await comSessao(usuarioId, () => fecharVenda(viagemId, entradaAntiga))).toMatchObject({ ok: false });
+      for (const [chave, valor] of Object.entries(chavesAntigas)) {
+        const entrada = { ...fechamento, [chave]: valor } as unknown as FechamentoEntrada;
+        expect([chave, await comSessao(usuarioId, () => fecharVenda(viagemId, entrada))])
+          .toMatchObject([chave, { ok: false, erro: "Dados inválidos: recarregue a página e tente de novo" }]);
+        await nadaGravado(viagemId);
+      }
     }
-    await nadaGravado(viagemId);
     expect((await viagem(viagemId)).status).toBe("aprovado");
   });
 
