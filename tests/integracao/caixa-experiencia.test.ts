@@ -104,9 +104,12 @@ describe("caixa de experiência", () => {
     await db.update(viagens).set({ status: "aprovado" }).where(eq(viagens.id, x.viagemId));
     expect(await comSessao(x.u.id, () => salvarCaixa(x.viagemId, [{ produtoId: p1, quantidade: 1 }]))).toEqual({ ok: false, erro: MSG_NAO_VENDIDA });
     await db.update(viagens).set({ status: "vendida", conciliadaEm: new Date() }).where(eq(viagens.id, x.viagemId));
-    expect(await comSessao(x.u.id, () => salvarCaixa(x.viagemId, [{ produtoId: p1, quantidade: 1 }]))).toEqual({ ok: false, erro: MSG_CONCILIADA });
-    expect(await comSessao(x.u.id, () => confirmarCaixa(x.viagemId))).toEqual({ ok: false, erro: MSG_CONCILIADA });
-    expect(await comSessao(x.u.id, () => cancelarCaixa(x.viagemId, "Cliente desistiu"))).toEqual({ ok: false, erro: MSG_CONCILIADA });
+    const op = await criarUsuarioTeste("operacional");
+    for (const [uid, erro] of [[x.u.id, "Esta caixa de experiência está disponível apenas para leitura"], [op.id, "Esta caixa de experiência está disponível apenas para leitura"], [x.fin.id, MSG_CONCILIADA]]) {
+      expect(await comSessao(uid, () => salvarCaixa(x.viagemId, [{ produtoId: p1, quantidade: 1 }]))).toEqual({ ok: false, erro });
+      expect(await comSessao(uid, () => confirmarCaixa(x.viagemId))).toEqual({ ok: false, erro });
+      expect(await comSessao(uid, () => cancelarCaixa(x.viagemId, "Cliente desistiu"))).toEqual({ ok: false, erro });
+    }
     expect(await caixasDa(x.viagemId)).toEqual([]);
   });
 

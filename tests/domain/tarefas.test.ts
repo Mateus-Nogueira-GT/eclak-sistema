@@ -59,7 +59,7 @@ describe("tarefas automáticas", () => {
     expect(ts.map((t) => t.chave)).toEqual(["venda.whatsapp", "venda.fatura", "venda.comparativo", "venda.reservas", "venda.drive"]);
     expect(ts.map((t) => t.item)).toEqual([
       "Criar grupo no WhatsApp",
-      "Encaminhar informações para emissão da fatura",
+      "Encaminhar ao financeiro nome e CPF/CNPJ da fatura",
       "Fazer comparativo de valores de fornecedores",
       "Realizar reserva da hotelaria e do transfer",
       "Abrir pasta no Google Drive",

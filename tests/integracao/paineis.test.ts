@@ -19,6 +19,8 @@ import { saldosDasContas } from "@/server/queries/caixa";
 import { nomeDoConsultor, obterVisaoGeral, relatorioBancos, relatorioConsultores, relatorioContas, relatorioDre, relatorioMargens } from "@/server/queries/paineis";
 import { regrasVigentes } from "@/server/queries/regras";
 import { margensVendidas, obterViagemVendida } from "@/server/queries/vendas";
+import ImprimirRelatorio from "@/app/(app)/financeiro/relatorios/imprimir/page";
+import ImprimirFatura from "@/app/(app)/financeiro/faturas/[id]/imprimir/page";
 import { GET } from "@/app/(app)/financeiro/relatorios/planilha/route";
 import { hrefCategoria } from "@/app/(app)/financeiro/relatorios/tabelas";
 import { filtroDaUrl } from "@/domain/financeiro-entrada";
@@ -560,10 +562,17 @@ describe("planilha dos relatórios (CSV)", () => {
     expect(dre.headers.get("content-disposition")).toBe('attachment; filename="relatorio-dre-2027-01_2027-03.csv"');
     expect(await dre.text()).toMatch(/^Linha;Valor\r\n/);
 
-    const negada = await comSessao(a.u.id, () => GET(url("rel=dre&de=2027-01&ate=2027-01")));
-    expect(negada.status).toBe(403);
-    expect(await negada.text()).toBe("");
-    expect(negada.headers.get("content-type") ?? "").not.toMatch(/csv/);
+    const op = await criarUsuarioTeste("operacional");
+    for (const uid of [a.u.id, op.id]) {
+      const negada = await comSessao(uid, () => GET(url("rel=dre&de=2027-01&ate=2027-01")));
+      expect(negada.status).toBe(403);
+      expect(await negada.text()).toBe("");
+      expect(negada.headers.get("content-type") ?? "").not.toMatch(/csv/);
+      await expect(comSessao(uid, () => ImprimirRelatorio({ searchParams: Promise.resolve({ rel: "dre" }) })))
+        .rejects.toMatchObject({ digest: expect.stringContaining("/sem-acesso") });
+      await expect(comSessao(uid, () => ImprimirFatura({ params: Promise.resolve({ id: a.vendaId }), searchParams: Promise.resolve({}) })))
+        .rejects.toMatchObject({ name: "ErroAcesso" });
+    }
   });
 
   it("período inválido cai no mês atual; rel desconhecido vira DRE", async () => {

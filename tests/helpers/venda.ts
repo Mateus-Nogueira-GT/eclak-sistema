@@ -2,6 +2,7 @@
 // arquivo de teste, os mocks de `next/cache` e `@/server/supabase` (vi.mock só vale no arquivo de teste).
 import { asc, eq } from "drizzle-orm";
 import type { FormaPagamento } from "@/domain/precificacao";
+import { somarMeses } from "@/domain/venda";
 import { db } from "@/server/db/client";
 import { comissoes, contasPagar, pagamentosFornecedor, parcelasReceber } from "@/server/db/schema";
 import { salvarCliente, type ClienteEntrada } from "@/server/actions/clientes";
@@ -10,7 +11,7 @@ import { salvarRegras } from "@/server/actions/regras";
 import { regrasVigentes } from "@/server/queries/regras";
 import { aprovar, enviarParaAprovacao } from "@/server/actions/aprovacoes";
 import { criarOrcamento, salvarCotacao, salvarItem, type ItemEntrada } from "@/server/actions/viagens";
-import { fecharVenda } from "@/server/actions/vendas";
+import { completarVenda, fecharVenda } from "@/server/actions/vendas";
 import { salvarContaBancaria } from "@/server/actions/financeiro";
 import { criarCartao } from "@/server/actions/cartoes";
 import { obterCliente } from "@/server/queries/clientes";
@@ -95,9 +96,10 @@ export async function cotacao(uid: string, itemId: string, dados: Record<string,
  * Viagem vendida em boleto 2x: hotel em fornecedor comissionado (3.106,00, 4% a receber, 4% à vista), passeio net
  * (500,00), transfer em EUR net (1.000,00 EUR), aéreo (8.000,00) e a taxa de roteiro automática. Com `cartao`, a
  * venda é "Cartão direto no fornecedor" (1 parcela) recebida no cartão desse fornecedor (hotel = Palazzo Hotels,
- * passeio = Roma Tours, transfer = Euro Transfer). `forma` troca a forma de pagamento (ex.: crédito com antecipação).
+ * passeio = Roma Tours, transfer = Euro Transfer). `forma` troca o meio de pagamento.
+ * `aCompletar` deixa a venda pendente de conferência e usa os vencimentos provisórios.
  */
-export async function vendida(o: { florenca?: boolean; cartao?: "hotel" | "passeio" | "transfer"; forma?: FormaPagamento } = {}) {
+export async function vendida(o: { florenca?: boolean; cartao?: "hotel" | "passeio" | "transfer"; forma?: FormaPagamento; aCompletar?: boolean } = {}) {
   const u = await criarUsuarioTeste("consultor");
   const d = await criarUsuarioTeste("diretor");
   const fin = await criarUsuarioTeste("fin_operacional");
@@ -145,26 +147,33 @@ export async function vendida(o: { florenca?: boolean; cartao?: "hotel" | "passe
     fecharVenda(viagemId, {
       aceiteEm: "2026-11-20",
       forma,
-      parcelas: forma.parcelas,
-      primeiroVencimento: "2026-12-10",
-      faturaNome: "Marcos Souza",
-      faturaDocumento: "529.982.247-25",
-      fornecedorCartaoId,
     }),
   );
   if (!f.ok) throw new Error(f.erro);
+  const lerParcelas = () => db.select().from(parcelasReceber).where(eq(parcelasReceber.vendaId, f.id)).orderBy(asc(parcelasReceber.numero));
+  if (!o.aCompletar) {
+    const parcelas = await lerParcelas();
+    const conferida = await comSessao(fin.id, () => completarVenda(f.id, {
+      parcelas: parcelas.map((p) => ({ id: p.id, vencimento: somarMeses("2026-12-10", p.numero - 1) })),
+      faturaNome: "Marcos Souza",
+      faturaDocumento: "529.982.247-25",
+      fornecedorCartaoId,
+    }));
+    if (!conferida.ok) throw new Error(conferida.erro);
+  }
 
   const contas = await db.select().from(contasPagar).where(eq(contasPagar.viagemId, viagemId));
   const conta = (itemId: string) => contas.find((x) => x.itemId === itemId)!;
   const pagamentoDa = async (contaId: string) =>
     (await db.select().from(pagamentosFornecedor).where(eq(pagamentosFornecedor.contaId, contaId)).orderBy(asc(pagamentosFornecedor.numero)))[0];
-  const parcelas = await db.select().from(parcelasReceber).where(eq(parcelasReceber.viagemId, viagemId)).orderBy(asc(parcelasReceber.numero));
+  const parcelas = await lerParcelas();
   const [comissao] = await db.select().from(comissoes).where(eq(comissoes.viagemId, viagemId));
   return {
     u,
     d,
     fin,
     viagemId,
+    vendaId: f.id,
     fornecedores: { palazzo, roma, euro },
     hotel: conta(hotel),
     passeio: conta(passeio),

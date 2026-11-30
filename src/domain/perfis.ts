@@ -5,6 +5,8 @@ export const PERFIS_VALORES = [
   "fin_operacional",
   "fin_estrategico",
 ] as const;
+/** Quem registra o aceite e os retornos do cliente em Propostas. */
+export const PERFIS_VENDA = PERFIS_VALORES;
 /** Quem usa as telas e actions do financeiro (fatia 4). */
 export const PERFIS_FINANCEIRO = ["diretor", "fin_operacional", "fin_estrategico"] as const;
 export const FILIAIS = ["Rondonópolis", "RS"] as const;
@@ -27,11 +29,11 @@ const AVISOS = "/avisos";
 
 // Fatias seguintes acrescentam rotas aqui.
 export const ROTAS_POR_PERFIL: Record<Perfil, string[]> = {
-  diretor: ["/visao-geral", "/clientes", "/viagens", "/fornecedores", "/vendas", "/aprovacoes", "/admin/usuarios", "/admin/parametros", "/admin/integracoes", "/financeiro", ...OPERACAO, AVISOS],
-  consultor: ["/viagens", "/clientes", "/fornecedores", "/vendas", ...OPERACAO, AVISOS],
-  operacional: ["/viagens", "/clientes", "/fornecedores", "/vendas", ...OPERACAO, AVISOS],
-  fin_operacional: ["/financeiro/lancamentos", "/clientes", "/viagens", "/fornecedores", "/financeiro", ...OPERACAO, AVISOS],
-  fin_estrategico: ["/visao-geral", "/clientes", "/viagens", "/fornecedores", "/financeiro", ...OPERACAO, AVISOS],
+  diretor: ["/visao-geral", "/clientes", "/viagens", "/fornecedores", "/propostas", "/aprovacoes", "/admin/usuarios", "/admin/parametros", "/admin/integracoes", "/financeiro", ...OPERACAO, AVISOS],
+  consultor: ["/viagens", "/clientes", "/fornecedores", "/propostas", ...OPERACAO, AVISOS],
+  operacional: ["/viagens", "/clientes", "/fornecedores", "/propostas", ...OPERACAO, AVISOS],
+  fin_operacional: ["/financeiro/lancamentos", "/clientes", "/viagens", "/fornecedores", "/propostas", "/financeiro", ...OPERACAO, AVISOS],
+  fin_estrategico: ["/visao-geral", "/clientes", "/viagens", "/fornecedores", "/propostas", "/financeiro", ...OPERACAO, AVISOS],
 };
 
 export function podeAcessar(perfil: Perfil, caminho: string): boolean {

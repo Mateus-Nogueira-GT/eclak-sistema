@@ -681,6 +681,19 @@ describe("lista de viagens: filtros", () => {
     expect(sem).toContain(v4.id);
     expect(sem).toHaveLength(3);
     expect(await ids({ incluirConciliadas: false, busca: "Paris", consultorId: a.u.id, de: "2027-05-01", ate: "2027-05-31" })).toEqual([v1.id]);
+
+    // Consultor e operacional: o filtro esconde o que eles veem como "Concluída" (conciliada ou já terminada). A
+    // terminada sem conciliação sai junto, para a lista não separar as terminadas conciliadas das que não são.
+    const v5 = await novoOrcamento(a.u.id, a.clienteId, a.pessoas, { destino: "Quito", inicio: "2027-10-01", fim: "2027-10-05" });
+    await db.update(viagens).set({ status: "vendida", inicio: "2020-01-01", fim: "2020-01-05" }).where(eq(viagens.id, v5.id));
+    for (const perfil of ["consultor", "operacional"] as const) {
+      const c = await criarUsuarioTeste(perfil);
+      const lista = (await comSessao(c.id, () => listarOrcamentos({ incluirConciliadas: false }))).map((x) => x.id);
+      expect(lista.sort()).toEqual([v1.id, v3.id, v4.id].sort());
+      const tudo = (await comSessao(c.id, () => listarOrcamentos({ incluirConciliadas: true }))).map((x) => x.id);
+      expect(tudo.sort()).toEqual([v1.id, v2.id, v3.id, v4.id, v5.id].sort());
+    }
+    expect(await ids({ incluirConciliadas: false })).toContain(v5.id);
   });
 
   it("consultoresDasViagens: distintos, inclui desativado, exclui quem não tem viagem, por nome", async () => {

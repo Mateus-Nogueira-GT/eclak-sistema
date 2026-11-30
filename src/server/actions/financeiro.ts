@@ -390,7 +390,7 @@ const VIAGEM_NAO_ENCONTRADA = falha("Viagem não encontrada");
 function revalidarViagens(ids: string[]) {
   if (ids.length === 0) return;
   revalidatePath("/viagens");
-  revalidatePath("/vendas");
+  revalidatePath("/propostas");
   for (const v of ids) revalidatePath(`/viagens/${v}`);
 }
 
@@ -421,7 +421,7 @@ async function naViagem(mensagemErro: string, fn: (tx: Transacao) => Promise<Fei
   if (ehFalha(r)) return r;
   revalidatePath("/viagens");
   revalidatePath(`/viagens/${r.viagemId}`);
-  revalidatePath("/vendas");
+  revalidatePath("/propostas");
   revalidar();
   return { ok: true };
 }

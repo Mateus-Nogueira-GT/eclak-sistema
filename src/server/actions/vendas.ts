@@ -1,19 +1,13 @@
 "use server";
 
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { MSG_NAO_CALCULA, resultadoDaVersao, type ResultadoVersao, type Snapshot } from "@/domain/aprovacoes";
+import { PERFIS_FINANCEIRO, PERFIS_VENDA } from "@/domain/perfis";
 import type { FormaPagamento, Rateio } from "@/domain/precificacao";
 import {
-  alocarTaxasPrevistas,
-  aplicarFormaFornecedor,
-  contasDoSnapshot,
-  cronogramaRecebimento,
-  meioDaForma,
-  vencimentoPadraoFornecedor,
-} from "@/domain/venda";
-import {
   alteracaoNovaForma,
+  dadosDaConferenciaSchema,
   fechamentoSchema,
   MSG_AGUARDANDO_DIRETOR,
   MSG_FORMA_DIFERENTE,
@@ -22,10 +16,12 @@ import {
   MSG_JA_VENDIDA,
   MSG_MUDOU_DEPOIS_DA_APROVACAO,
   MSG_NAO_APROVADO,
-  MSG_PARCELAS,
+  MSG_ORDEM_VENCIMENTOS,
+  MSG_PARCELAS_MUDARAM,
   MSG_VIAGEM_VENDIDA,
   novaFormaSchema,
   pedidoClienteSchema,
+  vencimentosEmOrdem,
 } from "@/domain/venda-entrada";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { tarefasDaVenda } from "@/domain/tarefas";
@@ -33,15 +29,14 @@ import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { db, type Transacao } from "@/server/db/client";
 import {
-  comissoes,
-  contasPagar,
-  fornecedores,
-  pagamentosFornecedor,
+  faturas,
   parcelasReceber,
   vendas,
   versoesPrecificacao,
   viagens,
 } from "@/server/db/schema";
+import { auditarAlteracao, Desfazer, ehFalha, falha, naViagemVendidaNa, validarFornecedorCartaoNa, type Falha, type Feito, type Ok } from "@/server/financeiro/baixas-viagem";
+import { lancarVendaNa } from "@/server/financeiro/venda";
 import { agendarEnvios, enfileirarCartaoDaViagem, enfileirarPastaDaViagem } from "@/server/integracoes/eventos";
 import { criarTarefasAutomaticas } from "@/server/operacao/tarefas-automaticas";
 import { regrasDaVersao } from "@/server/queries/regras";
@@ -52,30 +47,26 @@ import { travarViagem } from "@/server/trava-viagem";
 // Trava (mesma ordem da 3a): lock consultivo da viagem → viagem `for update` → versão aprovada `for update`,
 // antes de qualquer escrita em venda, parcelas, contas, pagamentos e comissões. Respostas só com ids.
 
-const PERFIS_VENDA = ["consultor", "operacional", "diretor"] as const;
-
 export type FechamentoEntrada = {
   /** "AAAA-MM-DD". */
   aceiteEm: string;
   /** Tem de ser a forma da versão aprovada (tipo, antecipação e parcelas). */
   forma: FormaPagamento;
-  /** Parcelas a receber do cliente (as da forma). */
-  parcelas: number;
-  primeiroVencimento: string;
-  faturaNome: string;
-  /** CPF ou CNPJ, com ou sem pontuação. */
-  faturaDocumento: string;
   /** Comprovante do aceite, como texto. */
   comprovante?: string | null;
   /** Observação para o financeiro. */
   observacao?: string | null;
-  /** Cartão direto no fornecedor: o fornecedor (com conta na viagem) que recebeu no cartão; ignorado nas outras formas. */
+};
+
+export type CompletarVendaEntrada = {
+  parcelas: { id: string; vencimento: string }[];
+  faturaNome: string;
+  faturaDocumento: string;
   fornecedorCartaoId?: string | null;
 };
 
 export type NovaFormaEntrada = { forma: FormaPagamento; nota?: string | null };
 
-type Falha = { ok: false; erro: string; campos?: Record<string, string> };
 const ORCAMENTO_NAO_ENCONTRADO: Falha = { ok: false, erro: "Orçamento não encontrado" };
 const JA_VENDIDA: Falha = { ok: false, erro: MSG_JA_VENDIDA };
 const VENDIDA: Falha = { ok: false, erro: MSG_VIAGEM_VENDIDA };
@@ -84,21 +75,14 @@ const NAO_APROVADO: Falha = { ok: false, erro: MSG_NAO_APROVADO };
 const AGUARDANDO: Falha = { ok: false, erro: MSG_AGUARDANDO_DIRETOR };
 const FORMA_DIFERENTE: Falha = { ok: false, erro: MSG_FORMA_DIFERENTE };
 const FORMA_IGUAL: Falha = { ok: false, erro: MSG_FORMA_IGUAL };
-const PARCELAS: Falha = { ok: false, erro: MSG_PARCELAS, campos: { parcelas: MSG_PARCELAS } };
 const NAO_CALCULA: Falha = { ok: false, erro: MSG_NAO_CALCULA };
-const FORNECEDOR_CARTAO: Falha = { ok: false, erro: MSG_FORNECEDOR_CARTAO, campos: { fornecedorCartaoId: MSG_FORNECEDOR_CARTAO } };
+const VENDA_NAO_ENCONTRADA = falha("Venda não encontrada");
+const PARCELAS_MUDARAM = falha(MSG_PARCELAS_MUDARAM, "parcelas");
+const FORNECEDOR_CARTAO = falha(MSG_FORNECEDOR_CARTAO, "fornecedorCartaoId");
 
 type ViagemLinha = typeof viagens.$inferSelect;
 type VersaoLinha = typeof versoesPrecificacao.$inferSelect;
-
-/** Recusa dentro da transação que precisa desfazer o que já foi gravado; vira a `falha` fora dela. */
-class Desfazer extends Error {
-  constructor(readonly falha: Falha) {
-    super(falha.erro);
-  }
-}
-
-const ehFalha = (x: unknown): x is Falha => typeof x === "object" && x !== null && "ok" in x;
+type VendaLinha = typeof vendas.$inferSelect;
 
 /** Erro de banco inesperado: loga só o código (sem parâmetros) e relança genérico. */
 function erroDeBanco(mensagem: string, e: unknown): Error {
@@ -150,21 +134,15 @@ async function mudarViagem(
 const mesmaForma = (a: FormaPagamento, b: FormaPagamento) =>
   a.tipo === b.tipo && a.parcelas === b.parcelas && Boolean(a.antecipado) === Boolean(b.antecipado);
 
-/** Preço ao cliente gravado na versão; versões antigas, sem ele, recalculam com as regras da versão. */
-async function totalAReceber(tx: Transacao, ver: VersaoLinha): Promise<bigint> {
-  const res = ver.resultado as ResultadoVersao;
-  if (res.precoCliente !== undefined) return BigInt(res.precoCliente);
-  const regras = await regrasDaVersao(ver.regrasVersaoId, tx);
-  return ver.preco + BigInt(ver.dias) * BigInt(regras.taxaServicoPorDia);
-}
-
 function revalidar(viagemId: string) {
-  revalidatePath("/vendas");
+  revalidatePath("/propostas");
   revalidatePath("/viagens");
   revalidatePath(`/viagens/${viagemId}`);
   revalidatePath("/aprovacoes");
   revalidatePath("/tarefas");
   revalidatePath("/financeiro", "layout");
+  revalidatePath("/financeiro/faturas");
+  revalidatePath("/avisos");
   revalidatePath("/visao-geral");
 }
 
@@ -176,7 +154,7 @@ function revalidar(viagemId: string) {
  * Fecha a venda da versão aprovada: venda, parcelas a receber (preço ao cliente da versão em `parcelas` meses a
  * partir do primeiro vencimento, taxa financeira da aprovação repartida), uma conta a pagar por item não-Taxa
  * com a cotação escolhida (pagamento à vista padrão, 30 dias antes do início e nunca antes do aceite), comissões
- * a receber dos fornecedores comissionados; viagem `vendida`. Consultor, operacional e Diretor.
+ * a receber dos fornecedores comissionados. Marca a viagem como vendida, pendente de conferência financeira.
  */
 export async function fecharVenda(viagemId: string, dados: FechamentoEntrada): Promise<{ ok: true; id: string } | Falha> {
   return comPerfil([...PERFIS_VENDA], async (usuario) => {
@@ -195,133 +173,14 @@ export async function fecharVenda(viagemId: string, dados: FechamentoEntrada): P
         const [jaHa] = await tx.select({ id: vendas.id }).from(vendas).where(eq(vendas.viagemId, viagemId));
         if (jaHa) return JA_VENDIDA;
         const aprovadaForma = ver.forma as FormaPagamento;
-        if (!mesmaForma(e.forma, aprovadaForma) || e.parcelas !== aprovadaForma.parcelas) return FORMA_DIFERENTE;
+        if (!mesmaForma(e.forma, aprovadaForma)) return FORMA_DIFERENTE;
 
-        const total = await totalAReceber(tx, ver);
-        if (BigInt(e.parcelas) > total) return PARCELAS;
-        const res = ver.resultado as ResultadoVersao;
-        const cronograma = cronogramaRecebimento(total, e.parcelas, e.primeiroVencimento);
-        const taxas = alocarTaxasPrevistas(BigInt(res.taxa), cronograma.map((x) => x.valor));
-        const snapshot = ver.snapshot as Snapshot;
-        const idsFornecedores = [
-          ...new Set(snapshot.itens.map((i) => i.escolhida.fornecedorId).filter((x): x is string => x !== null)),
-        ];
-        const modalidades =
-          idsFornecedores.length === 0
-            ? []
-            : await tx
-                .select({ id: fornecedores.id, modalidade: fornecedores.modalidade })
-                .from(fornecedores)
-                .where(inArray(fornecedores.id, idsFornecedores));
-        const contas = contasDoSnapshot(snapshot, Object.fromEntries(modalidades.map((m) => [m.id, m.modalidade])), v.fim);
-        // Cartão direto no fornecedor: quem recebeu no cartão tem de ter conta na viagem (as que nascem aqui).
-        const cartaoFornecedor = aprovadaForma.tipo === "cartao_fornecedor";
-        const fornecedorCartaoId = cartaoFornecedor ? (e.fornecedorCartaoId ?? null) : null;
-        if (cartaoFornecedor && !contas.some((c) => c.fornecedorId !== null && c.fornecedorId === fornecedorCartaoId)) return FORNECEDOR_CARTAO;
-        const vencimento = vencimentoPadraoFornecedor(v.inicio, e.aceiteEm);
-        const agora = new Date();
-        const audit = (tabela: string, linha: { id: string } & Record<string, unknown>) =>
-          registrarAuditoria(tx, { usuarioId: usuario.id, tabela, registroId: linha.id, acao: "criar", depois: semId(linha) });
-
-        // Daqui em diante, recusa desfaz a transação (Desfazer).
-        const [venda] = await tx
-          .insert(vendas)
-          .values({
-            viagemId,
-            versaoId: ver.id,
-            aceiteEm: e.aceiteEm,
-            forma: aprovadaForma,
-            parcelas: e.parcelas,
-            primeiroVencimento: e.primeiroVencimento,
-            total,
-            faturaNome: e.faturaNome,
-            faturaDocumento: e.faturaDocumento,
-            comprovante: e.comprovante,
-            observacao: e.observacao,
-            fornecedorCartaoId,
-            criadoPor: usuario.id,
-            criadoEm: agora,
-          })
-          .returning();
-        await audit("vendas", venda);
-
-        const meio = meioDaForma(aprovadaForma);
-        const parcelas = await tx
-          .insert(parcelasReceber)
-          .values(
-            cronograma.map((x, i) => ({
-              viagemId,
-              vendaId: venda.id,
-              numero: x.numero,
-              totalParcelas: e.parcelas,
-              vencimento: x.vencimento,
-              valor: x.valor,
-              meio,
-              taxaPrevista: taxas[i],
-            })),
-          )
-          .returning();
-        for (const x of parcelas) await audit("parcelas_receber", x);
-
-        for (const c of contas) {
-          let linhas;
-          try {
-            linhas = aplicarFormaFornecedor(c, { tipo: "a_vista", vencimento }, c.descontoAVistaPct);
-          } catch {
-            throw new Desfazer(NAO_CALCULA);
-          }
-          const [conta] = await tx
-            .insert(contasPagar)
-            .values({
-              viagemId,
-              itemId: c.itemId,
-              cotacaoId: c.cotacaoId,
-              fornecedorId: c.fornecedorId,
-              descricao: c.descricao,
-              aereo: c.aereo,
-              moeda: c.moeda,
-              valorOriginal: c.valorOriginal,
-              cambioAplicado: c.cambioAplicado,
-              previstoVendaBrl: c.previstoBrl,
-              previstoBrl: c.previstoBrl,
-              comissaoPct: c.comissaoPct,
-              comissaoTipo: c.comissaoTipo,
-              comissaoTipoVenda: c.comissaoTipo,
-              descontoAVistaPct: c.descontoAVistaPct,
-              forma: "a_vista",
-            })
-            .returning();
-          await audit("contas_pagar", conta);
-          const pags = await tx
-            .insert(pagamentosFornecedor)
-            .values(
-              linhas.map((l) => ({
-                contaId: conta.id,
-                numero: l.numero,
-                vencimento: l.vencimento ?? vencimento,
-                valorOriginal: l.valorOriginal,
-                valorBrlPrevisto: l.valorBrlPrevisto,
-              })),
-            )
-            .returning();
-          for (const x of pags) await audit("pagamentos_fornecedor", x);
-          if (c.comissao) {
-            const [com] = await tx
-              .insert(comissoes)
-              .values({
-                viagemId,
-                contaId: conta.id,
-                fornecedorId: c.fornecedorId,
-                baseBrl: c.comissao.baseBrl,
-                pct: c.comissao.pct,
-                valorPrevisto: c.comissao.valor,
-                previstaPara: c.comissao.previstaPara,
-              })
-              .returning();
-            await audit("comissoes", com);
-          }
-        }
-
+        const venda = await lancarVendaNa(tx, usuario.id, v, ver, {
+          aceiteEm: e.aceiteEm,
+          comprovante: e.comprovante,
+          observacao: e.observacao,
+        });
+        const agora = venda.criadoEm;
         await mudarViagem(tx, usuario.id, v, { status: "vendida", vendidaEm: agora }, agora);
         // As 5 tarefas da venda nascem na mesma transação (viagem travada); "venda" = o dia de `vendidaEm` em Cuiabá.
         const daVenda = tarefasDaVenda(hojeEmCuiaba(agora), v.inicio);
@@ -345,13 +204,103 @@ export async function fecharVenda(viagemId: string, dados: FechamentoEntrada): P
 }
 
 // ---------------------------------------------------------------------------
+// Conferência financeira
+// ---------------------------------------------------------------------------
+
+/** Localiza a viagem e trava a venda na ordem compartilhada com baixas, conciliação e faturas. */
+async function naVendaVendida(
+  vendaId: string,
+  mensagemErro: string,
+  fn: (tx: Transacao, venda: VendaLinha) => Promise<Ok | Falha>,
+): Promise<Ok | Falha> {
+  if (!ehUuid(vendaId)) return VENDA_NAO_ENCONTRADA;
+  let r: Feito | Falha;
+  try {
+    r = await db.transaction((tx) => naViagemVendidaNa(
+      tx,
+      async (t) => {
+        const [venda] = await t.select({ viagemId: vendas.viagemId }).from(vendas).where(eq(vendas.id, vendaId));
+        return venda?.viagemId ?? null;
+      },
+      VENDA_NAO_ENCONTRADA,
+      async (t, v) => {
+        const [venda] = await t.select().from(vendas).where(and(eq(vendas.id, vendaId), eq(vendas.viagemId, v.id))).for("update");
+        if (!venda) return VENDA_NAO_ENCONTRADA;
+        return fn(t, venda);
+      },
+    ));
+  } catch (e) {
+    throw erroDeBanco(mensagemErro, e);
+  }
+  if (ehFalha(r)) return r;
+  revalidar(r.viagemId);
+  return { ok: true };
+}
+
+export async function completarVenda(vendaId: string, dados: CompletarVendaEntrada): Promise<Ok | Falha> {
+  return comPerfil([...PERFIS_FINANCEIRO], (usuario) => naVendaVendida(vendaId, "Erro ao conferir a venda", async (tx, venda) => {
+    if (venda.conferidaEm) return falha("Esta venda já foi conferida");
+    const parcelas = await tx.select().from(parcelasReceber)
+      .where(eq(parcelasReceber.vendaId, venda.id))
+      .orderBy(asc(parcelasReceber.numero))
+      .for("update");
+    const abertas = parcelas.filter((p) => p.status === "a_receber");
+    const resultado = dadosDaConferenciaSchema(venda.aceiteEm).safeParse(dados);
+    if (!resultado.success) return falhaDeValidacao(resultado.error);
+    const e = resultado.data;
+    const datasPorId = new Map(e.parcelas.map((p) => [p.id, p.vencimento]));
+    if (e.parcelas.length !== abertas.length || abertas.some((p) => !datasPorId.has(p.id))) return PARCELAS_MUDARAM;
+    // A ordem enviada pelo cliente não define o número da parcela.
+    const ajustes = abertas.map((p) => ({ parcela: p, vencimento: datasPorId.get(p.id)! }));
+    if (!vencimentosEmOrdem(ajustes.map((a) => a.vencimento))) return falha(MSG_ORDEM_VENCIMENTOS, "parcelas");
+
+    // Igual à view e a obterViagemVendida: cartão direto = há parcela do cartão não cancelada.
+    const cartaoDireto = parcelas.some((p) => p.meio === "cartao_fornecedor" && p.status !== "cancelada");
+    if (cartaoDireto && !e.fornecedorCartaoId && !venda.fornecedorCartaoId) return FORNECEDOR_CARTAO;
+    if (cartaoDireto && e.fornecedorCartaoId) {
+      const parcelasCartao = parcelas.filter((p) => p.meio === "cartao_fornecedor");
+      const recusa = await validarFornecedorCartaoNa(tx, venda.viagemId, parcelasCartao, venda.fornecedorCartaoId, e.fornecedorCartaoId);
+      if (recusa) return recusa;
+    }
+    for (const { parcela, vencimento } of ajustes) {
+      if (vencimento === parcela.vencimento) continue;
+      await tx.update(parcelasReceber).set({ vencimento }).where(eq(parcelasReceber.id, parcela.id));
+      await auditarAlteracao(tx, usuario.id, "parcelas_receber", parcela, { vencimento });
+    }
+    const depois = {
+      faturaNome: e.faturaNome,
+      faturaDocumento: e.faturaDocumento,
+      ...(cartaoDireto && e.fornecedorCartaoId ? { fornecedorCartaoId: e.fornecedorCartaoId } : {}),
+      primeiroVencimento: ajustes[0]?.vencimento ?? venda.primeiroVencimento,
+      conferidaEm: new Date(),
+      conferidaPor: usuario.id,
+    };
+    await tx.update(vendas).set(depois).where(eq(vendas.id, venda.id));
+    await auditarAlteracao(tx, usuario.id, "vendas", venda, depois);
+    return { ok: true };
+  }));
+}
+
+export async function desfazerConferencia(vendaId: string): Promise<Ok | Falha> {
+  return comPerfil([...PERFIS_FINANCEIRO], (usuario) => naVendaVendida(vendaId, "Erro ao desfazer a conferência", async (tx, venda) => {
+    const [fatura] = await tx.select({ numero: faturas.numero }).from(faturas).where(eq(faturas.vendaId, venda.id));
+    if (fatura) return falha(`Fatura ${fatura.numero} emitida: a conferência não pode ser desfeita`);
+    if (!venda.conferidaEm) return falha("Esta venda ainda não foi conferida");
+    const depois = { conferidaEm: null, conferidaPor: null };
+    await tx.update(vendas).set(depois).where(eq(vendas.id, venda.id));
+    await auditarAlteracao(tx, usuario.id, "vendas", venda, depois);
+    return { ok: true };
+  }));
+}
+
+// ---------------------------------------------------------------------------
 // Nova forma acordada
 // ---------------------------------------------------------------------------
 
 /**
  * Cliente acordou outra forma de pagamento: nova versão `aguardando` com o snapshot, preço, dias, regras e rateio
  * da aprovada e a nova forma (o resultado é recalculado: a taxa muda a margem); viagem `aguardando_aprovacao`
- * (a versão aprovada fica até a decisão). Consultor, operacional e Diretor.
+ * (a versão aprovada fica até a decisão).
  */
 export async function pedirNovaForma(
   viagemId: string,
@@ -424,7 +373,7 @@ export async function pedirNovaForma(
 // Ajustes pedidos pelo cliente
 // ---------------------------------------------------------------------------
 
-/** Cliente pediu ajustes: viagem volta a `em_edicao` com a nota (a versão aprovada fica). Consultor, operacional e Diretor. */
+/** Cliente pediu ajustes: viagem volta a `em_edicao` com a nota (a versão aprovada fica). */
 export async function registrarAjustesCliente(viagemId: string, nota: string): Promise<{ ok: true } | Falha> {
   return comPerfil([...PERFIS_VENDA], async (usuario) => {
     if (!ehUuid(viagemId)) return ORCAMENTO_NAO_ENCONTRADO;

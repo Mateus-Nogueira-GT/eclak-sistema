@@ -27,7 +27,7 @@ import {
 import { veCamadaEstrategica } from "@/domain/perfis";
 import type { Regras } from "@/domain/regras";
 import { hojeEmCuiaba, type FaltasParaFaturar } from "@/domain/clientes";
-import { ROTULO_STATUS_VIAGEM, statusDaViagem, type StatusViagem } from "@/domain/venda";
+import { ROTULO_STATUS_VIAGEM, statusDaViagem, statusOperacionalDaViagem, type StatusViagemOperacional, type StatusViagem } from "@/domain/venda";
 import { dataReal } from "@/domain/clientes-entrada";
 import { diasDaViagem, formatarCodigoViagem, noites, type StatusOrcamento, type StatusVersao } from "@/domain/viagens";
 import { ehUuid } from "@/server/acesso";
@@ -41,6 +41,7 @@ import {
   itensViagem,
   pessoas,
   usuarios,
+  vendas,
   versoesPrecificacao,
   viagemPassageiros,
   viagens,
@@ -194,8 +195,10 @@ export type OrcamentoLista = {
    * vigentes não permitem calcular (ex.: taxas e margem somam 100% ou mais).
    */
   estrategico?: { preco: bigint | null; margemPct: string | null } | { erro: string };
-  /** Só `vendida`: status derivado (Vendida, Em viagem, Recebendo, Conciliada). */
-  statusViagem?: { status: StatusViagem; rotulo: string };
+  /** Só para a camada estratégica: venda registrada e ainda não conferida pelo financeiro. */
+  vendaACompletar?: boolean;
+  /** Só `vendida`: status derivado. Financeiros: Vendida, Em viagem, Recebendo, Conciliada; consultor e operacional: Vendida, Em viagem, Concluída. */
+  statusViagem?: { status: StatusViagem | StatusViagemOperacional; rotulo: string };
   /** Só `vendida` e camada estratégica: margem planejada × real (percentuais em texto; real nulo se não calculou). */
   margemVendida?: { planejadaPct: string; realPct: string | null };
 };
@@ -377,7 +380,13 @@ export async function listarOrcamentos(
   if (de) condicoes.push(gte(viagens.fim, de));
   if (ate) condicoes.push(lte(viagens.inicio, ate));
   if (filtro.incluirConciliadas === false) {
-    condicoes.push(sql`not (${viagens.status} = 'vendida' and ${viagens.conciliadaEm} is not null)`);
+    // Quem recebe o status operacional (Etapa 2) vê "Concluída" para conciliada ou já terminada: o filtro esconde
+    // o mesmo conjunto, para a lista não separar as terminadas conciliadas (que sumiriam) das que não são.
+    condicoes.push(
+      veCamadaEstrategica(usuario.perfil)
+        ? sql`not (${viagens.status} = 'vendida' and ${viagens.conciliadaEm} is not null)`
+        : sql`not (${viagens.status} = 'vendida' and (${viagens.conciliadaEm} is not null or ${viagens.fim} < ${hojeEmCuiaba()}))`,
+    );
   }
 
   const linhas = await db
@@ -387,11 +396,13 @@ export async function listarOrcamentos(
       cliente: clientes.grupo,
       preCadastro: clientes.preCadastro,
       consultor: usuarios.nome,
+      conferidaEm: vendas.conferidaEm,
       versaoAprovada: versoesPrecificacao.numero,
     })
     .from(viagens)
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
     .innerJoin(usuarios, eq(usuarios.id, viagens.consultorId))
+    .leftJoin(vendas, eq(vendas.viagemId, viagens.id))
     .leftJoin(versoesPrecificacao, eq(versoesPrecificacao.id, viagens.versaoAprovadaId))
     .where(and(...condicoes))
     .orderBy(desc(viagens.criadoEm), desc(viagens.seq));
@@ -420,14 +431,16 @@ export async function listarOrcamentos(
       status: l.v.status,
       versaoAprovada: l.versaoAprovada ?? null,
     };
+    if (estrategico) linha.vendaACompletar = l.v.status === "vendida" && l.conferidaEm === null;
     if (l.v.status === "vendida") {
-      const status = statusDaViagem({
+      const dados = {
         status: l.v.status,
         inicio: l.v.inicio,
         fim: l.v.fim,
         conciliadaEm: l.v.conciliadaEm ? l.v.conciliadaEm.toISOString() : null,
         hoje,
-      });
+      } as const;
+      const status = estrategico ? statusDaViagem(dados) : statusOperacionalDaViagem(dados);
       linha.statusViagem = { status, rotulo: ROTULO_STATUS_VIAGEM[status] };
       const m = margens?.get(l.v.id);
       if (m) linha.margemVendida = { planejadaPct: m.planejada.finalPct, realPct: "erro" in m.real ? null : m.real.finalPct };

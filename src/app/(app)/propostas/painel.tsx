@@ -5,15 +5,14 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Check, CircleCheck, Send, Undo2 } from "lucide-react";
 import { Badge, Botao, BotaoLink, Campo, Card, CardHeader, Eyebrow, Select, cx, inputCls } from "@/components/ui";
-import { Grade } from "@/components/kit";
 import { formatarReais } from "@/domain/dinheiro";
 import { rotuloForma } from "@/domain/aprovacoes";
 import type { FormaPagamento } from "@/domain/precificacao";
-import { cronogramaRecebimento, meioDaForma, ROTULO_MEIO } from "@/domain/venda";
 import { fecharVenda, pedirNovaForma, registrarAjustesCliente } from "@/server/actions/vendas";
 import type { PropostaLista } from "@/server/queries/vendas";
 import { dataBr, dataCurta } from "../viagens/formatos";
 import { useAcao } from "../viagens/[id]/acao";
+import { SituacaoConferencia } from "./situacao-conferencia";
 import { ROTULO_ESTADO, TOM_ESTADO } from "./estado";
 
 const TIPOS: { valor: FormaPagamento["tipo"]; rotulo: string }[] = [
@@ -86,30 +85,16 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
   const [tipo, setTipo] = useState<FormaPagamento["tipo"]>(aprovada.tipo);
   const [parcelas, setParcelas] = useState(aprovada.parcelas);
   const [aceiteEm, setAceiteEm] = useState(hoje);
-  const [primeiro, setPrimeiro] = useState(hoje);
-  const [faturaNome, setFaturaNome] = useState(p.titularNome);
-  const [faturaDocumento, setFaturaDocumento] = useState(p.titularDocumento);
   const [comprovante, setComprovante] = useState("");
   const [observacao, setObservacao] = useState("");
   const [notaForma, setNotaForma] = useState("");
   const [pedido, setPedido] = useState("");
-  const [fornecedorCartao, setFornecedorCartao] = useState(p.fornecedores.length === 1 ? p.fornecedores[0].id : "");
   const [localErro, setLocalErro] = useState<string | null>(null);
 
   const umaParcela = tipo === "pix" || tipo === "cartao_fornecedor";
   const qtd = umaParcela ? 1 : parcelas;
   const forma: FormaPagamento = { tipo, parcelas: qtd };
   const diferente = !mesmaForma(forma, aprovada);
-  const total = BigInt(p.precoCliente);
-
-  let cronograma: ReturnType<typeof cronogramaRecebimento> | null = null;
-  try {
-    cronograma = cronogramaRecebimento(total, qtd, primeiro);
-  } catch {
-    cronograma = null; // data ainda não preenchida
-  }
-  const meio = ROTULO_MEIO[meioDaForma(forma)];
-
   function mudarTipo(v: string) {
     const novo = v as FormaPagamento["tipo"];
     setTipo(novo);
@@ -123,13 +108,8 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
       fecharVenda(p.id, {
         aceiteEm,
         forma,
-        parcelas: qtd,
-        primeiroVencimento: primeiro,
-        faturaNome,
-        faturaDocumento,
         comprovante,
         observacao,
-        ...(tipo === "cartao_fornecedor" ? { fornecedorCartaoId: fornecedorCartao } : {}),
       }),
     );
   }
@@ -142,7 +122,7 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
     setLocalErro(null);
     acao.executar(
       () => pedirNovaForma(p.id, { forma, nota: notaForma.trim() }),
-      () => router.replace("/vendas?aviso=nova-forma"),
+      () => router.replace("/propostas?aviso=nova-forma"),
     );
   }
 
@@ -162,7 +142,7 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
 
   return (
     <Card>
-      <CardHeader title="Resposta do cliente" eyebrow="Registre o aceite e confira o cronograma antes de enviar ao financeiro." />
+      <CardHeader title="Resposta do cliente" eyebrow="Registre o aceite ou o pedido de ajustes." />
       <div className="px-6 pb-6 pt-4">
         <div className="grid grid-cols-2 gap-2 sm:max-w-[420px]" role="radiogroup" aria-label="Resposta do cliente">
           {(["aprovou", "ajustes"] as const).map((r) => (
@@ -205,13 +185,13 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
           </div>
         ) : (
           <>
-            <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <Campo label="Data do aceite">
                 <input type="date" max={hoje} className={cx(inputCls, marca("aceiteEm"))} value={aceiteEm} onChange={(e) => setAceiteEm(e.target.value)} />
                 {msgCampo("aceiteEm")}
               </Campo>
               <Campo label="Forma acordada">
-                <Select value={tipo} onChange={mudarTipo} className={cx("w-full", diferente && "!border-terracota")}>
+                <Select value={tipo} onChange={mudarTipo} className={cx("w-full", diferente && "!border-ouro")}>
                   {TIPOS.map((t) => (
                     <option key={t.valor} value={t.valor}>{t.rotulo}</option>
                   ))}
@@ -230,31 +210,7 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
                 </Select>
                 {msgCampo("parcelas")}
               </Campo>
-              <Campo label="Primeiro vencimento">
-                <input type="date" className={cx(inputCls, marca("primeiroVencimento"))} value={primeiro} onChange={(e) => setPrimeiro(e.target.value)} />
-                {msgCampo("primeiroVencimento")}
-              </Campo>
-              {tipo === "cartao_fornecedor" && (
-                <Campo label="Fornecedor que recebeu no cartão" className="sm:col-span-2">
-                  <Select value={fornecedorCartao} onChange={setFornecedorCartao} className={cx("w-full", marca("fornecedorCartaoId"))}>
-                    <option value="">{p.fornecedores.length === 0 ? "Nenhum fornecedor na viagem" : "Escolha o fornecedor"}</option>
-                    {p.fornecedores.map((f) => (
-                      <option key={f.id} value={f.id}>{f.nome}</option>
-                    ))}
-                  </Select>
-                  {msgCampo("fornecedorCartaoId")}
-                  <span className="mt-1 block text-[12px] text-cinza">Ele fica com o custo dele e repassa a diferença à ECLAK.</span>
-                </Campo>
-              )}
-              <Campo label="Fatura em nome de" className="sm:col-span-1 lg:col-span-2">
-                <input className={cx(inputCls, marca("faturaNome"))} value={faturaNome} onChange={(e) => setFaturaNome(e.target.value)} />
-                {msgCampo("faturaNome")}
-              </Campo>
-              <Campo label="CPF ou CNPJ da fatura" className="sm:col-span-1 lg:col-span-2">
-                <input inputMode="numeric" className={cx(inputCls, marca("faturaDocumento"))} value={faturaDocumento} onChange={(e) => setFaturaDocumento(e.target.value)} />
-                {msgCampo("faturaDocumento")}
-              </Campo>
-              <Campo label="Comprovante do aceite" className="sm:col-span-2 lg:col-span-4">
+              <Campo label="Comprovante do aceite" className="sm:col-span-2 lg:col-span-3">
                 <input
                   className={cx(inputCls, marca("comprovante"))}
                   placeholder="Descreva onde está o aceite: WhatsApp, e-mail…"
@@ -266,9 +222,9 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
             </div>
 
             {diferente && (
-              <div className="mt-4 border-l border-terracota pl-4">
+              <div className="mt-4 border-l border-ouro pl-4">
                 <p className="text-[14px] text-texto">
-                  A forma acordada é diferente da aprovada ({p.forma}). Como a taxa muda a margem, a venda volta para o diretor aprovar a nova forma antes de ir ao financeiro.
+                  A forma acordada é diferente da aprovada ({p.forma}). Envie a nova forma para aprovação do Diretor.
                 </p>
                 <Campo label="Por que a forma mudou" className="mt-3 max-w-[560px]">
                   <textarea
@@ -283,32 +239,17 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
               </div>
             )}
 
-            <div className="mt-6">
-              <Eyebrow>Cronograma de recebimentos</Eyebrow>
-              {cronograma ? (
-                <Grade
-                  className="mt-2"
-                  compacta
-                  right={[2]}
-                  head={["Parcela", "Vencimento", "Valor (R$)", "Meio"]}
-                  rows={cronograma.map((x) => [`${x.numero} de ${qtd}`, dataBr(x.vencimento), formatarReais(x.valor).replace("R$ ", ""), meio])}
-                  foot={["Total", "", formatarReais(total).replace("R$ ", ""), ""]}
-                />
-              ) : (
-                <p className="mt-2 text-[13px] text-cinza">Informe o primeiro vencimento para ver o cronograma.</p>
-              )}
-            </div>
-
             <Campo label="Observação para o financeiro" className="mt-5">
               <textarea rows={2} className={cx(inputCls, marca("observacao"))} value={observacao} onChange={(e) => setObservacao(e.target.value)} />
+              <span className="mt-1 block text-[13px] text-cinza">Combine aqui o que o financeiro precisa saber: dia de vencimento preferido, fatura em nome de outra pessoa ou empresa.</span>
               {msgCampo("observacao")}
             </Campo>
 
             <div className="mt-6 grid grid-cols-1 gap-x-8 gap-y-2 border-t border-linha pt-5 text-[14px] text-texto sm:grid-cols-2">
               <p className="text-[13px] text-cinza sm:col-span-2">Ao confirmar, o sistema faz sozinho:</p>
               <p className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-verde" /> Muda a viagem {p.codigo} para Vendida</p>
-              <p className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-verde" /> Lança as parcelas a receber e as contas a pagar</p>
-              <p className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-verde" /> Mostra a venda para o financeiro em Viagens</p>
+              <p className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-verde" /> Cria as tarefas da venda e, se as integrações estiverem ligadas, o cartão no Trello e a pasta no Drive</p>
+              <p className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-verde" /> Avisa o financeiro para conferir vencimentos e dados da fatura, mantendo a forma e o meio aprovados</p>
             </div>
 
             {erroGeral && (
@@ -332,35 +273,19 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
   );
 }
 
-function ComFinanceiro({ p }: { p: PropostaLista }) {
-  const parcelas = p.parcelasLancadas ?? [];
+function ComFinanceiro({ p }: { p: Extract<PropostaLista, { estado: "vendida" }> }) {
   return (
     <Card>
       <CardHeader
-        title="Enviada ao financeiro"
-        eyebrow={p.vendidaEm ? `Venda confirmada em ${dataCurta(p.vendidaEm)}.` : undefined}
+        title="Venda registrada"
+        eyebrow={p.vendidaEm ? `Registrada em ${dataCurta(p.vendidaEm)}.` : undefined}
       />
       <div className="px-6 pb-6 pt-4">
         <div className="grid grid-cols-1 gap-x-8 gap-y-2 text-[14px] text-texto sm:grid-cols-2">
           <p className="flex gap-2"><CircleCheck size={16} className="mt-0.5 shrink-0 text-agua" /> Viagem {p.codigo} marcada como Vendida</p>
-          <p className="flex gap-2"><CircleCheck size={16} className="mt-0.5 shrink-0 text-agua" /> Parcelas a receber e contas a pagar lançadas</p>
-          <p className="flex gap-2"><CircleCheck size={16} className="mt-0.5 shrink-0 text-agua" /> Venda visível ao financeiro em Viagens</p>
+          <p className="flex gap-2"><CircleCheck size={16} className="mt-0.5 shrink-0 text-agua" /> Tarefas da venda criadas</p>
         </div>
-        {parcelas.length > 0 && (
-          <Grade
-            className="mt-5"
-            compacta
-            right={[2]}
-            head={["Parcela", "Vencimento", "Valor (R$)", "Meio"]}
-            rows={parcelas.map((x) => [
-              `${x.numero} de ${x.totalParcelas}`,
-              dataBr(x.vencimento),
-              formatarReais(BigInt(x.valor)).replace("R$ ", ""),
-              x.meio,
-            ])}
-            foot={["Total", "", formatarReais(parcelas.reduce((s, x) => s + BigInt(x.valor), 0n)).replace("R$ ", ""), ""]}
-          />
-        )}
+        <div className="mt-3"><SituacaoConferencia conferidaEm={p.conferencia.conferidaEm} /></div>
         <div className="mt-5 border-t border-linha pt-4">
           <Link
             href={`/viagens/${p.id}`}

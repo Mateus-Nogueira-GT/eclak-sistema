@@ -5,7 +5,7 @@ import { rotuloForma, type ResultadoVersao, type Snapshot } from "@/domain/aprov
 import type { Moeda } from "@/domain/cambio";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { centroDaFilial, type Centro } from "@/domain/financeiro";
-import { veCamadaEstrategica } from "@/domain/perfis";
+import { PERFIS_FINANCEIRO, PERFIS_VENDA, veCamadaEstrategica } from "@/domain/perfis";
 import type { FormaPagamento } from "@/domain/precificacao";
 import {
   ajusteDosReembolsos,
@@ -17,6 +17,8 @@ import {
   ROTULO_MEIO,
   ROTULO_STATUS_VIAGEM,
   statusDaViagem,
+  statusOperacionalDaViagem,
+  type StatusViagemOperacional,
   taxaRoteiroDoSnapshot,
   type AjustesMargem,
   type ComissaoTipo,
@@ -42,6 +44,7 @@ import {
   clientes,
   comissoes,
   contasPagar,
+  faturas,
   faturasCartao,
   fornecedores,
   itensViagem,
@@ -59,7 +62,7 @@ import {
 } from "@/server/db/schema";
 import { regrasDaVersao } from "@/server/queries/regras";
 
-/** Estado da proposta no Fechamento da venda. */
+/** Estado da proposta na tela de Propostas (o aceite do cliente). */
 export type EstadoProposta = "aguardando" | "vendida" | "ajustes";
 
 /** Só dados operacionais (o que o cliente viu): nada de custo, imposto ou margem. */
@@ -67,7 +70,6 @@ export type PropostaLista = {
   /** Id da viagem. */
   id: string;
   codigo: string;
-  estado: EstadoProposta;
   numeroVersao: number;
   cliente: string;
   /** Destino, período e passageiros da versão aprovada (a proposta). */
@@ -86,27 +88,25 @@ export type PropostaLista = {
   notaCliente: string | null;
   /** Forma aprovada (estrutura), para o seletor da forma acordada. */
   formaAprovada: FormaPagamento;
-  /** Titular do cliente, para preencher "Fatura em nome de" (nome e CPF formatado; vazio se não há). */
-  titularNome: string;
-  titularDocumento: string;
-  /**
-   * Fornecedores com conta na viagem (itens não-Taxa da versão aprovada com fornecedor), por nome: o select de
-   * quem recebeu no "Cartão direto no fornecedor".
-   */
-  fornecedores: { id: string; nome: string }[];
-  /** Só `vendida`: cronograma lançado (valores em centavos como texto). */
-  parcelasLancadas?: { numero: number; totalParcelas: number; vencimento: string; valor: string; meio: string }[];
-};
+} & (
+  | { estado: "vendida"; conferencia: { conferidaEm: Date | null } }
+  | { estado: "aguardando" | "ajustes" }
+);
 
 const DIAS_VENDIDAS = 30;
 const decisor = alias(usuarios, "decisor");
 
+// Versões antigas podem ter chaves extras no JSON gravado.
+function formaDaProposta({ tipo, parcelas, antecipado }: FormaPagamento): FormaPagamento {
+  return { tipo, parcelas, ...(typeof antecipado === "boolean" ? { antecipado } : {}) };
+}
+
 /**
  * Propostas: viagens `aprovado` (aguardando a resposta do cliente), `vendida` nos últimos 30 dias e
- * `em_edicao` com pedido de ajustes do cliente. Qualquer perfil logado. Mais recentes primeiro.
+ * `em_edicao` com pedido de ajustes do cliente. Os perfis de `PERFIS_VENDA` (os cinco). Mais recentes primeiro.
  */
 export async function listarPropostas(): Promise<PropostaLista[]> {
-  await exigirPerfil();
+  await exigirPerfil(...PERFIS_VENDA);
   const desde = new Date(Date.now() - DIAS_VENDIDAS * 86_400_000);
   const snap = versoesPrecificacao.snapshot;
   const linhas = await db
@@ -120,7 +120,7 @@ export async function listarPropostas(): Promise<PropostaLista[]> {
       preco: versoesPrecificacao.preco,
       dias: versoesPrecificacao.dias,
       forma: versoesPrecificacao.forma,
-      clienteId: viagens.clienteId,
+      conferidaEm: vendas.conferidaEm,
       aprovadoEm: versoesPrecificacao.decididoEm,
       // Só os campos usados do snapshot e do resultado (nunca custo, imposto ou margem).
       destino: sql<string>`${snap}->>'destino'`,
@@ -129,9 +129,6 @@ export async function listarPropostas(): Promise<PropostaLista[]> {
       passageiros: sql<string[]>`(select coalesce(jsonb_agg(p.e->>'nome' order by p.n), '[]'::jsonb)
         from jsonb_array_elements(${snap}->'passageiros') with ordinality as p(e, n))`,
       precoCliente: sql<string | null>`${versoesPrecificacao.resultado}->>'precoCliente'`,
-      fornecedorIds: sql<string[]>`(select coalesce(jsonb_agg(distinct i.e->'escolhida'->>'fornecedorId'), '[]'::jsonb)
-        from jsonb_array_elements(${snap}->'itens') as i(e)
-        where i.e->>'tipo' <> 'Taxa' and i.e->'escolhida'->>'fornecedorId' is not null)`,
       regrasVersaoId: versoesPrecificacao.regrasVersaoId,
       clienteCodigo: clientes.codigo,
       cliente: clientes.grupo,
@@ -142,6 +139,7 @@ export async function listarPropostas(): Promise<PropostaLista[]> {
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
     .innerJoin(usuarios, eq(usuarios.id, viagens.consultorId))
     .innerJoin(versoesPrecificacao, eq(versoesPrecificacao.id, viagens.versaoAprovadaId))
+    .leftJoin(vendas, eq(vendas.viagemId, viagens.id))
     .leftJoin(decisor, eq(decisor.id, versoesPrecificacao.decididoPor))
     .where(
       and(
@@ -159,38 +157,10 @@ export async function listarPropostas(): Promise<PropostaLista[]> {
   const taxaPorRegras = new Map<string, bigint>();
   for (const id of semPreco) taxaPorRegras.set(id, BigInt((await regrasDaVersao(id)).taxaServicoPorDia));
 
-  const idsClientes = [...new Set(linhas.map((l) => l.clienteId))];
-  const titulares =
-    idsClientes.length === 0
-      ? []
-      : await db
-          .select({ clienteId: pessoas.clienteId, nome: pessoas.nome, cpf: pessoas.cpf })
-          .from(pessoas)
-          .where(and(inArray(pessoas.clienteId, idsClientes), eq(pessoas.titular, true), isNull(pessoas.removidoEm)));
-  const titularDe = new Map(titulares.map((t) => [t.clienteId, t]));
-
-  const idsFornecedores = [...new Set(linhas.flatMap((l) => l.fornecedorIds))];
-  const nomes =
-    idsFornecedores.length === 0
-      ? []
-      : await db.select({ id: fornecedores.id, nome: fornecedores.nome }).from(fornecedores).where(inArray(fornecedores.id, idsFornecedores));
-  const porNome = (a: { nome: string }, b: { nome: string }) => a.nome.localeCompare(b.nome, "pt-BR");
-
-  const idsVendidas = linhas.filter((l) => l.status === "vendida").map((l) => l.id);
-  const parcelas =
-    idsVendidas.length === 0
-      ? []
-      : await db
-          .select()
-          .from(parcelasReceber)
-          .where(inArray(parcelasReceber.viagemId, idsVendidas))
-          .orderBy(asc(parcelasReceber.numero));
-
   const lista = linhas.map(
     (l): PropostaLista => ({
       id: l.id,
       codigo: formatarCodigoViagem(l.clienteCodigo, l.seq),
-      estado: l.status === "vendida" ? "vendida" : l.status === "aprovado" ? "aguardando" : "ajustes",
       numeroVersao: l.numeroVersao,
       cliente: l.cliente,
       destino: l.destino,
@@ -204,23 +174,10 @@ export async function listarPropostas(): Promise<PropostaLista[]> {
       aprovadoPor: l.decisor ?? null,
       vendidaEm: l.vendidaEm,
       notaCliente: l.notaCliente,
-      formaAprovada: l.forma as FormaPagamento,
-      titularNome: titularDe.get(l.clienteId)?.nome ?? "",
-      titularDocumento: titularDe.get(l.clienteId)?.cpf ? formatarDocumento(titularDe.get(l.clienteId)!.cpf!) : "",
-      fornecedores: nomes.filter((f) => l.fornecedorIds.includes(f.id)).sort(porNome),
+      formaAprovada: formaDaProposta(l.forma as FormaPagamento),
       ...(l.status === "vendida"
-        ? {
-            parcelasLancadas: parcelas
-              .filter((p) => p.viagemId === l.id)
-              .map((p) => ({
-                numero: p.numero,
-                totalParcelas: p.totalParcelas,
-                vencimento: p.vencimento,
-                valor: p.valor.toString(),
-                meio: ROTULO_MEIO[p.meio],
-              })),
-          }
-        : {}),
+        ? { estado: "vendida", conferencia: { conferidaEm: l.conferidaEm } } as const
+        : { estado: l.status === "aprovado" ? "aguardando" : "ajustes" } as const),
     }),
   );
   const t = (x: PropostaLista) => (x.vendidaEm ?? x.aprovadoEm)?.getTime() ?? 0;
@@ -230,6 +187,86 @@ export async function listarPropostas(): Promise<PropostaLista[]> {
 // ---------------------------------------------------------------------------
 // Viagem vendida (Entradas, Saídas, Conciliação)
 // ---------------------------------------------------------------------------
+
+export type VendaOperacional = {
+  id: string;
+  codigo: string;
+  cliente: string;
+  destino: string;
+  inicio: string;
+  fim: string;
+  passageiros: string[];
+  consultor: string;
+  status: StatusViagemOperacional;
+  rotuloStatus: string;
+  filial: Centro;
+  venda: {
+    aceiteEm: string;
+    registradaPor: string;
+    registradaEm: Date;
+    forma: string;
+    precoProposta: bigint;
+    comprovante: string | null;
+    observacao: string | null;
+    conferidaEm: Date | null;
+  };
+  somenteLeitura: boolean;
+};
+
+const registrador = alias(usuarios, "registrador");
+const conferente = alias(usuarios, "conferente");
+
+/** Dados da proposta e do aceite destinados à operação. */
+export async function obterVendaOperacional(viagemId: string): Promise<VendaOperacional | null> {
+  await exigirPerfil(...PERFIS_VENDA);
+  if (!ehUuid(viagemId)) return null;
+  const [l] = await db
+    .select({
+      id: viagens.id,
+      seq: viagens.seq,
+      filial: viagens.filial,
+      destino: viagens.destino,
+      inicio: viagens.inicio,
+      fim: viagens.fim,
+      conciliadaEm: viagens.conciliadaEm,
+      clienteCodigo: clientes.codigo,
+      cliente: clientes.grupo,
+      consultor: usuarios.nome,
+      passageiros: sql<string[]>`(select coalesce(jsonb_agg(p.e->>'nome' order by p.n), '[]'::jsonb)
+        from jsonb_array_elements(${versoesPrecificacao.snapshot}->'passageiros') with ordinality as p(e, n))`,
+      aceiteEm: vendas.aceiteEm,
+      registradaEm: vendas.criadoEm,
+      registradaPor: registrador.nome,
+      forma: vendas.forma,
+      precoProposta: vendas.total,
+      comprovante: vendas.comprovante,
+      observacao: vendas.observacao,
+      conferidaEm: vendas.conferidaEm,
+    })
+    .from(viagens)
+    .innerJoin(vendas, eq(vendas.viagemId, viagens.id))
+    .innerJoin(versoesPrecificacao, eq(versoesPrecificacao.id, vendas.versaoId))
+    .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
+    .innerJoin(usuarios, eq(usuarios.id, viagens.consultorId))
+    .innerJoin(registrador, eq(registrador.id, vendas.criadoPor))
+    .where(and(eq(viagens.id, viagemId), isNull(viagens.excluidoEm), eq(viagens.status, "vendida")))
+    .limit(1);
+  if (!l) return null;
+  const status = statusOperacionalDaViagem({
+    status: "vendida", inicio: l.inicio, fim: l.fim, conciliadaEm: l.conciliadaEm?.toISOString() ?? null, hoje: hojeEmCuiaba(),
+  });
+  return {
+    id: l.id, codigo: formatarCodigoViagem(l.clienteCodigo, l.seq), cliente: l.cliente,
+    destino: l.destino, inicio: l.inicio, fim: l.fim, passageiros: l.passageiros, consultor: l.consultor,
+    status, rotuloStatus: ROTULO_STATUS_VIAGEM[status], filial: centroDaFilial(l.filial),
+    venda: {
+      aceiteEm: l.aceiteEm, registradaEm: l.registradaEm, registradaPor: l.registradaPor,
+      forma: rotuloForma(l.forma as FormaPagamento), precoProposta: l.precoProposta,
+      comprovante: l.comprovante, observacao: l.observacao, conferidaEm: l.conferidaEm,
+    },
+    somenteLeitura: l.conciliadaEm !== null,
+  };
+}
 
 export type ParcelaVendida = {
   id: string;
@@ -339,9 +376,15 @@ export type ViagemVendida = {
     forma: string;
     parcelas: number;
     primeiroVencimento: string;
-    faturaNome: string;
+    conferidaEm: Date | null;
+    conferidaPor: string | null;
+    faturaEmitida: boolean;
+    titularNome: string | null;
+    titularDocumento: string | null;
+    cartaoDireto: { fornecedorId: string | null; opcoes: { id: string; nome: string }[] } | null;
+    faturaNome: string | null;
     /** Formatado (CPF ou CNPJ). */
-    faturaDocumento: string;
+    faturaDocumento: string | null;
     comprovante: string | null;
     observacao: string | null;
   };
@@ -718,11 +761,12 @@ export async function margensVendidas(viagemIds: string[]): Promise<Map<string, 
 
 /**
  * Viagem vendida: cabeçalho, status derivado (hoje em Cuiabá), resumo (vendido, recebido, a receber, pago a
- * fornecedores, a pagar), parcelas, contas com pagamentos e comissão, comissões e divergências. Qualquer perfil
- * logado; margem planejada × real e ponte só na camada estratégica. `null` se não existe ou não está vendida.
+ * fornecedores, a pagar), parcelas, contas com pagamentos e comissão, comissões e divergências.
+ * Apenas os perfis financeiros (consultor e operacional usam `obterVendaOperacional`).
+ * `null` se não existe ou não está vendida.
  */
 export async function obterViagemVendida(viagemId: string): Promise<ViagemVendida | null> {
-  const usuario = await exigirPerfil();
+  const usuario = await exigirPerfil(...PERFIS_FINANCEIRO);
   if (!ehUuid(viagemId)) return null;
   const [l] = await db
     .select({
@@ -732,13 +776,21 @@ export async function obterViagemVendida(viagemId: string): Promise<ViagemVendid
       clienteCodigo: clientes.codigo,
       cliente: clientes.grupo,
       consultor: usuarios.nome,
+      titularNome: pessoas.nome, titularDocumento: pessoas.cpf,
+      conferidaPor: conferente.nome,
+      faturaId: faturas.id,
     })
     .from(viagens)
     .innerJoin(vendas, eq(vendas.viagemId, viagens.id))
     .innerJoin(versoesPrecificacao, eq(versoesPrecificacao.id, vendas.versaoId))
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
     .innerJoin(usuarios, eq(usuarios.id, viagens.consultorId))
+    .leftJoin(conferente, eq(conferente.id, vendas.conferidaPor))
+    .leftJoin(faturas, eq(faturas.vendaId, vendas.id))
+    .leftJoin(pessoas, and(eq(pessoas.clienteId, clientes.id), eq(pessoas.titular, true), isNull(pessoas.removidoEm)))
     .where(and(eq(viagens.id, viagemId), isNull(viagens.excluidoEm), eq(viagens.status, "vendida")))
+    // Nada garante um só titular ativo por cliente: com mais de um, o primeiro da ordem do cadastro preenche a conferência.
+    .orderBy(asc(pessoas.ordem), asc(pessoas.id))
     .limit(1);
   if (!l) return null;
   const { v, venda, versao } = l;
@@ -791,9 +843,10 @@ export async function obterViagemVendida(viagemId: string): Promise<ViagemVendid
   // `vendaCartaoDireto`). Cancelada, a venda deixa de ser de cartão direto e as contas do fornecedor voltam à baixa.
   const parcelaCartao = ps.find((p) => p.meio === "cartao_fornecedor" && p.status !== "cancelada");
   let cartaoFornecedor: ViagemVendida["cartaoFornecedor"] = null;
+  const fornecedoresAtivos = new Map<string, string>();
+  for (const c of ativas) if (c.fornecedorId && c.fornecedor) fornecedoresAtivos.set(c.fornecedorId, c.fornecedor);
+  const opcoes = Array.from(fornecedoresAtivos, ([id, nome]) => ({ id, nome })).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
   if (parcelaCartao) {
-    const opcoes = new Map<string, string>();
-    for (const c of contas) if (c.status !== "cancelada" && c.fornecedorId && c.fornecedor) opcoes.set(c.fornecedorId, c.fornecedor);
     const [linha] = venda.fornecedorCartaoId
       ? await db
           .select({ esperado: lancamentosFinanceiros.valorPrevisto })
@@ -807,7 +860,7 @@ export async function obterViagemVendida(viagemId: string): Promise<ViagemVendid
       parcelaId: parcelaCartao.id,
       fornecedorId: venda.fornecedorCartaoId,
       fornecedor: nome?.nome ?? null,
-      opcoes: [...opcoes].map(([id, nome]) => ({ id, nome })).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")),
+      opcoes,
       repasseEsperado: linha?.esperado ?? null,
     };
   }
@@ -841,7 +894,13 @@ export async function obterViagemVendida(viagemId: string): Promise<ViagemVendid
       parcelas: venda.parcelas,
       primeiroVencimento: venda.primeiroVencimento,
       faturaNome: venda.faturaNome,
-      faturaDocumento: formatarDocumento(venda.faturaDocumento),
+      faturaDocumento: venda.faturaDocumento ? formatarDocumento(venda.faturaDocumento) : null,
+      conferidaEm: venda.conferidaEm,
+      conferidaPor: l.conferidaPor,
+      faturaEmitida: l.faturaId !== null,
+      titularNome: l.titularDocumento ? l.titularNome : null,
+      titularDocumento: l.titularDocumento ? formatarDocumento(l.titularDocumento) : null,
+      cartaoDireto: (venda.forma as FormaPagamento).tipo === "cartao_fornecedor" ? { fornecedorId: venda.fornecedorCartaoId, opcoes } : null,
       comprovante: venda.comprovante,
       observacao: venda.observacao,
     },

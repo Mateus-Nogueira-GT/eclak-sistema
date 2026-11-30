@@ -523,7 +523,7 @@ export function desfazerRepasseNa(tx: Transacao, usuarioId: string, parcelaId: s
       // (a venda deixou de ser cartão direto). Reabrir o cartão direto tiraria essa saída do caixa, ou a contaria
       // duas vezes (fatura e custo do repasse): desfaça antes a baixa do pagamento ou tire-o do cartão.
       if (p.status === "cancelada" && fornecedorId) {
-        const jaPago = await recusaFornecedorJaPago(t, v.id, fornecedorId);
+        const jaPago = await recusaFornecedorJaPago(t, await contasDoFornecedor(t, v.id, fornecedorId));
         if (jaPago) return jaPago;
       }
       const donos = await t
@@ -557,13 +557,30 @@ export function desfazerRepasseNa(tx: Transacao, usuarioId: string, parcelaId: s
  * conta bancária (não pelo repasse), ou, em qualquer moeda, numa fatura do cartão corporativo (em aberto ou paga
  * pela fatura, sem conta bancária). `campo` marca o erro no campo do fornecedor do cartão.
  */
-async function recusaFornecedorJaPago(tx: Transacao, viagemId: string, fornecedorId: string, campo?: string): Promise<Falha | null> {
-  for (const conta of await contasDoFornecedor(tx, viagemId, fornecedorId)) {
+async function recusaFornecedorJaPago(tx: Transacao, contas: readonly ContaLinha[], campo?: string): Promise<Falha | null> {
+  for (const conta of contas) {
     const linhas = await linhasDaConta(tx, conta.id);
     if (linhas.some((l) => l.faturaCartaoId !== null)) return falha(MSG_FORNECEDOR_NO_CARTAO_CORPORATIVO, campo);
     if (conta.moeda === "BRL" && linhas.some((l) => l.status === "pago" && l.contaBancariaId !== null)) return falha(MSG_FORNECEDOR_JA_PAGO, campo);
   }
   return null;
+}
+
+/** Regras de escolha do fornecedor. O chamador já travou a viagem, a venda e as parcelas do cartão. */
+export async function validarFornecedorCartaoNa(
+  tx: Transacao,
+  viagemId: string,
+  parcelasCartao: readonly Pick<ParcelaLinha, "status">[],
+  fornecedorAtualId: string | null,
+  fornecedorId: string,
+): Promise<Falha | null> {
+  if (parcelasCartao.length === 0) return NAO_CARTAO_FORNECEDOR;
+  if (parcelasCartao.some((p) => p.status === "recebida")) return falha(MSG_DESFACA_REPASSE);
+  const contas = await contasDoFornecedor(tx, viagemId, fornecedorId);
+  if (contas.length === 0) return falha(MSG_FORNECEDOR_CARTAO, "fornecedorCartaoId");
+  if (fornecedorAtualId === fornecedorId) return null;
+  // Um pagamento já feito pela ECLAK reduziria o repasse esperado e sairia duas vezes.
+  return recusaFornecedorJaPago(tx, contas, "fornecedorCartaoId");
 }
 
 /**
@@ -583,15 +600,9 @@ export function definirFornecedorCartaoNa(tx: Transacao, usuarioId: string, viag
         .from(parcelasReceber)
         .where(and(eq(parcelasReceber.vendaId, venda.id), eq(parcelasReceber.meio, "cartao_fornecedor")))
         .for("update");
-      if (parcelas.length === 0) return NAO_CARTAO_FORNECEDOR;
-      if (parcelas.some((p) => p.status === "recebida")) return falha(MSG_DESFACA_REPASSE);
-      const contas = await contasDoFornecedor(t, v.id, fornecedorId);
-      if (contas.length === 0) return falha(MSG_FORNECEDOR_CARTAO, "fornecedorCartaoId");
+      const recusa = await validarFornecedorCartaoNa(t, v.id, parcelas, venda.fornecedorCartaoId, fornecedorId);
+      if (recusa) return recusa;
       if (venda.fornecedorCartaoId === fornecedorId) return OK;
-      // Pagamento já feito pela ECLAK (com conta bancária) ou no cartão corporativo a esse fornecedor reduziria o
-      // repasse esperado (sairia duas vezes).
-      const jaPago = await recusaFornecedorJaPago(t, v.id, fornecedorId, "fornecedorCartaoId");
-      if (jaPago) return jaPago;
       const depois = { fornecedorCartaoId: fornecedorId };
       await t.update(vendas).set(depois).where(eq(vendas.id, venda.id));
       await auditarAlteracao(t, usuarioId, "vendas", venda, depois);

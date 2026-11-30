@@ -108,6 +108,8 @@ export type LinhaLancamento = {
   valorOriginal: bigint | null;
   /** Anexos não removidos da linha. */
   anexos: number;
+  /** Parcela de venda ainda não conferida pelo financeiro (selo "Venda a completar"); `false` nas outras origens. */
+  vendaACompletar: boolean;
 };
 
 export type ListaLancamentos = { linhas: LinhaLancamento[]; totalLinhas: number; totais: TotaisLancamentos };
@@ -215,6 +217,7 @@ export async function listarLancamentos(filtro: FiltroLancamentos): Promise<List
         faturaCartaoId: lf.faturaCartaoId,
         estoqueMovimentoId: lf.estoqueMovimentoId,
         reembolsoId: lf.reembolsoId,
+        vendaACompletar: lf.vendaACompletar,
         situacao,
         grupo: categoriasFinanceiras.grupo,
         categoriaNome: categoriasFinanceiras.nome,

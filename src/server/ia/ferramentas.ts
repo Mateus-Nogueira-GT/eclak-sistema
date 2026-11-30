@@ -14,7 +14,7 @@ import { configDrive, configTrello } from "@/server/integracoes/config";
 import type { Buscar } from "@/server/integracoes/http";
 import type { FerramentaIA } from "@/server/integracoes/ia";
 import { cabecalhoDaViagem, listarDailies, listarTarefas, tarefasDaViagem } from "@/server/queries/operacao";
-import { obterViagemVendida } from "@/server/queries/vendas";
+import { obterVendaOperacional, obterViagemVendida } from "@/server/queries/vendas";
 import { listarOrcamentos, obterPrecificacao, type OrcamentoLista } from "@/server/queries/viagens";
 import { ehLeituraDrive, executarLeituraDrive, FERRAMENTAS_ACAO_DRIVE, FERRAMENTAS_LEITURA_DRIVE } from "./ferramentas-drive";
 import { ehLeituraTrello, executarLeituraTrello, FERRAMENTAS_ACAO_TRELLO, FERRAMENTAS_LEITURA_TRELLO } from "./ferramentas-trello";
@@ -72,7 +72,7 @@ export const FERRAMENTAS_CHAT: FerramentaIA[] = [
     name: "resumo_da_viagem",
     description:
       "Resumo de uma viagem pelo código completo (ECL-0001-02): cliente, datas, passageiros, consultor, situação, " +
-      "serviços, valor de referência ao cliente e, se vendida, a venda e as tarefas.",
+      "serviços, valor de referência ao cliente e, se vendida, a data do aceite e as tarefas.",
     input_schema: {
       type: "object",
       properties: { codigo: { type: "string", description: "Código da viagem, como ECL-0001-02." } },
@@ -158,15 +158,15 @@ async function resumoDaViagem(usuario: UsuarioAtual, { codigo }: { codigo: strin
     throw new ErroFerramenta(`Viagem ${codigo} não encontrada (ou excluída).`);
   }
   const vendida = l.status === "vendida";
-  const [ficha, cab, venda, tarefas] = await Promise.all([
+  const estrategico = veCamadaEstrategica(usuario.perfil);
+  const [ficha, cab, venda, operacional, tarefas] = await Promise.all([
     obterPrecificacao(l.id),
     cabecalhoDaViagem(l.id),
-    vendida ? obterViagemVendida(l.id) : null,
+    vendida && estrategico ? obterViagemVendida(l.id) : null,
+    vendida && !estrategico ? obterVendaOperacional(l.id) : null,
     vendida ? tarefasDaViagem(l.id) : null,
   ]);
   if (!ficha || !cab) throw new ErroFerramenta(`Viagem ${codigo} não encontrada (ou excluída).`);
-  const estrategico = veCamadaEstrategica(usuario.perfil);
-
   const resumo: Record<string, unknown> = {
     codigo: l.codigo,
     cliente: l.cliente,
@@ -205,7 +205,15 @@ async function resumoDaViagem(usuario: UsuarioAtual, { codigo }: { codigo: strin
       valorVendido: reais(venda.resumo.valorVendido),
       recebido: reais(venda.resumo.recebido),
       aReceber: reais(venda.resumo.aReceber),
-      ...(estrategico ? { pagoAFornecedores: reais(venda.resumo.pagoFornecedores), aPagarAFornecedores: reais(venda.resumo.aPagar) } : {}),
+      aCompletar: venda.venda.conferidaEm === null,
+      pagoAFornecedores: reais(venda.resumo.pagoFornecedores),
+      aPagarAFornecedores: reais(venda.resumo.aPagar),
+    };
+  } else if (operacional) {
+    resumo.venda = {
+      aceiteEm: operacional.venda.aceiteEm,
+      forma: operacional.venda.forma,
+      conferidaPeloFinanceiro: operacional.venda.conferidaEm !== null,
     };
   }
   if (tarefas) {

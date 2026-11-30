@@ -39,6 +39,7 @@ const ROTULO_TIPO: Record<TipoAviso, string> = {
   reembolso_cliente: "Reembolso ao cliente",
   pre_cadastro: "Pré-cadastro",
   dados_para_faturar: "Dados para faturar",
+  venda_a_completar: "Venda a completar",
 };
 
 const para = (s: Setor) => (s === "Geral" ? "Geral (toda a agência)" : s);

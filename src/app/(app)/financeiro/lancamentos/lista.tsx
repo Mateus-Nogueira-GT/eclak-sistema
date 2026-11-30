@@ -385,6 +385,11 @@ export function ListaLancamentos(p: Props) {
                         {l.parcelaNumero !== null && l.parcelaTotal !== null && <> · parcela {l.parcelaNumero}/{l.parcelaTotal}</>}
                         {l.faturaNumero !== null && <> · Fatura {l.faturaNumero}</>}
                       </span>
+                      {l.vendaACompletar && (
+                        <span className="mt-1 block">
+                          <Badge tom="ouro">Venda a completar</Badge>
+                        </span>
+                      )}
                       {recusa && <span className="mt-1 block text-[12.5px] font-semibold text-texto">Fora do lote: {recusa}</span>}
                     </td>
                     <td className="whitespace-nowrap px-3 py-3">

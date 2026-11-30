@@ -54,6 +54,12 @@ export function somarDias(data: string, dias: number): string {
   return iso(r.getUTCFullYear(), r.getUTCMonth() + 1, r.getUTCDate());
 }
 
+export const DIAS_VENCIMENTO_PROVISORIO = 7;
+
+export function primeiroVencimentoProvisorio(aceiteEm: string): string {
+  return somarDias(aceiteEm, DIAS_VENCIMENTO_PROVISORIO);
+}
+
 /** Dia 15 do mês seguinte ao de `data` (previsão padrão da comissão a receber). */
 function dia15DoMesSeguinte(data: string): string {
   const [a, m] = lerData(data);
@@ -658,10 +664,12 @@ export function ponteDaMargem(e: EntradaPonte): { real: MargemReal; linhas: Linh
 
 export const STATUS_VIAGEM = ["orcamento", "vendida", "em_viagem", "recebendo", "conciliada"] as const;
 export type StatusViagem = (typeof STATUS_VIAGEM)[number];
-export const ROTULO_STATUS_VIAGEM: Record<StatusViagem, string> = {
+export type StatusViagemOperacional = "vendida" | "em_viagem" | "concluida";
+export const ROTULO_STATUS_VIAGEM: Record<StatusViagem | StatusViagemOperacional, string> = {
   orcamento: "Orçamento",
   vendida: "Vendida",
   em_viagem: "Em viagem",
+  concluida: "Concluída",
   recebendo: "Recebendo",
   conciliada: "Conciliada",
 };
@@ -682,6 +690,12 @@ export function statusDaViagem(v: {
   if (v.hoje < v.inicio) return "vendida";
   if (v.hoje <= v.fim) return "em_viagem";
   return "recebendo";
+}
+
+/** Situação exibida no comercial para uma viagem já vendida. */
+export function statusOperacionalDaViagem(v: Omit<Parameters<typeof statusDaViagem>[0], "status"> & { status: "vendida" }): StatusViagemOperacional {
+  const status = statusDaViagem(v);
+  return status === "vendida" || status === "em_viagem" ? status : "concluida";
 }
 
 // ---------------------------------------------------------------------------

@@ -25,8 +25,10 @@ describe("setores dos avisos (spec §8.2)", () => {
       fin_estrategico: ["Gestão", "Financeiro", "Geral"],
       fin_operacional: ["Financeiro", "Geral"],
       consultor: ["Comercial", "Operacional", "Geral"],
-      operacional: ["Operacional", "Geral"],
+      operacional: ["Comercial", "Operacional", "Geral"],
     });
+    // C12: o operacional recebe o setor Comercial, igual ao consultor.
+    expect(SETORES_DO_PERFIL.operacional).toEqual(SETORES_DO_PERFIL.consultor);
   });
 
   it("recebe", () => {
@@ -36,7 +38,8 @@ describe("setores dos avisos (spec §8.2)", () => {
     expect(recebe("fin_operacional", "Financeiro")).toBe(true);
     expect(recebe("consultor", "Financeiro")).toBe(false);
     expect(recebe("consultor", "Gestão")).toBe(false);
-    expect(recebe("operacional", "Comercial")).toBe(false);
+    expect(recebe("operacional", "Comercial")).toBe(true);
+    expect(recebe("operacional", "Financeiro")).toBe(false);
     for (const p of ["diretor", "fin_estrategico", "fin_operacional", "consultor", "operacional"] as const) expect(recebe(p, "Geral")).toBe(true);
   });
 
@@ -67,6 +70,7 @@ describe("avisos novos da central (spec §8.3)", () => {
       reembolso_pedir: "Financeiro",
       reembolso_fornecedor: "Financeiro",
       reembolso_cliente: "Financeiro",
+      venda_a_completar: "Financeiro",
       aniversario: "Comercial",
       pre_cadastro: "Comercial",
       dados_para_faturar: "Comercial",
@@ -74,7 +78,9 @@ describe("avisos novos da central (spec §8.3)", () => {
       daily_a_gerar: "Operacional",
       caixa_a_montar: "Operacional",
     });
-    expect(tiposDosSetores(SETORES_DO_PERFIL.operacional)).toEqual(["tarefa_vencida", "daily_a_gerar", "caixa_a_montar"]);
+    expect(tiposDosSetores(SETORES_DO_PERFIL.operacional)).toEqual(["aniversario", "pre_cadastro", "dados_para_faturar", "tarefa_vencida", "daily_a_gerar", "caixa_a_montar"]);
+    expect(tiposDosSetores(SETORES_DO_PERFIL.fin_operacional)).toContain("venda_a_completar");
+    expect(tiposDosSetores(SETORES_DO_PERFIL.consultor)).not.toContain("venda_a_completar");
     expect(tiposDosSetores(SETORES_DO_PERFIL.consultor)).toEqual(["aniversario", "pre_cadastro", "dados_para_faturar", "tarefa_vencida", "daily_a_gerar", "caixa_a_montar"]);
   });
 
@@ -83,13 +89,13 @@ describe("avisos novos da central (spec §8.3)", () => {
     expect(setoresDaVisao("diretor", { setor: "todos" })).toEqual(SETORES_DO_PERFIL.diretor);
     expect(setoresDaVisao("diretor", { setor: "Comercial" })).toEqual(["Comercial"]);
     expect(setoresDaVisao("diretor", { setor: "Vendas" as never })).toEqual(SETORES_DO_PERFIL.diretor);
-    expect(setoresDaVisao("operacional", { setor: "Financeiro" })).toEqual(["Operacional", "Geral"]);
+    expect(setoresDaVisao("operacional", { setor: "Financeiro" })).toEqual(["Comercial", "Operacional", "Geral"]);
     expect(setoresDaVisao("fin_operacional", { setor: "todos" })).toEqual(["Financeiro", "Geral"]);
   });
 
   it("quem recebe cada setor", () => {
     expect(perfisDoSetor("Operacional")).toEqual(["diretor", "consultor", "operacional"]);
-    expect(perfisDoSetor("Comercial")).toEqual(["diretor", "consultor"]);
+    expect(perfisDoSetor("Comercial")).toEqual(["diretor", "consultor", "operacional"]);
     expect(perfisDoSetor("Financeiro")).toEqual(["diretor", "fin_estrategico", "fin_operacional"]);
     expect(perfisDoSetor("Gestão")).toEqual(["diretor", "fin_estrategico"]);
   });
@@ -106,7 +112,10 @@ describe("avisos novos da central (spec §8.3)", () => {
       reembolso_cliente: "Reembolsar o cliente",
       pre_cadastro: "Completar o cadastro do cliente",
       dados_para_faturar: "Cadastrar os documentos de quem viaja",
+      venda_a_completar: "Conferir vencimentos e dados da fatura",
     });
+    // Só a central: não entra nos sete da Visão geral.
+    expect(Object.keys(PASSO_AVISO)).not.toContain("venda_a_completar");
   });
 });
 

@@ -43,9 +43,11 @@ export const vendas = pgTable(
     parcelas: integer("parcelas").notNull(),
     primeiroVencimento: date("primeiro_vencimento").notNull(),
     total: centavos("total").notNull(),
-    faturaNome: text("fatura_nome").notNull(),
+    faturaNome: text("fatura_nome"),
     /** CPF (11) ou CNPJ (14), só dígitos. */
-    faturaDocumento: text("fatura_documento").notNull(),
+    faturaDocumento: text("fatura_documento"),
+    conferidaEm: timestamp("conferida_em", { withTimezone: true }),
+    conferidaPor: uuid("conferida_por").references(() => usuarios.id, { onDelete: "restrict" }),
     comprovante: text("comprovante"),
     observacao: text("observacao"),
     /** Cartão direto no fornecedor: qual fornecedor passou o pacote na maquininha (fatia 4a, spec §6.1). */
@@ -59,7 +61,10 @@ export const vendas = pgTable(
     unique("vendas_viagem_unico").on(t.viagemId),
     check("vendas_total_nao_negativo", sql`${t.total} >= 0`),
     check("vendas_parcelas_positivas", sql`${t.parcelas} >= 1`),
-    check("vendas_fatura_documento", sql`${t.faturaDocumento} ~ '^(\\d{11}|\\d{14})$'`),
+    index("vendas_a_completar_idx").on(t.aceiteEm).where(sql`${t.conferidaEm} IS NULL`),
+    check("vendas_conferida_completa", sql`${t.conferidaEm} IS NULL OR (${t.faturaNome} IS NOT NULL AND ${t.faturaDocumento} IS NOT NULL)`),
+    check("vendas_conferida_por", sql`${t.conferidaPor} IS NULL OR ${t.conferidaEm} IS NOT NULL`),
+    check("vendas_fatura_documento", sql`${t.faturaDocumento} IS NULL OR ${t.faturaDocumento} ~ '^(\\d{11}|\\d{14})$'`),
   ],
 );
 

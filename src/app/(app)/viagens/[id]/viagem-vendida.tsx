@@ -3,7 +3,8 @@
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight, Plus, Trash2 } from "lucide-react";
-import { Bilhete } from "@/components/bilhete";
+import { BilheteVenda } from "./bilhete-venda";
+import { completarVenda, desfazerConferencia } from "@/server/actions/vendas";
 import { Grade, Semaforo, SoGestao } from "@/components/kit";
 import { Badge, Botao, Campo, Card, CardHeader, Eyebrow, Select, Tabs, inputCls } from "@/components/ui";
 import { formatarCambio } from "@/domain/cambio";
@@ -259,6 +260,17 @@ function FormRepasse({ parcela, cartao, hoje, contas, onFechar }: { parcela: Par
   );
 }
 
+function CampoFornecedorCartao({ opcoes, valor, aoMudar, className = "w-full" }: { opcoes: { id: string; nome: string }[]; valor: string; aoMudar: (id: string) => void; className?: string }) {
+  return (
+    <Campo label="Fornecedor do cartão">
+      <Select value={valor} onChange={aoMudar} className={className}>
+        <option value="">Escolha o fornecedor</option>
+        {opcoes.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
+      </Select>
+    </Campo>
+  );
+}
+
 /** Venda em cartão direto sem o fornecedor que recebeu (vendas antigas): aviso e escolha. */
 function EscolhaFornecedorCartao({ viagemId, cartao, agir }: { viagemId: string; cartao: CartaoFornecedor; agir: boolean }) {
   const acao = useAcao();
@@ -275,19 +287,67 @@ function EscolhaFornecedorCartao({ viagemId, cartao, agir }: { viagemId: string;
             acao.executar(() => definirFornecedorCartao(viagemId, fornecedor));
           }}
         >
-          <Campo label="Fornecedor do cartão">
-            <Select value={fornecedor} onChange={setFornecedor} className={`min-w-[240px] ${marca(acao, "fornecedorCartaoId")}`}>
-              <option value="">Escolha o fornecedor</option>
-              {cartao.opcoes.map((f) => (
-                <option key={f.id} value={f.id}>{f.nome}</option>
-              ))}
-            </Select>
-          </Campo>
+          <CampoFornecedorCartao opcoes={cartao.opcoes} valor={fornecedor} aoMudar={setFornecedor} className={`min-w-[240px] ${marca(acao, "fornecedorCartaoId")}`} />
           <Botao type="submit" disabled={acao.pendente}>Salvar fornecedor</Botao>
         </form>
       )}
       <Erro acao={acao} />
     </div>
+  );
+}
+
+function Conferencia({ v }: { v: ViagemVendida }) {
+  const { venda } = v;
+  if (venda.conferidaEm) {
+    return (
+      <div className="mb-5 flex flex-wrap items-center gap-3 text-[14px]">
+        <Badge tom="agua">{venda.conferidaPor ? `Conferida por ${venda.conferidaPor} em ${dataCurta(venda.conferidaEm)}` : "Conferida no registro (antes da conferência pelo financeiro)"}</Badge>
+        {!venda.faturaEmitida && !v.conciliadaEm && <AcaoDireta mini rotulo="Desfazer conferência" executar={() => desfazerConferencia(venda.id)} />}
+      </div>
+    );
+  }
+  return <FormConferencia v={v} />;
+}
+
+function FormConferencia({ v }: { v: ViagemVendida }) {
+  const { venda } = v;
+  const acao = useAcao();
+  const [nome, setNome] = useState(venda.faturaNome ?? venda.titularNome ?? "");
+  const [documento, setDocumento] = useState(venda.faturaDocumento ?? venda.titularDocumento ?? "");
+  const [fornecedor, setFornecedor] = useState(venda.cartaoDireto?.fornecedorId ?? "");
+  const [datas, setDatas] = useState<Record<string, string>>({});
+  return (
+    <Card className="mb-6 border-ouro">
+      <CardHeader title="Venda a completar" />
+      <form className="space-y-4 px-6 pb-6 pt-3" onSubmit={(e) => {
+        e.preventDefault();
+        acao.executar(() => completarVenda(venda.id, {
+          faturaNome: nome, faturaDocumento: documento,
+          parcelas: v.parcelas.filter((p) => p.status === "a_receber").map((p) => ({ id: p.id, vencimento: datas[p.id] ?? p.vencimento })),
+          ...(venda.cartaoDireto && fornecedor && fornecedor !== venda.cartaoDireto.fornecedorId ? { fornecedorCartaoId: fornecedor } : {}),
+        }));
+      }}>
+        {venda.observacao && <p className="whitespace-pre-wrap border-l-2 border-ouro pl-3"><b>Observação do comercial</b><br />{venda.observacao}</p>}
+        {v.parcelas.map((p) => (
+          <div key={p.id} className={`grid gap-2 border-b border-linha pb-3 sm:grid-cols-2 sm:items-center ${p.status === "a_receber" ? "" : "text-cinza"}`}>
+            <p>Parcela {p.numero}/{p.totalParcelas} · {formatarReais(p.valor)} · {p.rotuloMeio}</p>
+            {p.status === "a_receber" ? (
+              <Campo label={`Vencimento da parcela ${p.numero}`}>
+                <input className={`${inputCls} ${marca(acao, "parcelas")}`} type="date" required min={venda.aceiteEm} value={datas[p.id] ?? p.vencimento}
+                  onChange={(e) => setDatas({ ...datas, [p.id]: e.target.value })} />
+              </Campo>
+            ) : <p>{dataBr(p.vencimento)} · {p.status === "recebida" ? "Recebida" : "Cancelada"}</p>}
+          </div>
+        ))}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Campo label="Fatura em nome de"><input className={`${inputCls} ${marca(acao, "faturaNome")}`} required maxLength={200} value={nome} onChange={(e) => setNome(e.target.value)} /></Campo>
+          <Campo label="CPF ou CNPJ da fatura"><input className={`${inputCls} ${marca(acao, "faturaDocumento")}`} required inputMode="numeric" value={documento} onChange={(e) => setDocumento(e.target.value)} /></Campo>
+          {venda.cartaoDireto && <CampoFornecedorCartao opcoes={venda.cartaoDireto.opcoes} valor={fornecedor} aoMudar={setFornecedor} className={`w-full ${marca(acao, "fornecedorCartaoId")}`} />}
+        </div>
+        <Erro acao={acao} />
+        <Botao type="submit" disabled={acao.pendente}>Conferir e liberar para a fatura</Botao>
+      </form>
+    </Card>
   );
 }
 
@@ -637,18 +697,7 @@ export function ViagemVendidaView({
 
   return (
     <div>
-      <Bilhete
-        codigo={v.codigo}
-        cliente={v.cliente}
-        destino={v.destino}
-        periodo={`${dataBr(v.inicio)} a ${dataBr(v.fim)}`}
-        noites={Math.max(0, Math.round((Date.parse(v.fim) - Date.parse(v.inicio)) / 86_400_000))}
-        passageiros={v.passageiros.map((nome) => ({ nome }))}
-        consultor={v.consultor}
-        etapa="aprovacao"
-        href={`/viagens/${v.id}`}
-        right={<Badge tom={TOM_STATUS[v.status]}>{v.rotuloStatus}</Badge>}
-      />
+      <BilheteVenda v={v} tom={TOM_STATUS[v.status]} />
 
       <div className={`mb-6 grid grid-cols-2 gap-5 ${est ? "lg:grid-cols-6" : "lg:grid-cols-5"}`}>
         {(
@@ -688,8 +737,8 @@ export function ViagemVendidaView({
       </div>
 
       <p className="mb-4 text-[13.5px] text-cinza">
-        Aceite em {dataBr(v.venda.aceiteEm)} · {v.venda.forma} · primeiro vencimento em {dataBr(v.venda.primeiroVencimento)} · fatura em nome de {v.venda.faturaNome} ({v.venda.faturaDocumento})
-        {v.venda.observacao ? ` · ${v.venda.observacao}` : ""}
+        Aceite em {dataBr(v.venda.aceiteEm)} · {v.venda.forma} · primeiro vencimento em {dataBr(v.venda.primeiroVencimento)} · {v.venda.faturaNome ? `Fatura em nome de ${v.venda.faturaNome} (${v.venda.faturaDocumento})` : "Fatura: a definir"}
+        {v.venda.conferidaEm && v.venda.observacao ? ` · ${v.venda.observacao}` : ""}
       </p>
       {conciliada && v.conciliadaEm && (
         <p role="status" className="mb-4 rounded-[5px] border border-linha bg-fundo px-4 py-3 text-[14px] text-texto">
@@ -698,6 +747,7 @@ export function ViagemVendidaView({
         </p>
       )}
 
+      <Conferencia key={v.venda.conferidaEm?.toISOString() ?? v.venda.cartaoDireto?.fornecedorId ?? v.id} v={v} />
       {caixa}
       {reembolsos}
 

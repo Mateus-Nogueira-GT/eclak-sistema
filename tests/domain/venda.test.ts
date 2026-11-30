@@ -17,8 +17,10 @@ import {
   MEIOS_RECEBIMENTO,
   planejadaDaVersao,
   ponteDaMargem,
+  primeiroVencimentoProvisorio,
   ROTULO_STATUS_VIAGEM,
   statusDaViagem,
+  statusOperacionalDaViagem,
   alocarTaxasPrevistas,
   reprevisarLinhas,
   vencimentoPadraoFornecedor,
@@ -91,6 +93,14 @@ describe("constantes", () => {
     expect(meioDaForma({ tipo: "boleto", parcelas: 4 })).toBe("boleto");
     expect(meioDaForma({ tipo: "credito", parcelas: 6, antecipado: true })).toBe("cartao_credito");
     expect(meioDaForma({ tipo: "cartao_fornecedor", parcelas: 1 })).toBe("cartao_fornecedor");
+  });
+});
+
+describe("primeiroVencimentoProvisorio", () => {
+  it("adiciona 7 dias no calendário, inclusive na virada do mês e do ano", () => {
+    expect(primeiroVencimentoProvisorio("2026-11-20")).toBe("2026-11-27");
+    expect(primeiroVencimentoProvisorio("2028-02-23")).toBe("2028-03-01");
+    expect(primeiroVencimentoProvisorio("2026-12-28")).toBe("2027-01-04");
   });
 });
 
@@ -967,6 +977,18 @@ describe("recebimento diferente do valor e parcela cancelada (decisão do Contro
   });
 });
 
+describe("statusOperacionalDaViagem", () => {
+  it.each([
+    ["2027-01-14", null, "vendida"],
+    ["2027-01-15", null, "em_viagem"],
+    ["2027-02-01", null, "em_viagem"],
+    ["2027-02-02", null, "concluida"],
+    ["2027-01-14", "2027-01-10", "concluida"],
+  ] as const)("em %s, com conciliação %s, exibe %s", (hoje, conciliadaEm, esperado) => {
+    expect(statusOperacionalDaViagem({ status: "vendida", inicio: "2027-01-15", fim: "2027-02-01", hoje, conciliadaEm })).toBe(esperado);
+  });
+});
+
 describe("statusDaViagem", () => {
   const base = { status: "vendida", inicio: "2027-01-15", fim: "2027-02-01", conciliadaEm: null };
   it("deriva pela data e pela conciliação", () => {
@@ -983,6 +1005,7 @@ describe("statusDaViagem", () => {
       orcamento: "Orçamento",
       vendida: "Vendida",
       em_viagem: "Em viagem",
+      concluida: "Concluída",
       recebendo: "Recebendo",
       conciliada: "Conciliada",
     });
