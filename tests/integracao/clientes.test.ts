@@ -509,7 +509,7 @@ describe("pré-cadastro: completar e faltas por viagem", () => {
 
   it("faltasPorViagem na viagem vendida; completar pelas mesmas pessoas zera e mantém os passageiros", async () => {
     const { u, clienteId, viagemId } = await preCadastro();
-    await db.update(viagens).set({ status: "vendida", vendidaEm: new Date() }).where(eq(viagens.id, viagemId));
+    await db.update(viagens).set({ status: "vendida", vendidaEm: sql`now()` }).where(eq(viagens.id, viagemId));
     const paxAntes = (await db.select().from(viagemPassageiros).where(eq(viagemPassageiros.viagemId, viagemId))).map((p) => p.pessoaId).sort();
 
     const a = await entrada(u.id, clienteId);
@@ -565,7 +565,7 @@ describe("pré-cadastro: completar e faltas por viagem", () => {
       const { u, clienteId, viagemId } = await preCadastro();
       const ana = (await db.select().from(pessoas).where(eq(pessoas.nome, "Ana Prado")))[0];
       await db.delete(viagemPassageiros).where(eq(viagemPassageiros.pessoaId, ana.id));
-      await db.update(viagens).set({ status: "vendida", vendidaEm: new Date() }).where(eq(viagens.id, viagemId));
+      await db.update(viagens).set({ status: "vendida", vendidaEm: sql`now()` }).where(eq(viagens.id, viagemId));
       expect((await ficha(u.id, clienteId)).foraDaViagem).toEqual([]);
 
       const e = await comLia(u.id, clienteId);
