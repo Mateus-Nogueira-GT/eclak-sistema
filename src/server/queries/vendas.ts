@@ -379,6 +379,8 @@ export type ViagemVendida = {
     conferidaEm: Date | null;
     conferidaPor: string | null;
     faturaEmitida: boolean;
+    /** Só a fatura ativa (não cancelada) da venda. */
+    fatura: { id: string; numero: number } | null;
     titularNome: string | null;
     titularDocumento: string | null;
     cartaoDireto: { fornecedorId: string | null; opcoes: { id: string; nome: string }[] } | null;
@@ -779,6 +781,7 @@ export async function obterViagemVendida(viagemId: string): Promise<ViagemVendid
       titularNome: pessoas.nome, titularDocumento: pessoas.cpf,
       conferidaPor: conferente.nome,
       faturaId: faturas.id,
+      faturaNumero: faturas.numero,
     })
     .from(viagens)
     .innerJoin(vendas, eq(vendas.viagemId, viagens.id))
@@ -898,6 +901,7 @@ export async function obterViagemVendida(viagemId: string): Promise<ViagemVendid
       conferidaEm: venda.conferidaEm,
       conferidaPor: l.conferidaPor,
       faturaEmitida: l.faturaId !== null,
+      fatura: l.faturaId !== null ? { id: l.faturaId, numero: l.faturaNumero! } : null,
       titularNome: l.titularDocumento ? l.titularNome : null,
       titularDocumento: l.titularDocumento ? formatarDocumento(l.titularDocumento) : null,
       // Mesma regra da action de conferência: parcela do cartão não cancelada.
