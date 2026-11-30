@@ -7,7 +7,7 @@ import { and, eq } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import { db } from "@/server/db/client";
-import { lancamentos, negociacoes, pessoas, viagens } from "@/server/db/schema";
+import { lancamentos, negociacoes, pessoas, versoesPrecificacao, viagemPassageiros, viagens } from "@/server/db/schema";
 import { criarRoteiro } from "@/server/actions/roteiros";
 import { criarTarefa } from "@/server/actions/tarefas";
 import {
@@ -44,7 +44,10 @@ import { obterPrecificacao, obterProposta } from "@/server/queries/viagens";
 import { registrarNegociacao } from "@/server/actions/vendas";
 import { msgNegociacaoEmAndamento } from "@/domain/venda-entrada";
 import { dataEmCuiaba } from "@/domain/clientes";
-import { desistirNegociacao } from "@/server/actions/negociacoes";
+import { conferirNegociacao, definirPassageirosDaNegociacao, desistirNegociacao } from "@/server/actions/negociacoes";
+import { devolver, enviarParaAprovacao } from "@/server/actions/aprovacoes";
+import { compararVersoes, detalheDaConferencia, negociacoesAConferir, previaDaNegociacao } from "@/server/queries/negociacoes";
+import { formatarReais } from "@/domain/dinheiro";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { contaBancaria, vendida, type Fixture } from "../helpers/venda";
 
@@ -207,4 +210,81 @@ describe("inventário §4: caminhos financeiros recusam os dois perfis", () => {
     }
     expect(json(await db.select().from(lancamentos))).toBe(antes);
   });
+});
+
+describe("inventário (etapa 4): negociação e comparação para consultor e operacional (Review Focus 3)", () => {
+  /** Chaves de margem, custo, imposto, taxa e limite que nenhuma resposta comercial tem, em qualquer nível. */
+  const PROIBIDAS = ["custo", "imposto", "taxa", "final", "finalPct", "margemMinimaPct", "margem", "estrategico", "resultado", "aplicacao", "preco"];
+  function chaves(x: unknown, out = new Set<string>()): Set<string> {
+    if (Array.isArray(x)) for (const y of x) chaves(y, out);
+    else if (x && typeof x === "object" && !(x instanceof Date)) {
+      for (const [k, v] of Object.entries(x)) {
+        out.add(k);
+        chaves(v, out);
+      }
+    }
+    return out;
+  }
+  function varrer(rotulo: string, resposta: unknown) {
+    expect([rotulo, [...chaves(resposta)].filter((k) => PROIBIDAS.includes(k))]).toEqual([rotulo, []]);
+    expect([rotulo, /R\$/.test(json(resposta))]).toEqual([rotulo, false]);
+  }
+
+  it("registrar, passageiros, desistir e enviar na negociação; comparar versões: nenhuma chave de margem; os caminhos financeiros recusam antes de qualquer trabalho", async () => {
+    const pax = (await db.select({ id: viagemPassageiros.pessoaId }).from(viagemPassageiros).where(eq(viagemPassageiros.viagemId, x.viagemId))).map((p) => p.id);
+    const motivo = "Cliente quer trocar o passeio do Coliseu";
+    const respostas: [string, unknown][] = [];
+    respostas.push(["consultor: registrarNegociacao", await comSessao(x.u.id, () => registrarNegociacao(x.viagemId, motivo))]);
+    respostas.push(["consultor: definirPassageirosDaNegociacao", await comSessao(x.u.id, () => definirPassageirosDaNegociacao(x.viagemId, pax))]);
+    respostas.push(["consultor: desistirNegociacao", await comSessao(x.u.id, () => desistirNegociacao(x.viagemId))]);
+    respostas.push(["operacional: registrarNegociacao", await comSessao(op, () => registrarNegociacao(x.viagemId, motivo))]);
+    respostas.push(["operacional: definirPassageirosDaNegociacao", await comSessao(op, () => definirPassageirosDaNegociacao(x.viagemId, pax))]);
+    for (const [, r] of respostas) expect(r).toEqual({ ok: true });
+
+    // Envio na negociação (a fixture tem custo fixo: a margem final fica abaixo da mínima e vai ao Diretor, N17).
+    const [v1] = await db.select({ resultado: versoesPrecificacao.resultado }).from(versoesPrecificacao).where(eq(versoesPrecificacao.viagemId, x.viagemId));
+    const total = BigInt((v1.resultado as { precoCliente: string }).precoCliente);
+    const dados = { forma: { tipo: "boleto" as const, parcelas: 2 }, alteracao: "Pedido do cliente", valorNegociado: formatarReais(total - 10000n) };
+    const eOp = await comSessao(op, () => enviarParaAprovacao(x.viagemId, dados));
+    expect(Object.keys(eOp).sort()).toEqual(["id", "numero", "ok", "situacao"]);
+    expect(eOp).toMatchObject({ ok: true, numero: 2, situacao: "diretor" });
+    respostas.push(["operacional: enviarParaAprovacao", eOp]);
+    expect(await comSessao(x.d.id, () => devolver((eOp as { id: string }).id, "Rever o valor com o cliente"))).toEqual({ ok: true });
+    const eCons = await comSessao(x.u.id, () => enviarParaAprovacao(x.viagemId, { ...dados, valorNegociado: formatarReais(total - 5000n) }));
+    expect(Object.keys(eCons).sort()).toEqual(["id", "numero", "ok", "situacao"]);
+    expect(eCons).toMatchObject({ ok: true, numero: 3, situacao: "diretor" });
+    respostas.push(["consultor: enviarParaAprovacao", eCons]);
+
+    for (const [perfil, uid] of [["consultor", x.u.id], ["operacional", op]] as const) {
+      for (const [de, para] of [[1, 2], [1, 3], [2, 3]]) {
+        const c = await comSessao(uid, () => compararVersoes(x.viagemId, de, para));
+        expect(c).not.toBeNull();
+        expect(c).not.toHaveProperty("estrategico");
+        respostas.push([`${perfil}: compararVersoes(${de}, ${para})`, c]);
+      }
+    }
+    for (const [rotulo, r] of respostas) {
+      varrer(rotulo, r);
+      // Na comparação, o "por pessoa" da V1 (preço de apresentação, visível a todos) coincide com o valor de uma
+      // parcela da fixture (boleto 2x, 2 passageiros): a varredura das parcelas roda sem ele.
+      const semPorPessoa = rotulo.includes("compararVersoes") ? JSON.parse(json(r), (k, v) => (k === "porPessoa" ? undefined : v)) : r;
+      semDadoFinanceiro(rotulo, semPorPessoa);
+    }
+
+    // Conferência, prévia e lista: recusados antes de qualquer trabalho (nada lido além do perfil, nada gravado).
+    const versaoId = (eCons as { id: string }).id;
+    const antes = json(await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.viagemId, x.viagemId)));
+    for (const uid of [x.u.id, op]) {
+      expect(await comSessao(uid, () => conferirNegociacao(versaoId, { nota: "Conferido" }))).toEqual(SEM_PERMISSAO);
+      await expect(comSessao(uid, () => previaDaNegociacao(x.viagemId))).rejects.toBeInstanceOf(ErroAcesso);
+      await expect(comSessao(uid, () => previaDaNegociacao(x.viagemId, versaoId))).rejects.toBeInstanceOf(ErroAcesso);
+      await expect(comSessao(uid, () => negociacoesAConferir("a_conferir"))).rejects.toBeInstanceOf(ErroAcesso);
+      await expect(comSessao(uid, () => negociacoesAConferir("conferidas"))).rejects.toBeInstanceOf(ErroAcesso);
+      await expect(comSessao(uid, () => detalheDaConferencia(versaoId))).rejects.toBeInstanceOf(ErroAcesso);
+      // Ids inválidos: a recusa vem antes da validação.
+      await expect(comSessao(uid, () => previaDaNegociacao("x"))).rejects.toBeInstanceOf(ErroAcesso);
+      await expect(comSessao(uid, () => detalheDaConferencia("x"))).rejects.toBeInstanceOf(ErroAcesso);
+    }
+    expect(json(await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.viagemId, x.viagemId)))).toBe(antes);
+  }, 120_000);
 });

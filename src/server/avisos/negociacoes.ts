@@ -6,7 +6,7 @@ import { formatarCodigoViagem } from "@/domain/viagens";
 import { exigirPerfil } from "@/server/auth";
 import { db } from "@/server/db/client";
 import { clientes, versoesPrecificacao, viagens } from "@/server/db/schema";
-import { negociacoesAConferir } from "@/server/vendas/negociacao";
+import { filtroNegociacoesAConferir } from "@/server/vendas/negociacao";
 import { regrasDaVersao } from "@/server/queries/regras";
 import { valoresAoClienteDaVersao } from "@/server/queries/viagens";
 
@@ -16,7 +16,7 @@ const precoAoCliente = async (ver: VersaoLinha) => (await valoresAoClienteDaVers
 
 /**
  * Avisos "Negociação a conferir" (etapa 4, spec §6.9): um por viagem, o da negociação mais recente ainda não conferida
- * (`negociacoesAConferir`), da aprovada há mais tempo para a mais nova. Só o setor Financeiro: o detalhe leva os totais
+ * (`filtroNegociacoesAConferir`), da aprovada há mais tempo para a mais nova. Só o setor Financeiro: o detalhe leva os totais
  * ao cliente (da versão aprovada anterior para esta), nunca margem. Dispensável (N8): dispensar não confere.
  */
 export async function avisosDeNegociacoes(): Promise<AvisoCentral<"negociacao_a_conferir">[]> {
@@ -26,7 +26,7 @@ export async function avisosDeNegociacoes(): Promise<AvisoCentral<"negociacao_a_
     .from(versoesPrecificacao)
     .innerJoin(viagens, eq(viagens.id, versoesPrecificacao.viagemId))
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
-    .where(and(negociacoesAConferir(), isNull(viagens.excluidoEm)))
+    .where(and(filtroNegociacoesAConferir(), isNull(viagens.excluidoEm)))
     .orderBy(asc(versoesPrecificacao.viagemId), desc(versoesPrecificacao.numero));
   // A mais recente de cada viagem.
   const porViagem = new Map<string, (typeof linhas)[number]>();

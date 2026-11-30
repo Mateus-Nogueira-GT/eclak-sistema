@@ -50,6 +50,7 @@ import {
 } from "@/server/db/schema";
 import { regrasDaVersao, regrasVigentes } from "@/server/queries/regras";
 import { margensVendidas } from "@/server/queries/vendas";
+import { previaDaVersaoGravada, type PreviaNegociacao } from "@/server/vendas/aplicar-versao";
 
 // Segurança: a camada estratégica (custo líquido, venda, compensação, margem) só é montada dentro de
 // `estrategico`, e só quando `veCamadaEstrategica(perfil)`. Para os demais perfis ela nunca é calculada.
@@ -161,6 +162,15 @@ export type FichaPrecificacao = {
   margemDaVersao?: { final: string; finalPct: string };
   /** Visível a todos: há item cotado, mas os Parâmetros vigentes não permitem calcular o valor de referência. */
   referenciaErro: boolean;
+  /**
+   * Tipo pré-marcado no diálogo de envio (spec §6.1): `negociacao_cliente` com `notaCliente`, versão aprovada ou
+   * negociação em andamento; senão `revisao_interna`.
+   */
+  tipoSugerido: TipoVersao;
+  /** Motivo pré-preenchido: o da negociação em andamento ou o `notaCliente`. */
+  motivoSugerido: string | null;
+  /** Negociação depois da venda em andamento (aberta ou enviada), com o nome de quem abriu e a data ISO. */
+  negociacao: { situacao: "aberta" | "enviada"; motivo: string; abertaPor: string; abertaEm: string; passageiros: string[] | null } | null;
 };
 
 export type VersaoFicha = {
@@ -175,6 +185,20 @@ export type VersaoFicha = {
   decididoEm: Date | null;
   comentario: string | null;
   alteracao: string | null;
+  /** Etapa 4 (§7.2): o selo do tipo, o motivo da negociação e a situação dela depois da venda. Todos os perfis. */
+  tipo: TipoVersao;
+  motivo: string | null;
+  /** Negociação aprovada sem o Diretor (dentro da Margem mínima). */
+  aprovadaAutomaticamente: boolean;
+  /** Versão de negociação depois da venda (`venda_id` preenchido). */
+  depoisDaVenda: boolean;
+  /** ISO; quando a versão foi aplicada à venda. */
+  aplicadaEm: string | null;
+  /**
+   * Conferência pelo financeiro (ISO). `por` nulo: conferida pela migração ("Anterior ao registro de conferência").
+   * `null`: ainda não conferida.
+   */
+  conferida: { por: string | null; em: string } | null;
 };
 
 export type OrcamentoLista = {
@@ -569,7 +593,27 @@ export async function obterPrecificacao(viagemId: string): Promise<FichaPrecific
     versoes: [],
     referencia: null,
     referenciaErro: false,
+    tipoSugerido: "revisao_interna",
+    motivoSugerido: null,
+    negociacao: null,
   };
+  const [neg] = await db
+    .select({ n: negociacoes, abertaPor: usuarios.nome })
+    .from(negociacoes)
+    .innerJoin(usuarios, eq(usuarios.id, negociacoes.abertaPor))
+    .where(and(eq(negociacoes.viagemId, v.id), inArray(negociacoes.situacao, ["aberta", "enviada"])))
+    .limit(1);
+  if (neg) {
+    resposta.negociacao = {
+      situacao: neg.n.situacao as "aberta" | "enviada",
+      motivo: neg.n.motivo,
+      abertaPor: neg.abertaPor,
+      abertaEm: neg.n.abertaEm.toISOString(),
+      passageiros: neg.n.passageiros,
+    };
+  }
+  resposta.tipoSugerido = v.notaCliente !== null || v.versaoAprovadaId !== null || neg ? "negociacao_cliente" : "revisao_interna";
+  resposta.motivoSugerido = neg?.n.motivo ?? v.notaCliente ?? null;
   const estrategico = veCamadaEstrategica(usuario.perfil);
   // Enviada ou aprovada: os números são os da versão (os do PDF da proposta), não os do cálculo atual.
   const versao = await versaoDosNumeros(v);
@@ -634,6 +678,7 @@ export async function obterPrecificacao(viagemId: string): Promise<FichaPrecific
 }
 
 const decisor = alias(usuarios, "decisor");
+const conferente = alias(usuarios, "conferente");
 
 type VersaoLinha = typeof versoesPrecificacao.$inferSelect;
 
@@ -684,16 +729,20 @@ export async function valoresAoClienteDaVersao(
   return { preco: ver.preco, taxaServico, precoCliente, porPessoa: arredondar(precoCliente, BigInt(Math.max(s.passageiros.length, 1))), forma };
 }
 
-/** Versões da viagem, mais recentes primeiro; `preco` só com `estrategico`. */
+/**
+ * Versões da viagem, mais recentes primeiro; `preco` só com `estrategico`. Campo a campo: a linha da versão nunca
+ * sai inteira (ela tem `margem_minima_pct`, resultado e aplicação, que consultor e operacional não recebem).
+ */
 async function versoesDe(viagemId: string, estrategico: boolean): Promise<VersaoFicha[]> {
   const linhas = await db
-    .select({ ver: versoesPrecificacao, enviadoPor: usuarios.nome, decididoPor: decisor.nome })
+    .select({ ver: versoesPrecificacao, enviadoPor: usuarios.nome, decididoPor: decisor.nome, conferidaPor: conferente.nome })
     .from(versoesPrecificacao)
     .innerJoin(usuarios, eq(usuarios.id, versoesPrecificacao.enviadoPor))
     .leftJoin(decisor, eq(decisor.id, versoesPrecificacao.decididoPor))
+    .leftJoin(conferente, eq(conferente.id, versoesPrecificacao.conferidaPor))
     .where(eq(versoesPrecificacao.viagemId, viagemId))
     .orderBy(desc(versoesPrecificacao.numero));
-  return linhas.map(({ ver, enviadoPor, decididoPor }) => ({
+  return linhas.map(({ ver, enviadoPor, decididoPor, conferidaPor }) => ({
     id: ver.id,
     numero: ver.numero,
     status: ver.status,
@@ -704,6 +753,12 @@ async function versoesDe(viagemId: string, estrategico: boolean): Promise<Versao
     decididoEm: ver.decididoEm,
     comentario: ver.comentario,
     alteracao: ver.alteracao,
+    tipo: ver.tipo,
+    motivo: ver.motivo,
+    aprovadaAutomaticamente: ver.aprovadaAutomaticamente,
+    depoisDaVenda: ver.vendaId !== null,
+    aplicadaEm: ver.aplicadaEm?.toISOString() ?? null,
+    conferida: ver.conferidaEm ? { por: conferidaPor ?? null, em: ver.conferidaEm.toISOString() } : null,
   }));
 }
 
@@ -737,6 +792,8 @@ export type PedidoLista = {
   tipo: TipoVersao;
   /** Motivo da negociação com o cliente; `null` na revisão interna. */
   motivo: string | null;
+  /** Margem mínima gravada no envio ("15.000"); nula nas versões anteriores à etapa 4. Só o Diretor (lista dele). */
+  margemMinimaPct: string | null;
 };
 
 const DIAS_DECIDIDOS = 30;
@@ -791,6 +848,7 @@ export async function listarPedidosAprovacao(): Promise<{ aguardando: PedidoList
       aprovadaAutomaticamente: l.ver.aprovadaAutomaticamente,
       tipo: l.ver.tipo,
       motivo: l.ver.motivo,
+      margemMinimaPct: l.ver.margemMinimaPct,
     }),
   );
   const t = (d: Date | null) => d?.getTime() ?? 0;
@@ -820,6 +878,13 @@ export type Pedido = Omit<PedidoLista, "forma" | "margemFinalPct"> & {
   referenciaPct: string;
   /** Regras vigentes quando a versão foi enviada (para a simulação do Diretor no navegador). */
   regras: Regras;
+  /** Negociação depois da venda (selo "Depois da venda", §7.3). */
+  depoisDaVenda: boolean;
+  /**
+   * "Efeito na venda" (§7.3): só na versão depois da venda `aguardando`; o resumo da aplicação ou as recusas
+   * detalhadas (o "Aprovar" fica desabilitado com elas). `null` nas demais.
+   */
+  previa: PreviaNegociacao | null;
 };
 
 /** Pedido de aprovação com o snapshot e as margens nos três rateios. Só o Diretor. `null` se não existe. */
@@ -851,6 +916,15 @@ export async function obterPedido(versaoId: string): Promise<Pedido | null> {
   const margens = Object.fromEntries(
     RATEIOS.map((r) => [r, margemDaAprovacao(l.ver.preco, custo, forma, l.ver.dias, r, regras)]),
   ) as Record<Rateio, MargemAprovacao>;
+  let previa: PreviaNegociacao | null = null;
+  if (l.ver.vendaId !== null && l.ver.status === "aguardando" && l.ver.aplicadaEm === null) {
+    // Os passageiros propostos são os da negociação enviada com esta versão.
+    const [n] = await db
+      .select({ passageiros: negociacoes.passageiros })
+      .from(negociacoes)
+      .where(and(eq(negociacoes.viagemId, l.v.id), eq(negociacoes.versaoId, l.ver.id), eq(negociacoes.situacao, "enviada")));
+    previa = await previaDaVersaoGravada(l.ver, n?.passageiros ?? null);
+  }
   return {
     versaoId: l.ver.id,
     viagemId: l.v.id,
@@ -877,6 +951,9 @@ export async function obterPedido(versaoId: string): Promise<Pedido | null> {
     aprovadaAutomaticamente: l.ver.aprovadaAutomaticamente,
     tipo: l.ver.tipo,
     motivo: l.ver.motivo,
+    margemMinimaPct: l.ver.margemMinimaPct,
+    depoisDaVenda: l.ver.vendaId !== null,
+    previa,
     snapshot,
     resultado: l.ver.resultado as ResultadoVersao,
     custo,

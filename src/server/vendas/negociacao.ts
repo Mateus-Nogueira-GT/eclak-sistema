@@ -30,7 +30,7 @@ const semId = (x: Record<string, unknown>) => Object.fromEntries(Object.entries(
  * Versões "a conferir" pelo financeiro (spec §6.9): negociação com o cliente aprovada (sem o Diretor ou por ele), ainda
  * não conferida e, se for depois da venda, já aplicada. As anteriores a esta etapa já vêm conferidas da migração.
  */
-export function negociacoesAConferir(): SQL {
+export function filtroNegociacoesAConferir(): SQL {
   return and(
     eq(versoesPrecificacao.tipo, "negociacao_cliente"),
     inArray(versoesPrecificacao.status, ["aprovada", "aprovada_com_ajuste"]),

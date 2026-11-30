@@ -5,6 +5,7 @@ import { cicloDoCartao } from "@/domain/caixa";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import {
   contaNoTipo,
+  mensagemDaRecusa,
   planejarAplicacao,
   type ContaEstado,
   type EstadoVenda,
@@ -17,7 +18,7 @@ import {
 import type { FormaPagamento } from "@/domain/precificacao";
 import { primeiroVencimentoDasParcelas, vencimentoPadraoFornecedor } from "@/domain/venda";
 import { registrarAuditoria } from "@/server/auditoria";
-import type { Transacao } from "@/server/db/client";
+import { db, type Transacao } from "@/server/db/client";
 import {
   anexos,
   cartoesCorporativos,
@@ -286,7 +287,7 @@ async function modalidadesNa(tx: Transacao, snapshots: Snapshot[]): Promise<Reco
 }
 
 /** Preço ao cliente da versão; sem ele (versão antiga), recalculado como em `lancarVendaNa`. */
-async function precoClienteDa(tx: Transacao, ver: VersaoLinha): Promise<string> {
+async function precoClienteDa(tx: Transacao, ver: Pick<VersaoLinha, "resultado" | "regrasVersaoId" | "preco" | "dias">): Promise<string> {
   const res = ver.resultado as ResultadoVersao;
   if (res.precoCliente !== undefined) return res.precoCliente;
   const regras = await regrasDaVersao(ver.regrasVersaoId, tx);
@@ -393,19 +394,20 @@ async function aplicarContasNa(
 
 const ORDEM_RECUSA: Recusa["codigo"][] = ["R1", "R2", "R10", "R13", "R3", "R4", "R5", "R7"];
 
-/**
- * Lê o estado travado e planeja a aplicação de `ver` (sem escrever nada): o plano, ou as recusas do §6.7 em ordem.
- * Lança `Error` para versão de outra venda ou sem a negociação em andamento que a enviou (contrato do chamador).
- */
-async function planejarNa(
-  tx: Transacao,
-  ver: VersaoLinha,
-): Promise<{ lido: EstadoLido; n: NegociacaoLinha; plano: PlanoAplicacao } | { recusas: Recusa[] }> {
-  const lido = await lerNa(tx, ver.viagemId, true);
-  const { estado, viagem, venda, negociacao: n } = lido;
-  if (ver.vendaId !== venda.id) throw new Error("Versão de outra venda");
-  if (!n || n.versaoId !== ver.id) throw new Error("Negociação da versão não encontrada");
+/** O que o plano precisa da versão nova: a linha gravada ou a versão montada da prévia (sem id). */
+type VersaoParaPlanejar = Pick<VersaoLinha, "id" | "numero" | "snapshot" | "preco" | "forma" | "resultado" | "regrasVersaoId" | "dias">;
 
+/**
+ * Planeja a aplicação de `ver` sobre o estado `lido` (sem escrever nada): o plano, ou as recusas do §6.7 em ordem.
+ * `passageirosNovos`: os da negociação (nulo: a lista não muda).
+ */
+async function planejarSobreNa(
+  tx: Transacao,
+  lido: EstadoLido,
+  ver: VersaoParaPlanejar,
+  passageirosNovos: string[] | null,
+): Promise<{ plano: PlanoAplicacao } | { recusas: Recusa[] }> {
+  const { estado, viagem } = lido;
   const snapshot = ver.snapshot as Snapshot;
   const nova: VersaoNova = {
     id: ver.id,
@@ -416,12 +418,12 @@ async function planejarNa(
     resultado: { ...(ver.resultado as ResultadoVersao), precoCliente: await precoClienteDa(tx, ver) },
   };
   const modalidades = await modalidadesNa(tx, [estado.versao.snapshot, snapshot]);
-  const plano = planejarAplicacao(estado, nova, { modalidades, passageirosNovos: n.passageiros });
+  const plano = planejarAplicacao(estado, nova, { modalidades, passageirosNovos });
 
   // R13 com pessoa de outro cliente (ou removida): a conferência do orçamento, sobre a lista sem repetidos.
   const recusas: Recusa[] = "recusas" in plano ? [...plano.recusas] : [];
-  if (n.passageiros && n.passageiros.length > 0 && !recusas.some((r) => r.codigo === "R13")) {
-    const alheio = await conferirPassageiros(tx, viagem.clienteId, [...new Set(n.passageiros)]);
+  if (passageirosNovos && passageirosNovos.length > 0 && !recusas.some((r) => r.codigo === "R13")) {
+    const alheio = await conferirPassageiros(tx, viagem.clienteId, [...new Set(passageirosNovos)]);
     if (alheio) recusas.push({ codigo: "R13", alheio: true });
   }
   if (recusas.length > 0) {
@@ -436,7 +438,60 @@ async function planejarNa(
     return { recusas };
   }
   if ("recusas" in plano) throw new Error("Plano sem recusas e sem plano");
-  return { lido, n, plano };
+  return { plano };
+}
+
+/**
+ * Lê o estado travado e planeja a aplicação de `ver` (sem escrever nada): o plano, ou as recusas do §6.7 em ordem.
+ * Lança `Error` para versão de outra venda ou sem a negociação em andamento que a enviou (contrato do chamador).
+ */
+async function planejarNa(
+  tx: Transacao,
+  ver: VersaoLinha,
+): Promise<{ lido: EstadoLido; n: NegociacaoLinha; plano: PlanoAplicacao } | { recusas: Recusa[] }> {
+  const lido = await lerNa(tx, ver.viagemId, true);
+  const { venda, negociacao: n } = lido;
+  if (ver.vendaId !== venda.id) throw new Error("Versão de outra venda");
+  if (!n || n.versaoId !== ver.id) throw new Error("Negociação da versão não encontrada");
+  const r = await planejarSobreNa(tx, lido, ver, n.passageiros);
+  return "recusas" in r ? r : { lido, n, plano: r.plano };
+}
+
+/**
+ * Prévia da aplicação (o bloco "Efeito na venda" do Diretor e dos financeiros, spec §7.3), só lendo: o estado da
+ * venda é lido sem trava (`lerNa(…, false)`) e nada é escrito. `ver`: a versão gravada (a `aguardando` ou a
+ * aprovada ainda não aplicada) ou a montada dos itens vivos. Devolve o resumo da aplicação ou as recusas na ordem
+ * do §6.7. `null` quando a viagem não tem venda, a versão é de outra venda ou já foi aplicada. O resumo leva
+ * dinheiro: só para a camada estratégica (o chamador confere o perfil).
+ */
+export async function previaDaAplicacaoNa(
+  tx: Transacao,
+  viagemId: string,
+  ver: VersaoParaPlanejar & { vendaId: string | null; aplicadaEm: Date | null },
+  passageirosNovos: string[] | null,
+): Promise<{ resumo: ResumoAplicacao } | { recusas: Recusa[] } | null> {
+  const [ref] = await tx.select({ id: vendas.id }).from(vendas).where(eq(vendas.viagemId, viagemId));
+  if (!ref || ver.vendaId !== ref.id || ver.aplicadaEm !== null) return null;
+  const lido = await lerNa(tx, viagemId, false);
+  const r = await planejarSobreNa(tx, lido, ver, passageirosNovos);
+  return "recusas" in r ? r : { resumo: r.plano.resumo };
+}
+
+/** A prévia com as recusas já em texto (o detalhado do §6.7, N12: só Diretor e financeiros a recebem). */
+export type PreviaNegociacao = { plano: ResumoAplicacao | null; recusas: string[] };
+
+/** `previaDaAplicacaoNa` com as mensagens detalhadas. O chamador confere o perfil (camada estratégica). */
+export function previaEmTexto(r: { resumo: ResumoAplicacao } | { recusas: Recusa[] }): PreviaNegociacao {
+  return "recusas" in r ? { plano: null, recusas: r.recusas.map((x) => mensagemDaRecusa(x, true)) } : { plano: r.resumo, recusas: [] };
+}
+
+/**
+ * Prévia de uma versão gravada (a `aguardando` do pedido ao Diretor, ou a aprovada ainda não aplicada), numa
+ * transação só de leitura e sem trava. `null` nos casos de `previaDaAplicacaoNa`.
+ */
+export async function previaDaVersaoGravada(ver: VersaoLinha, passageirosNovos: string[] | null): Promise<PreviaNegociacao | null> {
+  const r = await db.transaction((tx) => previaDaAplicacaoNa(tx, ver.viagemId, ver, passageirosNovos));
+  return r === null ? null : previaEmTexto(r);
 }
 
 /**
