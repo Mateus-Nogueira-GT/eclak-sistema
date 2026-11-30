@@ -4,15 +4,19 @@ import { Badge, Card, CardHeader, Eyebrow, PageHeader } from "@/components/ui";
 import { Grade } from "@/components/kit";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { formatarReais } from "@/domain/dinheiro";
-import { ROTULO_BLOQUEIO_FATURA, ROTULO_SITUACAO_PARCELA, situacaoDaParcela, type SituacaoParcela } from "@/domain/faturas";
+import { ROTULO_SITUACAO_PARCELA, situacaoDaParcela, type SituacaoParcela } from "@/domain/faturas";
 import { formatarDocumento } from "@/domain/venda";
 import { listarFaturas, obterFatura, proximoNumeroFatura, vendasParaFaturar, type ParcelaDaFatura } from "@/server/queries/faturas";
 import { dataBr, dataCurta } from "../../viagens/formatos";
-import { BotaoEmitir, BotaoReemitir } from "./acoes";
+import { BotaoReemitir } from "./acoes";
+import { FilaParaFaturar } from "./fila";
 
 type Params = Record<string, string | string[] | undefined>;
 
 const primeiro = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
+
+const ABAS = [{ valor: "fila" }, { valor: "arquivo" }] as const;
+type Aba = (typeof ABAS)[number]["valor"];
 
 const TOM_SITUACAO: Record<SituacaoParcela, "agua" | "ouro" | "verde" | undefined> = { recebida: "agua", cancelada: undefined, vencida: "ouro", vence_hoje: "verde", a_vencer: undefined };
 
@@ -28,6 +32,8 @@ function Situacao({ p, hoje }: { p: ParcelaDaFatura; hoje: string }) {
 
 export default async function Pagina({ searchParams }: { searchParams: Promise<Params> }) {
   const sp = await searchParams;
+  const pedida = primeiro(sp.aba);
+  const aba: Aba = pedida === "fila" || pedida === "arquivo" ? pedida : primeiro(sp.id) ? "arquivo" : "fila";
   const [vendas, { linhas: faturas }, contador] = await Promise.all([vendasParaFaturar(), listarFaturas(), proximoNumeroFatura()]);
   const selecionada = primeiro(sp.id) ?? faturas[0]?.id;
   const f = selecionada ? await obterFatura(selecionada) : null;
@@ -45,57 +51,23 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<P
         }
       />
 
-      <Card className="mb-5 pb-2">
-        <CardHeader title="Vendas para faturar" eyebrow="Vendas fechadas pelo comercial, com a forma e as parcelas acordadas." />
-        {vendas.length === 0 ? (
-          <p className="px-6 pb-5 pt-3 text-[14px] text-cinza">Nenhuma venda aguardando fatura.</p>
-        ) : (
-          <Grade
-            className="mt-3"
-            right={[5]}
-            head={["Viagem", "Cliente", "Fatura em nome de", "Venda em", "Forma acordada", "Total", ""]}
-            rows={vendas.map((v) => [
-              <span key="v">
-                <b className="font-semibold">{v.destino}</b> · <Link href={`/viagens/${v.viagemId}`} className="num text-verde hover:underline">{v.codigoViagem}</Link>
-              </span>,
-              v.cliente,
-              v.faturaNome ?? <span key="n" className="text-cinza">a definir</span>,
-              <span key="d" className="num">{dataBr(v.aceiteEm)}</span>,
-              `${v.forma}, 1º vencimento ${dataBr(v.primeiroVencimento)}`,
-              formatarReais(v.total),
-              v.bloqueios.length > 0 ? (
-                // Bloqueada pela regra da fatura (os mesmos motivos que o núcleo recusa): o selo e o caminho para resolver.
-                <span key="e" className="flex flex-col items-end gap-1.5">
-                  {v.bloqueios.map((b) => {
-                    const selo = (
-                      <Badge key={b.motivo} tom="ouro">
-                        {ROTULO_BLOQUEIO_FATURA[b.motivo]}
-                        {b.detalhe ? `: ${b.detalhe}` : ""}
-                      </Badge>
-                    );
-                    // Os dados que faltam (CPF e passaportes) se resolvem na ficha do cliente.
-                    return b.motivo === "dados_para_faturar" ? (
-                      <Link key={b.motivo} href={`/clientes/${v.clienteId}`} className="hover:underline">
-                        {selo}
-                      </Link>
-                    ) : (
-                      selo
-                    );
-                  })}
-                  <Link href={`/viagens/${v.viagemId}`} className="text-[13px] font-semibold text-verde hover:underline">
-                    Abrir a viagem
-                  </Link>
-                </span>
-              ) : (
-                <span key="e" className="flex justify-end">
-                  <BotaoEmitir vendaId={v.vendaId} />
-                </span>
-              ),
-            ])}
-          />
-        )}
-      </Card>
+      <nav aria-label="Seções de faturas" className="mb-5 flex gap-1 border-b border-linha">
+        {ABAS.map((a) => (
+          <Link
+            key={a.valor}
+            href={`/financeiro/faturas?aba=${a.valor}`}
+            aria-current={a.valor === aba ? "page" : undefined}
+            className={`-mb-px border-b-2 px-4 py-2.5 text-[14px] font-semibold ${a.valor === aba ? "border-verde text-verde" : "border-transparent text-cinza hover:text-texto"}`}
+          >
+            {a.valor === "fila" ? `Para faturar (${vendas.length})` : "Arquivo"}
+          </Link>
+        ))}
+      </nav>
 
+      {aba === "fila" ? (
+        <FilaParaFaturar vendas={vendas} />
+      ) : (
+        <>
       {faturas.length === 0 ? (
         <Card className="p-6">
           <p className="text-[14px] text-cinza">Nenhuma fatura emitida ainda.</p>
@@ -216,6 +188,8 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<P
             </div>
           )}
         </div>
+      )}
+        </>
       )}
     </div>
   );
