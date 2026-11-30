@@ -7,6 +7,7 @@ import { Check, CircleCheck, Send, Undo2 } from "lucide-react";
 import { Badge, Botao, BotaoLink, Campo, Card, CardHeader, Eyebrow, Select, cx, inputCls } from "@/components/ui";
 import { formatarReais } from "@/domain/dinheiro";
 import { rotuloForma } from "@/domain/aprovacoes";
+import { mesmaForma } from "@/domain/negociacao";
 import type { FormaPagamento } from "@/domain/precificacao";
 import { fecharVenda, pedirNovaForma, registrarAjustesCliente } from "@/server/actions/vendas";
 import type { PropostaLista } from "@/server/queries/vendas";
@@ -21,9 +22,6 @@ const TIPOS: { valor: FormaPagamento["tipo"]; rotulo: string }[] = [
   { valor: "credito", rotulo: "Cartão de crédito" },
   { valor: "cartao_fornecedor", rotulo: "Cartão direto no fornecedor" },
 ];
-
-const mesmaForma = (a: FormaPagamento, b: FormaPagamento) =>
-  a.tipo === b.tipo && a.parcelas === b.parcelas && !!a.antecipado === !!b.antecipado;
 
 /** `hoje` (Cuiabá) vem do servidor: a renderização do cliente não recalcula a data. */
 export function Painel({ p, hoje }: { p: PropostaLista; hoje: string }) {

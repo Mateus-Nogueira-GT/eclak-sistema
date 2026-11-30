@@ -3,6 +3,7 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { MSG_NAO_CALCULA, resultadoDaVersao, type ResultadoVersao, type Snapshot } from "@/domain/aprovacoes";
+import { mesmaForma } from "@/domain/negociacao";
 import { PERFIS_FINANCEIRO, PERFIS_VENDA } from "@/domain/perfis";
 import type { FormaPagamento, Rateio } from "@/domain/precificacao";
 import {
@@ -130,9 +131,6 @@ async function mudarViagem(
   const antes = Object.fromEntries(Object.keys(depois).map((k) => [k, v[k as keyof ViagemLinha]]));
   await registrarAuditoria(tx, { usuarioId, tabela: "viagens", registroId: v.id, acao: "alterar", antes, depois });
 }
-
-const mesmaForma = (a: FormaPagamento, b: FormaPagamento) =>
-  a.tipo === b.tipo && a.parcelas === b.parcelas && Boolean(a.antecipado) === Boolean(b.antecipado);
 
 function revalidar(viagemId: string) {
   revalidatePath("/propostas");

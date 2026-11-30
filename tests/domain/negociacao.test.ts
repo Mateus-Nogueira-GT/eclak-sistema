@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { cotacaoIgualABase, dentroDaMargemMinima, herdarAjustes, milesimos, nadaMudou } from "@/domain/negociacao";
+import {
+  cotacaoIgualABase,
+  dentroDaMargemMinima,
+  herdarAjustes,
+  mesmaForma,
+  milesimos,
+  nadaMudou,
+  replanejarParcelas,
+  type ParcelaEstado,
+  type PlanoParcelas,
+} from "@/domain/negociacao";
+import type { FormaPagamento } from "@/domain/precificacao";
 import type { CotacaoSnapshot, ItemSnapshot, Snapshot } from "@/domain/aprovacoes";
 import { margemDaAprovacao } from "@/domain/precificacao";
 import { REGRAS_INICIAIS } from "@/domain/regras";
@@ -210,5 +221,176 @@ describe("nadaMudou (R10, N13)", () => {
   it("campo de item diferente muda", () => {
     const outro = vivos.map((i) => (i.id === "J" ? { ...i, checkout: "2027-01-16" } : i));
     expect(nadaMudou(A, { snapshot: v2(outro), preco: 500000n, forma })).toBe(false);
+  });
+});
+
+describe("mesmaForma", () => {
+  it("compara tipo, parcelas e antecipação (ausente = falso)", () => {
+    expect(mesmaForma({ tipo: "boleto", parcelas: 4 }, { tipo: "boleto", parcelas: 4, antecipado: false })).toBe(true);
+    expect(mesmaForma({ tipo: "boleto", parcelas: 4 }, { tipo: "boleto", parcelas: 6 })).toBe(false);
+    expect(mesmaForma({ tipo: "credito", parcelas: 6 }, { tipo: "credito", parcelas: 6, antecipado: true })).toBe(false);
+    expect(mesmaForma({ tipo: "pix", parcelas: 1 }, { tipo: "boleto", parcelas: 1 })).toBe(false);
+  });
+});
+
+describe("replanejarParcelas", () => {
+  const venc = ["2026-12-10", "2027-01-10", "2027-02-10", "2027-03-10"];
+  const base = (over: Partial<ParcelaEstado>[] = []): ParcelaEstado[] =>
+    [1, 2, 3, 4].map((n) => ({
+      id: `p${n}`,
+      numero: n,
+      totalParcelas: 4,
+      status: n === 1 ? ("recebida" as const) : ("a_receber" as const),
+      valor: 250000n,
+      vencimento: venc[n - 1],
+      meio: "boleto" as const,
+      taxaPrevista: 0n,
+      temAnexo: false,
+      ...(over[n - 1] ?? {}),
+    }));
+  const boleto4: FormaPagamento = { tipo: "boleto", parcelas: 4 };
+  const hoje = "2026-12-15";
+  const plano = (r: ReturnType<typeof replanejarParcelas>): PlanoParcelas => {
+    if ("codigo" in r) throw new Error("recusa inesperada " + r.codigo);
+    return r;
+  };
+  const rodar = (parcelas: ParcelaEstado[], totalNovo: bigint, formaNova: FormaPagamento, taxaNova = 0n) =>
+    replanejarParcelas({ parcelas, totalNovo, formaAntiga: boleto4, formaNova, taxaNova, hoje });
+
+  it("mesma forma, total menor: altera as abertas no lugar e reparte a taxa", () => {
+    const r = plano(rodar(base(), 900000n, boleto4, 9000n));
+    expect(r.mudou).toBe(true);
+    expect(r.alterar.map((x) => x.id)).toEqual(["p2", "p3", "p4"]);
+    expect(r.alterar.map((x) => x.valor)).toEqual([216666n, 216666n, 216668n]);
+    expect(r.alterar.map((x) => x.vencimento)).toEqual(venc.slice(1));
+    expect(r.alterar.map((x) => x.taxaPrevista)).toEqual([2999n, 2999n, 3002n]);
+    expect(r.alterar.every((x) => x.totalParcelas === 4 && x.meio === "boleto")).toBe(true);
+    expect(r.apagar).toEqual([]);
+    expect(r.criar).toEqual([]);
+    expect(r.provisorias).toEqual([]);
+  });
+
+  it("forma 6x: cria as parcelas que faltam, mês a mês depois da última, e marca provisórias", () => {
+    const r = plano(rodar(base(), 1000000n, { tipo: "boleto", parcelas: 6 }));
+    expect(r.alterar.map((x) => x.valor)).toEqual([150000n, 150000n, 150000n]);
+    expect(r.alterar.every((x) => x.totalParcelas === 6)).toBe(true);
+    expect(r.criar.map((x) => [x.numero, x.valor, x.vencimento, x.meio, x.totalParcelas])).toEqual([
+      [5, 150000n, "2027-04-10", "boleto", 6],
+      [6, 150000n, "2027-05-10", "boleto", 6],
+    ]);
+    expect(r.provisorias).toEqual([5, 6]);
+  });
+
+  it("forma 2x: a parcela 2 absorve e as sobras são apagadas", () => {
+    const r = plano(rodar(base(), 1000000n, { tipo: "boleto", parcelas: 2 }));
+    expect(r.alterar).toHaveLength(1);
+    expect(r.alterar[0]).toMatchObject({ id: "p2", valor: 750000n, vencimento: "2027-01-10", totalParcelas: 2 });
+    expect(r.apagar).toEqual(["p3", "p4"]);
+    expect(r.criar).toEqual([]);
+  });
+
+  it("A = 0: apaga todas as abertas", () => {
+    const r = plano(rodar(base(), 250000n, boleto4));
+    expect(r.alterar).toEqual([]);
+    expect(r.apagar).toEqual(["p2", "p3", "p4"]);
+    expect(r.criar).toEqual([]);
+  });
+
+  it("R3: total menor que recebido + cancelado", () => {
+    expect(rodar(base(), 249999n, boleto4)).toEqual({ codigo: "R3", total: 249999n, minimo: 250000n });
+  });
+
+  it("parcela cancelada conta em C e não aparece em nenhuma lista", () => {
+    const r = plano(rodar(base([{}, {}, { status: "cancelada" }]), 900000n, boleto4));
+    expect(r.alterar.map((x) => x.id)).toEqual(["p2", "p4"]);
+    expect(r.alterar.map((x) => x.valor)).toEqual([200000n, 200000n]);
+    expect(r.apagar).toEqual([]);
+    expect(r.alterar.every((x) => x.totalParcelas === 4)).toBe(true);
+  });
+
+  it("todas recebidas e total maior: cria a parcela 5 vencendo hoje + 7", () => {
+    const todas = base([{}, { status: "recebida" }, { status: "recebida" }, { status: "recebida" }]);
+    const r = plano(rodar(todas, 1100000n, boleto4));
+    expect(r.alterar).toEqual([]);
+    expect(r.criar).toEqual([
+      { numero: 5, valor: 100000n, vencimento: "2026-12-22", meio: "boleto", taxaPrevista: 0n, totalParcelas: 5 },
+    ]);
+    expect(r.provisorias).toEqual([5]);
+  });
+
+  it("A = 2 com k calculado 3: duas parcelas de 1 centavo", () => {
+    const r = plano(rodar(base(), 250002n, boleto4));
+    expect(r.alterar.map((x) => x.valor)).toEqual([1n, 1n]);
+    expect(r.apagar).toEqual(["p4"]);
+    expect(r.alterar.every((x) => x.totalParcelas === 3)).toBe(true);
+  });
+
+  it("troca de boleto para Pix: todas com o meio pix", () => {
+    const r = plano(rodar(base(), 1000000n, { tipo: "pix", parcelas: 4 }));
+    expect(r.alterar.map((x) => x.meio)).toEqual(["pix", "pix", "pix"]);
+    const mais = plano(rodar(base(), 1000000n, { tipo: "pix", parcelas: 6 }));
+    expect([...mais.alterar, ...mais.criar].every((x) => x.meio === "pix")).toBe(true);
+  });
+
+  it("mesmo tipo: parcela nova usa o meio da última em aberto", () => {
+    const r = plano(rodar(base([{}, {}, {}, { meio: "pix" }]), 1000000n, { tipo: "boleto", parcelas: 5 }));
+    expect(r.alterar.map((x) => x.meio)).toEqual(["boleto", "boleto", "pix"]);
+    expect(r.criar[0].meio).toBe("pix");
+  });
+
+  it("R4: parcela com anexo que seria apagada", () => {
+    const r = rodar(base([{}, {}, {}, { temAnexo: true }]), 1000000n, { tipo: "boleto", parcelas: 2 });
+    expect(r).toEqual({ codigo: "R4", numero: 4, totalParcelas: 4 });
+  });
+
+  it("anexo em parcela que só é alterada não recusa", () => {
+    const r = plano(rodar(base([{}, { temAnexo: true }]), 1000000n, { tipo: "boleto", parcelas: 2 }));
+    expect(r.alterar.map((x) => x.id)).toEqual(["p2"]);
+  });
+
+  it("mesma forma e mesmo total: nada muda", () => {
+    expect(rodar(base(), 1000000n, boleto4, 5000n)).toEqual({
+      mudou: false,
+      alterar: [],
+      apagar: [],
+      criar: [],
+      provisorias: [],
+    });
+  });
+
+  it("invariantes (a), (b) e (c) nos casos aceitos", () => {
+    const formas: FormaPagamento[] = [
+      boleto4,
+      { tipo: "boleto", parcelas: 6 },
+      { tipo: "boleto", parcelas: 2 },
+      { tipo: "pix", parcelas: 1 },
+      { tipo: "credito", parcelas: 10 },
+    ];
+    const cenarios = [base(), base([{}, {}, { status: "cancelada" }]), base([{ taxaPrevista: 4000n }]), base([{}, { status: "recebida" }])];
+    for (const parcelas of cenarios) {
+      for (const forma of formas) {
+        for (const total of [260000n, 500000n, 900000n, 1000000n, 1100000n]) {
+          for (const taxa of [0n, 3000n, 9000n]) {
+            const r = rodar(parcelas, total, forma, taxa);
+            if ("codigo" in r) continue;
+            const fixas = parcelas.filter((p) => p.status !== "a_receber");
+            const alteradas = new Set(r.alterar.map((x) => x.id));
+            const apagadas = new Set(r.apagar);
+            for (const p of fixas) {
+              expect(alteradas.has(p.id) || apagadas.has(p.id)).toBe(false);
+            }
+            if (!r.mudou) continue;
+            const soma = (xs: { valor: bigint }[]) => xs.reduce((a, x) => a + x.valor, 0n);
+            expect(soma(fixas) + soma(r.alterar) + soma(r.criar)).toBe(total);
+            const novas = [...r.alterar, ...r.criar];
+            if (novas.length > 0) {
+              const rec = parcelas.filter((p) => p.status === "recebida").reduce((a, p) => a + p.taxaPrevista, 0n);
+              const nao = novas.reduce((a, x) => a + x.taxaPrevista, 0n) + rec;
+              expect(nao).toBe(taxa > rec ? taxa : rec);
+            }
+          }
+        }
+      }
+    }
   });
 });

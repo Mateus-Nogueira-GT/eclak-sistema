@@ -2,6 +2,16 @@
 
 import { piorCotacao, type CotacaoSnapshot, type ItemSnapshot, type Snapshot } from "./aprovacoes";
 import type { FormaPagamento } from "./precificacao";
+import {
+  DIAS_VENCIMENTO_PROVISORIO,
+  alocarTaxasPrevistas,
+  cronogramaRecebimento,
+  meioDaForma,
+  somarDias,
+  somarMeses,
+  type MeioRecebimento,
+  type StatusParcela,
+} from "./venda";
 
 /** "15.000" → 15000n (percentual com 3 casas, em milésimos). */
 export function milesimos(pct: string): bigint {
@@ -100,4 +110,120 @@ export function nadaMudou(
   b: { snapshot: Snapshot; preco: bigint; forma: FormaPagamento },
 ): boolean {
   return assinatura(a) === assinatura(b);
+}
+
+/** Mesma forma de pagamento (tipo, número de parcelas e antecipação; ausente = falso). */
+export const mesmaForma = (a: FormaPagamento, b: FormaPagamento): boolean =>
+  a.tipo === b.tipo && a.parcelas === b.parcelas && Boolean(a.antecipado) === Boolean(b.antecipado);
+
+// ---------------------------------------------------------------------------
+// Replanejamento das parcelas a receber (spec §6.5.2)
+// ---------------------------------------------------------------------------
+
+export type ParcelaEstado = {
+  id: string;
+  numero: number;
+  totalParcelas: number;
+  status: StatusParcela;
+  valor: bigint;
+  vencimento: string;
+  meio: MeioRecebimento;
+  taxaPrevista: bigint;
+  temAnexo: boolean;
+};
+
+export type PlanoParcelas = {
+  mudou: boolean;
+  alterar: { id: string; valor: bigint; vencimento: string; meio: MeioRecebimento; taxaPrevista: bigint; totalParcelas: number }[];
+  apagar: string[];
+  criar: { numero: number; valor: bigint; vencimento: string; meio: MeioRecebimento; taxaPrevista: bigint; totalParcelas: number }[];
+  /** Números das parcelas com vencimento novo (pendência da conferência). */
+  provisorias: number[];
+};
+
+export type RecusaParcelas =
+  | { codigo: "R3"; total: bigint; minimo: bigint }
+  | { codigo: "R4"; numero: number; totalParcelas: number };
+
+const somaBig = (xs: bigint[]): bigint => xs.reduce((a, x) => a + x, 0n);
+
+/**
+ * Replaneja as parcelas quando a V2 é aplicada à venda. Recebidas e canceladas nunca são tocadas; as em aberto são
+ * alteradas no lugar ou apagadas (nunca canceladas e recriadas); as que faltam são criadas.
+ */
+export function replanejarParcelas(e: {
+  parcelas: ParcelaEstado[];
+  totalNovo: bigint;
+  formaAntiga: FormaPagamento;
+  formaNova: FormaPagamento;
+  taxaNova: bigint;
+  hoje: string;
+}): PlanoParcelas | RecusaParcelas {
+  const { parcelas, totalNovo, formaAntiga, formaNova, taxaNova, hoje } = e;
+  const rec = parcelas.filter((p) => p.status === "recebida");
+  const can = parcelas.filter((p) => p.status === "cancelada");
+  const abertas = parcelas.filter((p) => p.status === "a_receber").sort((a, b) => a.numero - b.numero);
+  const R = somaBig(rec.map((p) => p.valor));
+  const C = somaBig(can.map((p) => p.valor));
+  const A = totalNovo - R - C;
+  if (A < 0n) return { codigo: "R3", total: totalNovo, minimo: R + C };
+
+  const igual = mesmaForma(formaAntiga, formaNova);
+  if (igual && totalNovo === somaBig(parcelas.map((p) => p.valor))) {
+    return { mudou: false, alterar: [], apagar: [], criar: [], provisorias: [] };
+  }
+
+  const fixas = rec.length + can.length;
+  let k = A === 0n ? 0 : Math.max(1, igual ? abertas.length : formaNova.parcelas - fixas);
+  if (BigInt(k) > A) k = Number(A);
+
+  const sobram = abertas.slice(k);
+  const comAnexo = sobram.find((p) => p.temAnexo);
+  if (comAnexo) return { codigo: "R4", numero: comAnexo.numero, totalParcelas: comAnexo.totalParcelas };
+
+  const valores = k === 0 ? [] : cronogramaRecebimento(A, k, hoje).map((x) => x.valor);
+
+  const reaproveitadas = Math.min(k, abertas.length);
+  const vencimentos: string[] = [];
+  let base = "";
+  for (let i = 0; i < k; i++) {
+    if (i < reaproveitadas) {
+      base = abertas[i].vencimento;
+      vencimentos.push(base);
+    } else if (reaproveitadas === 0 && i === 0) {
+      base = somarDias(hoje, DIAS_VENCIMENTO_PROVISORIO);
+      vencimentos.push(base);
+    } else {
+      vencimentos.push(somarMeses(base, i - Math.max(reaproveitadas, 1) + 1));
+    }
+  }
+
+  const mesmoTipo = formaAntiga.tipo === formaNova.tipo;
+  const meioNovo = mesmoTipo ? (abertas.length > 0 ? abertas[abertas.length - 1].meio : meioDaForma(formaNova)) : meioDaForma(formaNova);
+  const meios = valores.map((_, i) => (mesmoTipo ? (i < reaproveitadas ? abertas[i].meio : meioNovo) : meioDaForma(formaNova)));
+
+  const taxas = alocarTaxasPrevistas(
+    (() => {
+      const resto = taxaNova - somaBig(rec.map((p) => p.taxaPrevista));
+      return resto > 0n ? resto : 0n;
+    })(),
+    valores,
+  );
+  const N = fixas + k;
+
+  const alterar = abertas.slice(0, reaproveitadas).map((p, i) => ({
+    id: p.id,
+    valor: valores[i],
+    vencimento: vencimentos[i],
+    meio: meios[i],
+    taxaPrevista: taxas[i],
+    totalParcelas: N,
+  }));
+  const maior = parcelas.reduce((m, p) => Math.max(m, p.numero), 0);
+  const criar = valores.slice(reaproveitadas).map((valor, j) => {
+    const i = reaproveitadas + j;
+    return { numero: maior + 1 + j, valor, vencimento: vencimentos[i], meio: meios[i], taxaPrevista: taxas[i], totalParcelas: N };
+  });
+
+  return { mudou: true, alterar, apagar: sobram.map((p) => p.id), criar, provisorias: criar.map((c) => c.numero) };
 }
