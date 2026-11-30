@@ -3,25 +3,70 @@
 import { useState } from "react";
 import { Send } from "lucide-react";
 import { Botao, Campo, Card, CardHeader, Select, inputCls } from "@/components/ui";
-import { MSG_SEM_ITEM_COTADO, msgSemCotacao } from "@/domain/aprovacoes";
+import { MSG_SEM_ITEM_COTADO, msgSemCotacao, rotuloForma } from "@/domain/aprovacoes";
+import type { TipoVersao } from "@/domain/negociacao";
 import { FORMAS_SIMULADOR, FORMA_REFERENCIA, INDICES_FORMAS_PROPOSTA, type FormaPagamento } from "@/domain/precificacao";
-import { enviarParaAprovacao } from "@/server/actions/aprovacoes";
+import { MSG_MOTIVO_NEGOCIACAO } from "@/domain/venda-entrada";
+import { enviarParaAprovacao, type ResultadoEnvio } from "@/server/actions/aprovacoes";
 import type { FichaPrecificacao } from "@/server/queries/viagens";
-import { reaisParaCampo } from "../formatos";
+import { reaisParaCampo, textoDaNegociacao } from "../formatos";
 import { useAcao } from "./acao";
 import { estrategicoOk } from "./vendas";
 
-/** Painel de envio: forma de pagamento, preço sugerido (só para a camada estratégica) e o que mudou nesta versão. */
-export function Envio({ ficha, onFechar }: { ficha: FichaPrecificacao; onFechar: () => void }) {
+const TIPOS: { valor: TipoVersao; rotulo: string }[] = [
+  { valor: "negociacao_cliente", rotulo: "Negociação com o cliente" },
+  { valor: "revisao_interna", rotulo: "Revisão interna" },
+];
+
+/**
+ * Opção do diálogo que representa a forma `rotulo` ("Boleto em 2x", "Cartão em 6x"): a forma vigente vem
+ * pré-marcada na negociação, para um envio só de desconto não trocar a forma sem querer. `null` se nenhuma opção
+ * do diálogo é igual a ela.
+ */
+function opcaoDaForma(rotulo: string | null | undefined): { forma: string; parcelas: string } | null {
+  if (!rotulo) return null;
+  const i = INDICES_FORMAS_PROPOSTA.find((x) => rotuloForma(FORMAS_SIMULADOR[x].forma) === rotulo);
+  if (i !== undefined) return { forma: String(i), parcelas: "4" };
+  const boleto = /^Boleto em (\d+)x$/.exec(rotulo);
+  return boleto ? { forma: "boleto", parcelas: boleto[1] } : null;
+}
+
+/**
+ * Painel de envio: tipo (negociação com o cliente ou revisão interna), motivo, valor negociado (só na negociação),
+ * forma de pagamento, preço sugerido (só para a camada estratégica, só na revisão interna: na negociação o servidor
+ * o ignora) e o que mudou nesta versão.
+ * - `depoisDaVenda`: negociação da viagem vendida; o tipo é sempre negociação (o servidor força).
+ * - `formaAtual`: rótulo da forma vigente (a da venda, ou a aprovada), pré-marcada quando o diálogo a tem.
+ * - `onEnviado`: na negociação, a frase da resposta ("Negociação aprovada: V3" ou "A negociação foi para o
+ *   Diretor"); na revisão interna, `null`. Nenhum número de margem ou limite chega aqui.
+ */
+export function Envio({
+  ficha,
+  onFechar,
+  onEnviado,
+  depoisDaVenda = false,
+  formaAtual = null,
+}: {
+  ficha: FichaPrecificacao;
+  onFechar: () => void;
+  onEnviado?: (texto: string | null) => void;
+  depoisDaVenda?: boolean;
+  formaAtual?: string | null;
+}) {
   const est = estrategicoOk(ficha);
   const a = useAcao();
-  const [forma, setForma] = useState(String(FORMA_REFERENCIA));
-  const [parcelas, setParcelas] = useState("4");
+  const inicial = opcaoDaForma(formaAtual);
+  const [tipo, setTipo] = useState<TipoVersao>(depoisDaVenda ? "negociacao_cliente" : ficha.tipoSugerido);
+  const [motivo, setMotivo] = useState(ficha.motivoSugerido ?? "");
+  const [valorNegociado, setValorNegociado] = useState("");
+  const [forma, setForma] = useState(inicial?.forma ?? String(FORMA_REFERENCIA));
+  const [parcelas, setParcelas] = useState(inicial?.parcelas ?? "4");
   const [preco, setPreco] = useState("");
   const [precoMexido, setPrecoMexido] = useState(false);
   const [alteracao, setAlteracao] = useState("");
   const [localErro, setLocalErro] = useState<string | null>(null);
 
+  const negociacao = tipo === "negociacao_cliente";
   const cotados = ficha.itens.filter((i) => !i.automatico && i.cotacoes.length > 0).length;
   const bloqueio =
     cotados === 0 ? MSG_SEM_ITEM_COTADO : ficha.itensSemCotacao.length > 0 ? msgSemCotacao(ficha.itensSemCotacao[0].servico) : null;
@@ -38,7 +83,12 @@ export function Envio({ ficha, onFechar }: { ficha: FichaPrecificacao; onFechar:
 
   function enviar() {
     setLocalErro(null);
-    if (alteracao.trim().length < 3) {
+    if (negociacao && motivo.trim().length < 10) {
+      setLocalErro(MSG_MOTIVO_NEGOCIACAO);
+      return;
+    }
+    // Na negociação, o motivo diz o porquê; "o que mudou" é opcional.
+    if (!negociacao && alteracao.trim().length < 3) {
       setLocalErro("Conte o que mudou nesta versão (mínimo de 3 caracteres)");
       return;
     }
@@ -46,57 +96,116 @@ export function Envio({ ficha, onFechar }: { ficha: FichaPrecificacao; onFechar:
       setLocalErro("Parcelas inválidas");
       return;
     }
-    // Sem preço digitado, o servidor calcula pela fórmula na forma escolhida.
-    const enviarPreco = est && precoMexido && preco.trim() ? preco : null;
-    a.executar(() => enviarParaAprovacao(ficha.id, { forma: montarForma(), preco: enviarPreco, alteracao: alteracao.trim() }), onFechar);
+    // Sem preço digitado, o servidor calcula pela fórmula na forma escolhida. Na negociação, só o valor negociado.
+    const enviarPreco = !negociacao && est && precoMexido && preco.trim() ? preco : null;
+    let resposta: ResultadoEnvio | null = null;
+    a.executar(
+      async () => {
+        const r = await enviarParaAprovacao(ficha.id, {
+          forma: montarForma(),
+          preco: enviarPreco,
+          alteracao: alteracao.trim(),
+          tipo,
+          motivo: negociacao ? motivo.trim() : null,
+          valorNegociado: negociacao && valorNegociado.trim() ? valorNegociado.trim() : null,
+        });
+        if (r.ok) resposta = r;
+        return r;
+      },
+      () => {
+        const r = resposta as ResultadoEnvio | null;
+        onEnviado?.(negociacao && r ? textoDaNegociacao(r.situacao, r.numero) : null);
+        onFechar();
+      },
+    );
   }
 
   const erroGeral = localErro ?? a.erro;
+  const marca = (k: string, local = false) => (a.campos[k] || local ? "!border-ouro bg-ouro/15" : "");
+  const msgCampo = (k: string) => (a.campos[k] ? <span className="mt-1 block text-[12px] text-texto">{a.campos[k]}</span> : null);
   return (
     <Card className="mb-5 pb-6">
-      <CardHeader eyebrow="O Diretor recebe o pedido com o que foi precificado agora." title="Enviar para aprovação" />
+      <CardHeader
+        eyebrow={negociacao ? "A negociação é aprovada na hora ou vai para o Diretor." : "O Diretor recebe o pedido com o que foi precificado agora."}
+        title={depoisDaVenda ? "Enviar negociação" : "Enviar para aprovação"}
+      />
       {bloqueio && <p role="status" className="mx-6 mt-4 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13.5px] text-texto">{bloqueio}</p>}
       <div className="mt-4 grid grid-cols-1 gap-4 px-6 sm:grid-cols-2 lg:grid-cols-4">
+        <Campo label="Tipo" className="lg:col-span-2">
+          {depoisDaVenda ? (
+            <p className="py-2 text-[14px] font-semibold text-texto">Negociação com o cliente</p>
+          ) : (
+            <Select value={tipo} onChange={(v) => { setTipo(v as TipoVersao); a.limparCampo("tipo"); }} className="w-full">
+              {TIPOS.map((t) => <option key={t.valor} value={t.valor}>{t.rotulo}</option>)}
+            </Select>
+          )}
+          {msgCampo("tipo")}
+        </Campo>
+        {negociacao && (
+          <Campo label="Valor negociado com o cliente (total)" className="lg:col-span-2">
+            <input
+              inputMode="decimal"
+              className={`${inputCls} ${marca("valorNegociado")}`}
+              placeholder="Vazio: preço calculado pelo sistema"
+              value={valorNegociado}
+              onChange={(e) => { setValorNegociado(e.target.value); a.limparCampo("valorNegociado"); }}
+            />
+            {msgCampo("valorNegociado")}
+          </Campo>
+        )}
+        {negociacao && (
+          <Campo label="Motivo" className="sm:col-span-2 lg:col-span-4">
+            <textarea
+              rows={2}
+              className={`${inputCls} ${marca("motivo", localErro === MSG_MOTIVO_NEGOCIACAO)}`}
+              value={motivo}
+              onChange={(e) => { setMotivo(e.target.value); a.limparCampo("motivo"); }}
+              placeholder="Ex.: o cliente pediu desconto para fechar o hotel de Florença"
+            />
+            {msgCampo("motivo")}
+          </Campo>
+        )}
         <Campo label="Forma de pagamento proposta" className="lg:col-span-2">
           <Select value={forma} onChange={(v) => { setForma(v); a.limparCampo("forma"); }} className="w-full">
             {INDICES_FORMAS_PROPOSTA.map((i) => <option key={FORMAS_SIMULADOR[i].rotulo} value={String(i)}>{FORMAS_SIMULADOR[i].rotulo}</option>)}
             <option value="boleto">Boleto</option>
           </Select>
-          {a.campos.forma && <span className="mt-1 block text-[12px] text-texto">{a.campos.forma}</span>}
+          {formaAtual && <span className="mt-1 block text-[12px] text-cinza">{depoisDaVenda ? "Forma da venda" : "Forma aprovada"}: {formaAtual}</span>}
+          {msgCampo("forma")}
         </Campo>
         {boleto && (
           <Campo label="Parcelas do boleto">
             <input inputMode="numeric" className={inputCls} value={parcelas} onChange={(e) => setParcelas(e.target.value)} />
-            {a.campos.parcelas && <span className="mt-1 block text-[12px] text-texto">{a.campos.parcelas}</span>}
+            {msgCampo("parcelas")}
           </Campo>
         )}
-        {est && (
+        {est && !negociacao && (
           <Campo label="Preço sugerido do pacote (R$)">
             <input
               inputMode="decimal"
-              className={`${inputCls} ${a.campos.preco ? "!border-ouro bg-ouro/15" : ""}`}
+              className={`${inputCls} ${marca("preco")}`}
               placeholder={boleto ? "Calculado pelo sistema" : undefined}
               value={campoPreco}
               onChange={(e) => { setPreco(e.target.value); setPrecoMexido(true); a.limparCampo("preco"); }}
             />
-            {a.campos.preco && <span className="mt-1 block text-[12px] text-texto">{a.campos.preco}</span>}
+            {msgCampo("preco")}
           </Campo>
         )}
         <Campo label="O que mudou nesta versão" className="sm:col-span-2 lg:col-span-4">
           <textarea
             rows={3}
-            className={`${inputCls} ${a.campos.alteracao || (localErro && alteracao.trim().length < 3) ? "!border-ouro bg-ouro/15" : ""}`}
+            className={`${inputCls} ${marca("alteracao", Boolean(localErro) && !negociacao && alteracao.trim().length < 3)}`}
             value={alteracao}
             onChange={(e) => { setAlteracao(e.target.value); a.limparCampo("alteracao"); }}
             placeholder="Ex.: troquei o hotel de Florença e incluí o passeio em Capri"
           />
-          {a.campos.alteracao && <span className="mt-1 block text-[12px] text-texto">{a.campos.alteracao}</span>}
+          {msgCampo("alteracao")}
         </Campo>
       </div>
       {!est && <p className="mt-3 px-6 text-[13px] text-cinza">O preço é calculado pelo sistema com as regras vigentes e conferido pelo Diretor.</p>}
       {erroGeral && <p role="alert" className="mx-6 mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13px] text-texto">{erroGeral}</p>}
       <div className="mt-4 flex gap-2 px-6">
-        <Botao onClick={enviar} disabled={a.pendente || bloqueio !== null}><Send size={15} /> Enviar para aprovação</Botao>
+        <Botao onClick={enviar} disabled={a.pendente || bloqueio !== null}><Send size={15} /> {depoisDaVenda ? "Enviar negociação" : "Enviar para aprovação"}</Botao>
         <Botao variante="fantasma" onClick={onFechar} disabled={a.pendente}>Cancelar</Botao>
       </div>
     </Card>

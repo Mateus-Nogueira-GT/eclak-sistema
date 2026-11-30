@@ -31,6 +31,10 @@ export function dataHora(d: Date | string): string {
 export const dataCurta = (d: Date | string) =>
   new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Cuiaba", dateStyle: "short" }).format(new Date(d));
 
+/** Dia e mês em Cuiabá ("29/11"), para instantes ISO ou `Date`. */
+export const diaMes = (d: Date | string) =>
+  new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Cuiaba", day: "2-digit", month: "2-digit" }).format(new Date(d));
+
 /** Quantidade com dois dígitos: 2 → "02". */
 export const doisDigitos = (n: number) => String(n).padStart(2, "0");
 
@@ -43,4 +47,9 @@ export function legendaDaVersao(status: string, numeroVersao: number | null): st
 /** Taxa de serviço por dia (centavos) a partir do total e dos dias; 0 sem dias. */
 export function taxaPorDia(taxaServico: bigint, dias: number): bigint {
   return dias > 0 ? taxaServico / BigInt(dias) : 0n;
+}
+
+/** Resposta da negociação a todos os perfis (textos fixos do plano): sem margem, limite ou valor. */
+export function textoDaNegociacao(situacao: "aprovada" | "diretor", numero: number): string {
+  return situacao === "aprovada" ? `Negociação aprovada: V${numero}` : "A negociação foi para o Diretor";
 }

@@ -412,7 +412,10 @@ export type ViagemVendida = {
     opcoes: { id: string; nome: string }[];
     repasseEsperado: bigint | null;
   } | null;
-  /** Contas divergentes ou contestadas + comissões pendentes + parcelas recebidas com diferença ou canceladas. */
+  /**
+   * Contas divergentes (fora as retiradas numa negociação) ou contestadas + comissões pendentes + parcelas recebidas
+   * com diferença ou canceladas.
+   */
   divergencias: number;
   /** Só para quem vê a camada estratégica; montada só para esses perfis. */
   estrategico?: {
@@ -958,8 +961,10 @@ export async function obterViagemVendida(viagemId: string): Promise<ViagemVendid
     contas,
     comissoes: comissoesVendidas,
     cartaoFornecedor,
+    // A conta retirada numa negociação não conta como divergência: o previsto dela caiu ao pago de propósito (a
+    // diferença com a venda é a própria negociação); a pendência dela é o reembolso. Contestada, conta.
     divergencias:
-      contas.filter((c) => c.divergente || c.contestada).length +
+      contas.filter((c) => (c.divergente && !c.retirada) || c.contestada).length +
       comissoesVendidas.filter((c) => c.pendente).length +
       recebidasComDiferenca.length +
       ps.filter((p) => p.status === "cancelada").length,
