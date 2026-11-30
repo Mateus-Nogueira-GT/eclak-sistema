@@ -295,7 +295,7 @@ export type FaturaDetalhe = {
   canceladaEm: Date | null;
   canceladaPor: string | null;
   motivoCancelamento: string | null;
-  /** Nome e documento de hoje na venda (o que o "Corrigir" mostra; pode diferir do retrato até a reemissão). */
+  /** Nome e documento de hoje na venda (o que o "Corrigir" mostra; pode diferir do retrato até a reemissão); nulos na cancelada. */
   vendaNome: string | null;
   vendaDocumento: string | null;
 };
@@ -345,7 +345,8 @@ export async function obterFatura(id: string, versao?: number): Promise<FaturaDe
     .from(parcelasReceber)
     .where(eq(parcelasReceber.vendaId, f.vendaId))
     .orderBy(asc(parcelasReceber.numero));
-  const atual = (await situacaoAtualDasVendas(db, [f.vendaId])).get(f.vendaId)!;
+  // Cancelada não é comparada com a venda de hoje (nunca fica desatualizada) nem é corrigida por aqui.
+  const atual = f.canceladaEm ? null : (await situacaoAtualDasVendas(db, [f.vendaId])).get(f.vendaId)!;
   return {
     id: f.id,
     numero: f.numero,
@@ -357,15 +358,15 @@ export async function obterFatura(id: string, versao?: number): Promise<FaturaDe
     dados: escolhida.dados,
     totais: totaisDaFatura(escolhida.dados),
     versoes: versoes.map((v) => v.versao),
-    desatualizada: !f.canceladaEm && retratoMudou(ultima.dados, atual),
+    desatualizada: atual !== null && retratoMudou(ultima.dados, atual),
     parcelas,
     recebido: parcelas.filter((p) => p.status === "recebida").reduce((s, p) => s + (p.valorRecebido ?? p.valor), 0n),
     vendaId: f.vendaId,
     canceladaEm: f.canceladaEm,
     canceladaPor: f.canceladaPor,
     motivoCancelamento: f.motivoCancelamento,
-    vendaNome: atual.nome,
-    vendaDocumento: atual.documento,
+    vendaNome: atual?.nome ?? null,
+    vendaDocumento: atual?.documento ?? null,
   };
 }
 

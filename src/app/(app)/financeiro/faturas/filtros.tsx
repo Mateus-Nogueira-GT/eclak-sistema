@@ -16,11 +16,17 @@ const ROTULO_SITUACAO: Record<SituacaoFiltroFatura, string> = {
 
 /**
  * Barra de filtros do arquivo. Cada mudança grava a URL (com `aba=arquivo`) e volta à página 1; a fatura aberta
- * passa a ser a primeira do novo resultado. A página remonta este componente quando a busca da URL muda.
+ * passa a ser a primeira do novo resultado.
  */
 export function FiltrosDoArquivo({ filtro: f }: { filtro: FiltroFaturas }) {
   const router = useRouter();
   const [busca, setBusca] = useState(f.busca ?? "");
+  // A busca da URL mudou (Limpar filtros, link de outra tela, voltar): o campo acompanha, sem remontar (mantém o foco).
+  const [buscaDaUrl, setBuscaDaUrl] = useState(f.busca);
+  if (buscaDaUrl !== f.busca) {
+    setBuscaDaUrl(f.busca);
+    setBusca(f.busca ?? "");
+  }
   // A busca digitada (ainda não enviada) vai junto com qualquer outra mudança, para não se perder.
   const ir = (mudar: Parameters<typeof urlDoArquivo>[1]) =>
     router.push(urlDoArquivo(f, { pagina: 1, id: undefined, busca: busca.trim() || undefined, ...mudar }));

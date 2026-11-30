@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { FileText } from "lucide-react";
-import { Badge, Card, CardHeader, Eyebrow, PageHeader, cx } from "@/components/ui";
+import { Badge, Card, CardHeader, Eyebrow, PageHeader } from "@/components/ui";
 import { Grade } from "@/components/kit";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { formatarReais } from "@/domain/dinheiro";
@@ -102,7 +102,7 @@ function Arquivo({ filtro, linhas, totalLinhas, desatualizadas, f }: DadosDoArqu
 
   return (
     <>
-      <FiltrosDoArquivo key={filtro.busca ?? ""} filtro={filtro} />
+      <FiltrosDoArquivo filtro={filtro} />
 
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-[13px] text-cinza">
         <span>
@@ -131,7 +131,7 @@ function Arquivo({ filtro, linhas, totalLinhas, desatualizadas, f }: DadosDoArqu
                       className={`block rounded-[5px] px-4 py-3.5 ${x.id === f?.id ? "bg-verde/[0.08]" : "hover:bg-fundo"}`}
                     >
                       <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                        <span className={cx("text-[11px] font-bold uppercase tracking-[0.1em]", cancelada ? "text-cinza" : "text-verde")}>
+                        <span className={`text-[11px] font-bold uppercase tracking-[0.1em] ${cancelada ? "text-cinza" : "text-verde"}`}>
                           Fatura <span className="num">{x.numero}</span> · emitida em {dataCurta(x.emitidaEm)}
                         </span>
                         {cancelada ? <Badge tom="ouro">Cancelada</Badge> : x.desatualizada && <Badge tom="ouro">Desatualizada</Badge>}
@@ -141,7 +141,7 @@ function Arquivo({ filtro, linhas, totalLinhas, desatualizadas, f }: DadosDoArqu
                         <span className="min-w-0 break-words">
                           {x.destino} · <span className="num">{x.codigoViagem}</span>
                         </span>
-                        <b className={cx("num", cancelada ? "text-cinza" : "text-verde")}>{formatarReais(x.total)}</b>
+                        <b className={`num ${cancelada ? "text-cinza" : "text-verde"}`}>{formatarReais(x.total)}</b>
                       </span>
                     </Link>
                   </li>
@@ -149,7 +149,7 @@ function Arquivo({ filtro, linhas, totalLinhas, desatualizadas, f }: DadosDoArqu
               })}
             </ul>
           )}
-          {totalLinhas > FATURAS_POR_PAGINA && (
+          {totalLinhas > 0 && (
             <nav aria-label="Páginas do arquivo" className="flex items-center justify-between gap-2 border-t border-linha px-3 pb-1 pt-3 text-[13px] text-cinza">
               <LinkDePagina filtro={filtro} pagina={pagina - 1} ativo={pagina > 1}>Anterior</LinkDePagina>
               <span>
@@ -168,9 +168,9 @@ function Arquivo({ filtro, linhas, totalLinhas, desatualizadas, f }: DadosDoArqu
 
 function LinkDePagina({ filtro, pagina, ativo, children }: { filtro: FiltroFaturas; pagina: number; ativo: boolean; children: string }) {
   const cls = "rounded-[5px] border px-3 py-1.5 font-semibold";
-  if (!ativo) return <span aria-disabled="true" className={cx(cls, "border-linha text-cinza")}>{children}</span>;
+  if (!ativo) return <span aria-disabled="true" className={`${cls} border-linha text-cinza`}>{children}</span>;
   return (
-    <Link href={urlDoArquivo(filtro, { pagina })} className={cx(cls, "border-[#C9CDD1] bg-white text-texto hover:border-verde hover:text-verde")}>
+    <Link href={urlDoArquivo(filtro, { pagina })} className={`${cls} border-[#C9CDD1] bg-white text-texto hover:border-verde hover:text-verde`}>
       {children}
     </Link>
   );
@@ -215,7 +215,7 @@ function Detalhe({ f }: { f: FaturaDetalhe }) {
           </Link>
           {!cancelada && (
             <>
-              <BotaoCorrigirDados key={`${f.vendaNome}|${f.vendaDocumento}`} vendaId={f.vendaId} faturaId={f.id} nome={f.vendaNome} documento={f.vendaDocumento} />
+              <BotaoCorrigirDados vendaId={f.vendaId} faturaId={f.id} nome={f.vendaNome} documento={f.vendaDocumento} />
               <BotaoCancelarFatura faturaId={f.id} numero={f.numero} />
             </>
           )}
