@@ -57,7 +57,7 @@ export async function vendasParaFaturar(): Promise<VendaParaFaturar[]> {
     .from(vendas)
     .innerJoin(viagens, eq(viagens.id, vendas.viagemId))
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
-    .leftJoin(faturas, eq(faturas.vendaId, vendas.id))
+    .leftJoin(faturas, and(eq(faturas.vendaId, vendas.id), isNull(faturas.canceladaEm)))
     .where(and(isNull(faturas.id), isNull(viagens.excluidoEm)))
     .orderBy(asc(vendas.aceiteEm), asc(vendas.criadoEm));
   const bloqueios = await motivosDasVendas(db, linhas.map((l) => l.vendaId));

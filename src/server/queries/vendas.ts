@@ -786,7 +786,7 @@ export async function obterViagemVendida(viagemId: string): Promise<ViagemVendid
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
     .innerJoin(usuarios, eq(usuarios.id, viagens.consultorId))
     .leftJoin(conferente, eq(conferente.id, vendas.conferidaPor))
-    .leftJoin(faturas, eq(faturas.vendaId, vendas.id))
+    .leftJoin(faturas, and(eq(faturas.vendaId, vendas.id), isNull(faturas.canceladaEm)))
     .leftJoin(pessoas, and(eq(pessoas.clienteId, clientes.id), eq(pessoas.titular, true), isNull(pessoas.removidoEm)))
     .where(and(eq(viagens.id, viagemId), isNull(viagens.excluidoEm), eq(viagens.status, "vendida")))
     // Nada garante um só titular ativo por cliente: com mais de um, o primeiro da ordem do cadastro preenche a conferência.

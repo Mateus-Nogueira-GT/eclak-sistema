@@ -3,11 +3,12 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import { hojeEmCuiaba } from "@/domain/clientes";
+import { MSG_FATURA_CANCELADA_REEMITIR, MSG_FATURA_JA_CANCELADA, MSG_MOTIVO_CANCELAMENTO } from "@/domain/faturas";
 import { ErroAcesso } from "@/server/auth";
 import { db, sql as pg } from "@/server/db/client";
-import { auditoria, clientes, faturas, faturasContador, faturasVersoes, lancamentosFinanceiros, pessoas, vendas, viagens } from "@/server/db/schema";
+import { auditoria, clientes, parcelasReceber as parcelasReceberTabela, faturas, faturasContador, faturasVersoes, lancamentosFinanceiros, pessoas, vendas, viagens } from "@/server/db/schema";
 import { salvarCliente, type ClienteEntrada } from "@/server/actions/clientes";
-import { definirProximoNumeroFatura, emitirFatura, reemitirFatura } from "@/server/actions/faturas";
+import { cancelarFatura, definirProximoNumeroFatura, emitirFatura, reemitirFatura } from "@/server/actions/faturas";
 import { baixarParcela, cancelarParcela, desfazerBaixaParcela } from "@/server/actions/financeiro-viagem";
 import { completarVenda } from "@/server/actions/vendas";
 import { emitirFaturaNa, motivosDasVendas } from "@/server/financeiro/faturas";
@@ -523,4 +524,99 @@ describe("cancelamento: banco", () => {
     const linhas = await db.select().from(lancamentosFinanceiros).where(and(eq(lancamentosFinanceiros.viagemId, x.viagemId), eq(lancamentosFinanceiros.origem, "parcela")));
     expect(linhas.map((l) => l.faturaNumero)).toEqual([1406, 1406]);
   }, 120_000);
+});
+
+describe("cancelarFatura", () => {
+  const MOTIVO = "Emitida por engano";
+  const emitida = async (x: Fixture) => {
+    const v = await vendaDe(x);
+    expect(await comSessao(x.fin.id, () => emitirFatura(v))).toEqual({ ok: true, numero: 1405 });
+    const [f] = await db.select().from(faturas).where(eq(faturas.vendaId, v));
+    return { v, f };
+  };
+  const ativas = async (v: string) => Number((await pg`select count(*) from faturas where venda_id = ${v} and cancelada_em is null`)[0].count);
+
+  it("grava quem, quando e o motivo, audita, não mexe em parcelas e baixas, e não cancela duas vezes", async () => {
+    const x = await vendida();
+    const { f } = await emitida(x);
+    const antes = await db.select().from(parcelasReceberTabela).where(eq(parcelasReceberTabela.vendaId, f.vendaId));
+    expect(await comSessao(x.fin.id, () => cancelarFatura(f.id, MOTIVO))).toEqual({ ok: true, numero: 1405 });
+    const [c] = await db.select().from(faturas).where(eq(faturas.id, f.id));
+    expect(c).toMatchObject({ canceladaPor: x.fin.id, motivoCancelamento: MOTIVO });
+    expect(c.canceladaEm).not.toBeNull();
+    const [aud] = await db.select().from(auditoria).where(and(eq(auditoria.tabela, "faturas"), eq(auditoria.registroId, f.id), eq(auditoria.acao, "alterar")));
+    expect(aud.antes).toEqual({ canceladaEm: null });
+    expect(aud.depois).toMatchObject({ canceladaPor: x.fin.id, motivoCancelamento: MOTIVO, canceladaEm: expect.anything() });
+    expect(await db.select().from(parcelasReceberTabela).where(eq(parcelasReceberTabela.vendaId, f.vendaId))).toEqual(antes);
+
+    expect(await comSessao(x.fin.id, () => cancelarFatura(f.id, MOTIVO))).toEqual({ ok: false, erro: MSG_FATURA_JA_CANCELADA });
+    expect(await comSessao(x.fin.id, () => cancelarFatura("não-é-uuid", MOTIVO))).toEqual({ ok: false, erro: "Fatura não encontrada" });
+  }, 60_000);
+
+  it("motivo vazio ou curto recusa e nada muda; consultor e operacional são recusados", async () => {
+    const x = await vendida();
+    const { f } = await emitida(x);
+    for (const m of ["", "abc"]) {
+      expect(await comSessao(x.fin.id, () => cancelarFatura(f.id, m))).toEqual({ ok: false, erro: MSG_MOTIVO_CANCELAMENTO, campos: { motivo: MSG_MOTIVO_CANCELAMENTO } });
+    }
+    for (const u of [x.u, await criarUsuarioTeste("operacional")]) {
+      expect(await comSessao(u.id, () => cancelarFatura(f.id, MOTIVO))).toEqual(SEM_PERMISSAO);
+    }
+    const [c] = await db.select().from(faturas).where(eq(faturas.id, f.id));
+    expect(c).toMatchObject({ canceladaEm: null, canceladaPor: null, motivoCancelamento: null });
+  }, 60_000);
+
+  it("viagem conciliada também cancela", async () => {
+    const x = await vendida();
+    const { f } = await emitida(x);
+    await pg`update viagens set conciliada_em = now() where id = ${x.viagemId}`;
+    expect(await comSessao(x.fin.id, () => cancelarFatura(f.id, MOTIVO))).toEqual({ ok: true, numero: 1405 });
+  }, 60_000);
+
+  it("depois de cancelar: não reemite, a venda volta à fila e a nova fatura leva o próximo número", async () => {
+    const x = await vendida();
+    const { v, f } = await emitida(x);
+    expect(await comSessao(x.fin.id, () => cancelarParcela(x.parcelas[1].id, "Cliente pagou à parte"))).toEqual({ ok: true });
+    expect(await comSessao(x.fin.id, () => cancelarFatura(f.id, MOTIVO))).toEqual({ ok: true, numero: 1405 });
+    expect(await comSessao(x.fin.id, () => reemitirFatura(f.id))).toEqual({ ok: false, erro: MSG_FATURA_CANCELADA_REEMITIR });
+    expect((await comSessao(x.fin.id, () => vendasParaFaturar())).map((r) => r.vendaId)).toEqual([v]);
+
+    expect(await comSessao(x.fin.id, () => emitirFatura(v))).toEqual({ ok: true, numero: 1406 });
+    expect(await contador()).toBe(1407);
+    expect(await ativas(v)).toBe(1);
+    expect(await db.select().from(faturas).where(and(eq(faturas.numero, 1405), isNull(faturas.canceladaEm)))).toEqual([]);
+  }, 60_000);
+
+  it("corrida com a reemissão: termina cancelada e nenhuma versão é emitida depois do cancelamento", async () => {
+    const x = await vendida();
+    const { f } = await emitida(x);
+    expect(await comSessao(x.fin.id, () => cancelarParcela(x.parcelas[1].id, "Cliente pagou à parte"))).toEqual({ ok: true });
+    const [r1, r2] = await comSessao(x.fin.id, () => Promise.all([cancelarFatura(f.id, MOTIVO), reemitirFatura(f.id)]));
+    expect(r1).toEqual({ ok: true, numero: 1405 });
+    expect([{ ok: true, numero: 1405, versao: 2 }, { ok: false, erro: MSG_FATURA_CANCELADA_REEMITIR }]).toContainEqual(r2);
+    const [c] = await db.select().from(faturas).where(eq(faturas.id, f.id));
+    expect(c.canceladaEm).not.toBeNull();
+    const versoes = await db.select().from(faturasVersoes).where(eq(faturasVersoes.faturaId, f.id));
+    for (const v of versoes) expect(v.emitidaEm.getTime()).toBeLessThanOrEqual(c.canceladaEm!.getTime());
+  }, 60_000);
+
+  it("corrida com a emissão: nunca há duas ativas na venda", async () => {
+    const x = await vendida();
+    const { v, f } = await emitida(x);
+    const [r1, r2] = await comSessao(x.fin.id, () => Promise.all([cancelarFatura(f.id, MOTIVO), emitirFatura(v)]));
+    expect(r1).toEqual({ ok: true, numero: 1405 });
+    expect([{ ok: true, numero: 1406 }, { ok: false, erro: "Esta venda já tem a fatura 1405" }]).toContainEqual(r2);
+    expect(await ativas(v)).toBeLessThanOrEqual(1);
+  }, 60_000);
+
+  it("guardas da etapa 2 e 3 continuam valendo para emitir e reemitir", async () => {
+    const a = await vendida({ aCompletar: true });
+    expect(await comSessao(a.fin.id, () => emitirFatura(a.vendaId))).toEqual({ ok: false, erro: MSG_A_COMPLETAR });
+    expect(await contador()).toBe(1405);
+    const x = await vendida();
+    const { f } = await emitida(x);
+    await db.update(pessoas).set({ passaporte: null }).where(eq(pessoas.nome, "Júlia Souza"));
+    expect(await comSessao(x.fin.id, () => reemitirFatura(f.id))).toEqual({ ok: false, erro: MSG_PASSAPORTE });
+    expect(await contador()).toBe(1406);
+  }, 60_000);
 });

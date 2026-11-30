@@ -1,7 +1,9 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { rotuloForma } from "@/domain/aprovacoes";
 import {
+  MSG_FATURA_CANCELADA_REEMITIR,
+  MSG_FATURA_JA_CANCELADA,
   MSG_JA_ATUALIZADA,
   mensagemDoBloqueio,
   motivosParaNaoFaturar,
@@ -137,7 +139,7 @@ export async function emitirFaturaNa(tx: Transacao, usuarioId: string, vendaId: 
   const [venda] = await tx.select({ viagemId: vendas.viagemId }).from(vendas).where(eq(vendas.id, vendaId));
   if (!venda) return VENDA_NAO_ENCONTRADA;
   if (!(await travarViagem(tx, venda.viagemId))) return VENDA_NAO_ENCONTRADA;
-  const [existente] = await tx.select({ numero: faturas.numero }).from(faturas).where(eq(faturas.vendaId, vendaId));
+  const [existente] = await tx.select({ numero: faturas.numero }).from(faturas).where(and(eq(faturas.vendaId, vendaId), isNull(faturas.canceladaEm)));
   if (existente) return falha(msgJaTemFatura(existente.numero));
   // A regra da fatura antes do contador: venda bloqueada não consome número.
   const recusa = await recusaDaRegra(tx, vendaId);
@@ -170,6 +172,8 @@ export async function reemitirFaturaNa(tx: Transacao, usuarioId: string, faturaI
   if (!achada) return FATURA_NAO_ENCONTRADA;
   if (!(await travarViagem(tx, achada.viagemId))) return FATURA_NAO_ENCONTRADA;
   const [f] = await tx.select().from(faturas).where(eq(faturas.id, faturaId)).for("update");
+  // Ordem (F9): não encontrada, cancelada, regra da etapa 2, já atualizada.
+  if (f.canceladaEm) return falha(MSG_FATURA_CANCELADA_REEMITIR);
   // A regra da fatura antes de comparar o retrato: um motivo das etapas 3 e 4 também barra a reemissão.
   const recusa = await recusaDaRegra(tx, f.vendaId);
   if (recusa) return recusa;
@@ -185,4 +189,33 @@ export async function reemitirFaturaNa(tx: Transacao, usuarioId: string, faturaI
   const [v] = await tx.insert(faturasVersoes).values({ faturaId, versao, emitidaPor: usuarioId, dados }).returning();
   await registrarAuditoria(tx, { usuarioId, tabela: "faturas_versoes", registroId: v.id, acao: "criar", depois: { faturaId, versao, dados } });
   return { ok: true, numero: f.numero, versao, viagemId: achada.viagemId };
+}
+
+export type Cancelada = { ok: true; numero: number; viagemId: string };
+
+/**
+ * Cancela a fatura com motivo (spec §6.3): viagem (`travarViagem`, não `naViagemVendidaNa`: viagem conciliada também
+ * cancela) → fatura `for update` → recusa se já cancelada → grava os três campos → auditoria. Não mexe em parcelas
+ * nem baixas; o número cancelado nunca volta. O motivo já vem validado pela action.
+ */
+export async function cancelarFaturaNa(tx: Transacao, usuarioId: string, faturaId: string, motivo: string): Promise<Cancelada | Falha> {
+  const [achada] = await tx
+    .select({ viagemId: vendas.viagemId })
+    .from(faturas)
+    .innerJoin(vendas, eq(vendas.id, faturas.vendaId))
+    .where(eq(faturas.id, faturaId));
+  if (!achada) return FATURA_NAO_ENCONTRADA;
+  if (!(await travarViagem(tx, achada.viagemId))) return FATURA_NAO_ENCONTRADA;
+  const [f] = await tx.select().from(faturas).where(eq(faturas.id, faturaId)).for("update");
+  if (f.canceladaEm) return falha(MSG_FATURA_JA_CANCELADA);
+  // `clock_timestamp()` (relógio do banco, lido depois das travas), não `now()`: a data do cancelamento nunca
+  // antecede a de uma reemissão que o precedeu na fila das travas.
+  const [c] = await tx
+    .update(faturas)
+    .set({ canceladaEm: sql`clock_timestamp()`, canceladaPor: usuarioId, motivoCancelamento: motivo })
+    .where(eq(faturas.id, faturaId))
+    .returning({ canceladaEm: faturas.canceladaEm });
+  const depois = { canceladaEm: c.canceladaEm, canceladaPor: usuarioId, motivoCancelamento: motivo };
+  await registrarAuditoria(tx, { usuarioId, tabela: "faturas", registroId: faturaId, acao: "alterar", antes: { canceladaEm: null }, depois });
+  return { ok: true, numero: f.numero, viagemId: achada.viagemId };
 }
