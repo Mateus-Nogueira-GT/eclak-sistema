@@ -1081,6 +1081,30 @@ describe("leituras: comparação, versões, lista a conferir e prévia (Task 17)
     expect(r2.id).not.toBe(v3);
   }, 120_000);
 
+  it("pendência da conferência: passeio pago e retirado na negociação → reembolso com a conta pré-escolhida", async () => {
+    const f = await vendidaComMargem("0.000");
+    const cb = await contaBancaria(f.fin.id);
+    const pago = await comSessao(f.fin.id, () => baixarPagamento(f.pagPasseio.id, { pagoEm: "2026-11-21", valorOriginalPago: "500,00", contaBancariaId: cb }));
+    expect(pago).toEqual({ ok: true });
+    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
+    expect(await comSessao(f.u.id, () => removerItem(f.passeio.itemId!))).toEqual({ ok: true });
+    const total = (await lerVenda(f.vendaId)).total;
+    const r = await comSessao(f.u.id, () => enviarParaAprovacao(f.viagemId, { forma: BOLETO2, alteracao: "x", valorNegociado: formatarReais(total - 50000n) }));
+    expect(r).toMatchObject({ ok: true, situacao: "aprovada" });
+    const det = (await comSessao(f.fin.id, () => detalheDaConferencia((r as { id: string }).id)))!;
+    const reembolso = det.pendencias.find((p) => p.tipo === "reembolso");
+    expect(reembolso).toMatchObject({
+      tipo: "reembolso",
+      fornecedor: "Roma Tours",
+      valor: "50000",
+      contaId: f.passeio.id,
+      href: `/financeiro/reembolsos?nova=1&viagem=${f.viagemId}&conta=${f.passeio.id}`,
+    });
+    const linha = (await comSessao(f.fin.id, () => negociacoesAConferir("a_conferir")))[0];
+    expect(linha.pendencias).toBe(det.pendencias.length);
+    expect(linha.pendencias).toBeGreaterThan(0);
+  }, 90_000);
+
   it("prévia: consultor e operacional recusados; pedido ao Diretor com o efeito na venda, a Margem mínima e a R4 detalhada; nada gravado", async () => {
     const f = await vendidaComMargem("99.000");
     const op = await criarUsuarioTeste("operacional");
