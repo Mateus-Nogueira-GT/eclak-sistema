@@ -429,7 +429,7 @@ describe("repasse do cartão direto no fornecedor", () => {
       fornecedor: "Palazzo Hotels",
       repasseEsperado: esperado,
     });
-    expect(f!.cartaoFornecedor!.opcoes.map((o) => o.nome)).toEqual(["Euro Transfer", "Palazzo Hotels", "Roma Tours"]);
+    expect(f!.cartaoFornecedor!.opcoes.map((o) => o.nome)).toEqual(["Aérea Teste", "Euro Transfer", "Palazzo Hotels", "Roma Tours"]);
   });
 
   it("repassado = esperado: parcela recebida pelo valor, taxa efetiva 0, pagamentos do hotel pagos pelo previsto sem conta", async () => {

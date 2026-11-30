@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
-import type { ResultadoVersao, Snapshot } from "@/domain/aprovacoes";
+import { MSG_SEM_FORNECEDOR, type ResultadoVersao, type Snapshot } from "@/domain/aprovacoes";
 import { custoLiquido, margemDaAprovacao, precoDoPacote, type FormaPagamento } from "@/domain/precificacao";
 import { db } from "@/server/db/client";
-import { auditoria, cotacoes, itensViagem, versoesPrecificacao, viagens } from "@/server/db/schema";
+import { auditoria, cotacoes, fornecedores, itensViagem, versoesPrecificacao, viagens } from "@/server/db/schema";
 import { salvarCliente, type ClienteEntrada } from "@/server/actions/clientes";
 import { salvarRegras } from "@/server/actions/regras";
 import { aprovar, aprovarComAjuste, devolver, enviarParaAprovacao } from "@/server/actions/aprovacoes";
@@ -20,6 +20,7 @@ import {
   obterProposta,
 } from "@/server/queries/viagens";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
+import { fornecedorPadrao } from "../helpers/venda";
 
 const souza: ClienteEntrada = {
   tipo: "familia",
@@ -56,7 +57,8 @@ async function item(uid: string, viagemId: string, dados: Partial<ItemEntrada> =
 }
 
 async function cotacao(uid: string, itemId: string, dados: Record<string, unknown> = {}) {
-  const r = await comSessao(uid, () => salvarCotacao(itemId, { moeda: "BRL", valor: "1.000,00", ...dados }));
+  const fornecedorId = dados.fornecedorId === undefined ? await fornecedorPadrao(uid) : dados.fornecedorId;
+  const r = await comSessao(uid, () => salvarCotacao(itemId, { moeda: "BRL", valor: "1.000,00", ...dados, fornecedorId } as never));
   if (!r.ok) throw new Error(r.erro);
   return r.id;
 }
@@ -180,6 +182,39 @@ describe("envio para aprovação", () => {
     expect(rs.filter((r) => r.ok)).toHaveLength(1);
     expect(rs.find((r) => !r.ok)).toEqual({ ok: false, erro: AGUARDANDO });
     expect(await versoesDa(viagemId)).toHaveLength(1);
+  });
+
+  it("cotação sem fornecedor cadastrado: envio recusado (passeio, aéreo, fornecedor excluído) sem criar versão", async () => {
+    const { u, viagemId } = await cenario();
+    const { passeio, aereo } = await cotado(u.id, viagemId);
+    const e = () => comSessao(u.id, () => enviarParaAprovacao(viagemId, { forma: CREDITO6, alteracao: "" }));
+    const tudoIntacto = async () => {
+      expect(await versoesDa(viagemId)).toHaveLength(0);
+      expect((await viagem(viagemId)).status).toBe("em_edicao");
+    };
+
+    // cotação "legada" do passeio, sem fornecedor (inserida direto)
+    await db.update(cotacoes).set({ fornecedorId: null }).where(eq(cotacoes.itemId, passeio));
+    expect(await e()).toEqual({ ok: false, erro: MSG_SEM_FORNECEDOR(["Coliseu"]) });
+    expect(MSG_SEM_FORNECEDOR(["Coliseu"])).toBe("Escolha o fornecedor cadastrado das cotações de: Coliseu.");
+    await tudoIntacto();
+
+    // o aéreo também conta
+    await db.update(cotacoes).set({ fornecedorId: null }).where(eq(cotacoes.itemId, aereo));
+    expect(await e()).toEqual({ ok: false, erro: MSG_SEM_FORNECEDOR(["Coliseu", "GRU-FCO"]) });
+    await tudoIntacto();
+
+    // volta o fornecedor do passeio e do aéreo; depois o fornecedor é excluído do cadastro
+    const f = await fornecedorPadrao(u.id);
+    await db.update(cotacoes).set({ fornecedorId: f }).where(inArray(cotacoes.itemId, [passeio, aereo]));
+    await db.update(fornecedores).set({ excluidoEm: new Date() }).where(eq(fornecedores.id, f));
+    const r = await e();
+    expect(r).toMatchObject({ ok: false });
+    expect((r as { erro: string }).erro).toBe(
+      MSG_SEM_FORNECEDOR(["Palazzo Barocci (fornecedor excluído do cadastro)", "Coliseu (fornecedor excluído do cadastro)", "GRU-FCO (fornecedor excluído do cadastro)"]),
+    );
+    await tudoIntacto();
+    expect(await db.select().from(auditoria).where(eq(auditoria.tabela, "versoes_precificacao"))).toHaveLength(0);
   });
 
   it("Review Focus 5: sem item cotado ou com item sem cotação, envio recusado", async () => {
@@ -552,7 +587,8 @@ describe("pedidos e versões", () => {
     expect(doConsultor.versoes[1]).toMatchObject({ enviadoPor: "Teste consultor", decididoPor: "Teste diretor" });
     expect(doConsultor.versoes.every((x) => !("preco" in x))).toBe(true);
     const { referencia, ...semReferencia } = doConsultor;
-    expect(referencia).toMatchObject({ forma: "Crédito 2x a 6x (referência)" });
+    // aguardando_aprovacao: os números vêm da versão enviada (C10), não do cálculo na forma de referência
+    expect(referencia).toMatchObject({ forma: "Cartão em 6x", origem: "versao", numeroVersao: 2, opcoes: [] });
     const s = json(semReferencia);
     expect(s).not.toContain('"preco');
     expect(s).not.toContain('"custo');

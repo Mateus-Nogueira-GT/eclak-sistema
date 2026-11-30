@@ -27,6 +27,7 @@ import { obterCliente } from "@/server/queries/clientes";
 import { obterPrecificacao } from "@/server/queries/viagens";
 import { listarPropostas } from "@/server/queries/vendas";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
+import { fornecedorPadrao } from "../helpers/venda";
 
 const souza: ClienteEntrada = {
   tipo: "familia",
@@ -65,7 +66,8 @@ async function item(uid: string, viagemId: string, dados: Partial<ItemEntrada> =
 }
 
 async function cotacao(uid: string, itemId: string, dados: Record<string, unknown> = {}) {
-  const r = await comSessao(uid, () => salvarCotacao(itemId, { moeda: "BRL", valor: "1.000,00", ...dados }));
+  const fornecedorId = dados.fornecedorId === undefined ? await fornecedorPadrao(uid) : dados.fornecedorId;
+  const r = await comSessao(uid, () => salvarCotacao(itemId, { moeda: "BRL", valor: "1.000,00", ...dados, fornecedorId } as never));
   if (!r.ok) throw new Error(r.erro);
   return r.id;
 }
@@ -93,18 +95,19 @@ async function aprovada(forma: FormaPagamento = BOLETO4) {
   const viagemId = r.id;
   const palazzo = await fornecedor(u.id, "Palazzo Hotels", "comissionado", ["Hotelaria"]);
   const roma = await fornecedor(u.id, "Roma Tours", "net", ["Passeio guiado"]);
+  const aerea = await fornecedor(u.id, "Aérea Teste", "net", ["Aéreo"]);
   const hotel = await item(u.id, viagemId, { tipo: "Hotelaria", servico: "Palazzo Barocci", cidade: "Roma", diarias: 3 });
   const barata = await cotacao(u.id, hotel, { valor: "3.106,00", comissao: "4", descontoAVista: "4", fornecedorId: palazzo });
   await cotacao(u.id, hotel, { valor: "3.300,00" });
   const passeio = await item(u.id, viagemId, { servico: "Coliseu", cidade: "Roma" });
   await cotacao(u.id, passeio, { valor: "500,00", fornecedorId: roma });
   const aereo = await item(u.id, viagemId, { tipo: "Aéreo", servico: "GRU-FCO" });
-  await cotacao(u.id, aereo, { valor: "8.000,00", comissao: "6", tarifaFixa: "120,00" });
+  await cotacao(u.id, aereo, { valor: "8.000,00", comissao: "6", tarifaFixa: "120,00", fornecedorId: aerea });
   const e = await comSessao(u.id, () => enviarParaAprovacao(viagemId, { forma, alteracao: "Primeira versão" }));
   if (!e.ok) throw new Error(e.erro);
   const a = await comSessao(d.id, () => aprovar(e.id));
   if (!a.ok) throw new Error(a.erro);
-  return { u, d, viagemId, versaoId: e.id, hotel, barata, passeio, aereo, palazzo, roma, pessoas };
+  return { u, d, viagemId, versaoId: e.id, hotel, barata, passeio, aereo, palazzo, roma, aerea, pessoas };
 }
 
 const viagem = async (id: string) => (await db.select().from(viagens).where(eq(viagens.id, id)))[0];
@@ -182,7 +185,7 @@ describe("fecharVenda", () => {
   beforeEach(limparBanco);
 
   it("cria venda, parcelas somando o preço ao cliente, contas (sem a taxa), pagamentos à vista e comissões a receber", async () => {
-    const { u, viagemId, versaoId, hotel, barata, passeio, aereo, palazzo, roma } = await aprovada();
+    const { u, viagemId, versaoId, hotel, barata, passeio, aereo, palazzo, roma, aerea } = await aprovada();
     const r = await comSessao(u.id, () => fecharVenda(viagemId, fechamento));
     expect(r).toMatchObject({ ok: true });
     if (!r.ok) return;
@@ -245,7 +248,8 @@ describe("fecharVenda", () => {
     const cp = contas.find((c) => c.itemId === passeio)!;
     expect(cp).toMatchObject({ fornecedorId: roma, comissaoTipo: "descontada", previstoBrl: 50000n, previstoVendaBrl: 50000n });
     const ca = contas.find((c) => c.itemId === aereo)!;
-    expect(ca).toMatchObject({ aereo: true, comissaoTipo: "descontada", fornecedorId: null });
+    // o aéreo também exige fornecedor cadastrado
+    expect(ca).toMatchObject({ aereo: true, comissaoTipo: "descontada", fornecedorId: aerea });
 
     const pags = await db.select().from(pagamentosFornecedor).where(inArray(pagamentosFornecedor.contaId, contas.map((c) => c.id)));
     expect(pags).toHaveLength(3);
@@ -378,13 +382,13 @@ describe("viagem vendida não muda", () => {
   beforeEach(limparBanco);
 
   it("itens, cotações, cabeçalho, envio e ajustes recusados", async () => {
-    const { u, viagemId, hotel, barata, pessoas } = await aprovada();
+    const { u, viagemId, hotel, barata, pessoas, palazzo } = await aprovada();
     const fechou = await comSessao(u.id, () => fecharVenda(viagemId, fechamento));
     expect(fechou.ok).toBe(true);
     const antes = await viagem(viagemId);
     expect(await comSessao(u.id, () => salvarItem(viagemId, { tipo: "Passeio", servico: "Novo" }))).toEqual(VENDIDA);
-    expect(await comSessao(u.id, () => salvarCotacao(hotel, { moeda: "BRL", valor: "1,00" }))).toEqual(VENDIDA);
-    expect(await comSessao(u.id, () => salvarCotacao(hotel, { moeda: "BRL", valor: "1,00" }, barata))).toEqual(VENDIDA);
+    expect(await comSessao(u.id, () => salvarCotacao(hotel, { moeda: "BRL", valor: "1,00", fornecedorId: palazzo }))).toEqual(VENDIDA);
+    expect(await comSessao(u.id, () => salvarCotacao(hotel, { moeda: "BRL", valor: "1,00", fornecedorId: palazzo }, barata))).toEqual(VENDIDA);
     expect(await comSessao(u.id, () => escolherCotacao(barata))).toEqual(VENDIDA);
     expect(
       await comSessao(u.id, () =>
@@ -585,6 +589,7 @@ describe("listarPropostas", () => {
     // fornecedores com conta na viagem (itens não-Taxa com fornecedor), para o select do cartão direto
     expect(pa.fornecedores).toEqual(
       [
+        { id: a.aerea, nome: "Aérea Teste" },
         { id: a.palazzo, nome: "Palazzo Hotels" },
         { id: a.roma, nome: "Roma Tours" },
       ].sort((x, y) => x.nome.localeCompare(y.nome)),

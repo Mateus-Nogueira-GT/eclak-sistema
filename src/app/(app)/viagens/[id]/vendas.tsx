@@ -6,7 +6,7 @@ import { Badge, Botao, Card, CardHeader } from "@/components/ui";
 import { formatarCambio } from "@/domain/cambio";
 import { arredondar } from "@/domain/decimal";
 import { formatarPercentual, formatarReais } from "@/domain/dinheiro";
-import { custoAVista, custoLiquido } from "@/domain/precificacao";
+import { custoAVista, custoLiquido, type ItemCalc } from "@/domain/precificacao";
 import { escolherCotacao, removerCotacao, removerItem } from "@/server/actions/viagens";
 import type { CotacaoFicha, FichaPrecificacao, ItemFicha } from "@/server/queries/viagens";
 import { dataBr, formatarMoeda } from "../formatos";
@@ -18,14 +18,30 @@ export function estrategicoOk(f: FichaPrecificacao) {
   return f.estrategico && !("erro" in f.estrategico) ? f.estrategico : null;
 }
 
-/** Custo líquido e à vista de uma cotação, pelas fórmulas do domínio. Só chamar com a camada estratégica em mãos. */
+/** A cotação como entrada do domínio. */
+export function calcDaCotacao(item: ItemFicha, c: CotacaoFicha): ItemCalc {
+  return { id: item.id, tipo: item.tipo, nome: item.servico, diarias: item.diarias, valorFornecedor: c.valorBrl, comissaoPct: c.comissaoPct, descontoAVistaPct: c.descontoAVistaPct };
+}
+
+/** Custo líquido e à vista de uma cotação, pelas fórmulas do domínio, a partir de números que todos os perfis já recebem. */
 export function custosDaCotacao(item: ItemFicha, c: CotacaoFicha): { liquido: bigint; avista: bigint } | null {
   try {
-    const x = { id: item.id, tipo: item.tipo, nome: item.servico, diarias: item.diarias, valorFornecedor: c.valorBrl, comissaoPct: c.comissaoPct, descontoAVistaPct: c.descontoAVistaPct };
+    const x = calcDaCotacao(item, c);
     return { liquido: custoLiquido(x), avista: custoAVista(x) };
   } catch {
     return null;
   }
+}
+
+/** Fornecedor da cotação; sem fornecedor aparece em `ouro`, como pendência. */
+export function NomeFornecedor({ nome }: { nome?: string | null }) {
+  if (nome) return <>{nome}</>;
+  return (
+    <span className="inline-flex items-center gap-1.5 text-texto">
+      <span aria-hidden className="inline-block h-2 w-2 rounded-full bg-ouro" />
+      Sem fornecedor
+    </span>
+  );
 }
 
 function BotaoRemover({ rotulo, aoConfirmar, desabilitado }: { rotulo: string; aoConfirmar: () => void; desabilitado: boolean }) {
@@ -295,8 +311,8 @@ function Cotacoes({
             <th className={`${th} w-[24%]`}>Fornecedor</th>
             <th className={`${th} text-right`}>Valor na moeda</th>
             <th className={`${th} text-right`}>Valor em reais</th>
-            <th className={`${th} text-right`}>Com.</th>
-            <th className={`${th} text-right`}>Desc. à vista</th>
+            <th className={`${th} text-right`}>Comissão</th>
+            <th className={`${th} text-right`}>Desconto à vista</th>
             {aereo && <th className={`${th} text-right`}>Tarifa fixa por bilhete</th>}
             {est && <th className={`${th} text-right`}>Custo líquido</th>}
             {est && <th className={`${th} text-right`}>Custo à vista</th>}
@@ -315,7 +331,7 @@ function Cotacoes({
             const custos = est ? custosDaCotacao(item, c) : null;
             return (
               <tr key={c.id} className="border-t border-linha/70">
-                <td className={td}>{c.fornecedor?.nome ?? <span className="text-cinza">A informar</span>}</td>
+                <td className={td}><NomeFornecedor nome={c.fornecedor?.nome} /></td>
                 <td className={`${td} num text-right`}>
                   {formatarMoeda(c.valorOriginal, c.moeda)}
                   {c.moeda !== "BRL" && c.cambioAplicado && (

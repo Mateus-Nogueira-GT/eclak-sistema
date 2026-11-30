@@ -397,3 +397,14 @@ export function margemDaAprovacao(
     diasCobertos: mensal === 0n ? "0.0" : formatarEscala(arredondar(antes * 300n, mensal), 1),
   };
 }
+
+/**
+ * Cotações de menor custo líquido de um item (compara `custoLiquido` sobre o valor em reais; o desconto à vista
+ * não entra). Vazio com menos de 2 cotações; no empate, todas as empatadas.
+ */
+export function menoresCustosLiquidos(cotacoes: { id: string; item: ItemCalc }[]): Set<string> {
+  if (cotacoes.length < 2) return new Set();
+  const custos = cotacoes.map((c) => ({ id: c.id, custo: custoLiquido(c.item) }));
+  const menor = custos.reduce((m, c) => (c.custo < m ? c.custo : m), custos[0].custo);
+  return new Set(custos.filter((c) => c.custo === menor).map((c) => c.id));
+}

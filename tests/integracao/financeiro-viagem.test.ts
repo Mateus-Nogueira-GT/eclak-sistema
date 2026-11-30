@@ -455,7 +455,8 @@ describe("comissões", () => {
     expect(aud[2]).toMatchObject({ antes: { status: "cancelada", valorPrevisto: "1" }, depois: { status: "prevista", valorPrevisto: "12424" } });
     expect((await ficha(x.fin.id, x.viagemId))!.comissoes).toMatchObject([{ id: x.comissao.id, pendente: true }]);
 
-    // sem fornecedor não há comissão a receber
+    // sem fornecedor não há comissão a receber (conta antiga, de antes de o fornecedor ser obrigatório na cotação)
+    await db.update(contasPagar).set({ fornecedorId: null }).where(eq(contasPagar.id, x.aereo.id));
     expect(await comSessao(x.fin.id, () => definirComissaoTipo(x.aereo.id, { tipo: "a_receber" }))).toEqual({
       ok: false,
       erro: "Conta sem fornecedor: a comissão só pode ser descontada",

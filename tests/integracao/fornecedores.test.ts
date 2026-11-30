@@ -35,6 +35,19 @@ describe("fornecedores", () => {
     expect(aud.map((a) => [a.acao, a.tabela, a.usuarioId])).toEqual([["criar", "fornecedores", c.id]]);
   });
 
+  it("cadastro rápido (só nome, tipos, modalidade, cidade, comissão) audita 'criar'", async () => {
+    const c = await criarUsuarioTeste("consultor");
+    const r = await comSessao(c.id, () =>
+      salvarFornecedor({ nome: "Hotel Rápido", tipos: ["Hotelaria"], modalidade: "comissionado", cidade: "Roma", comissaoPct: "12,5" }),
+    );
+    if (!r.ok) throw new Error(r.erro);
+    const [f] = await db.select().from(fornecedores).where(eq(fornecedores.id, r.id));
+    expect(f.comissaoPct).toBe("12.500");
+    expect(f.modalidade).toBe("comissionado");
+    const aud = await db.select().from(auditoria).where(eq(auditoria.registroId, r.id));
+    expect(aud.map((a) => [a.acao, a.tabela, a.usuarioId])).toEqual([["criar", "fornecedores", c.id]]);
+  });
+
   it("edição audita antes e depois", async () => {
     const c = await criarUsuarioTeste("consultor");
     const id = await criar(c.id);

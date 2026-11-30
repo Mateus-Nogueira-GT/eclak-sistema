@@ -323,7 +323,8 @@ describe("view lancamentos_financeiros", () => {
   });
 
   it("aéreo sem fornecedor: pessoa = descrição da conta", async () => {
-    expect(x.aereo.fornecedorId).toBeNull();
+    // conta antiga, de antes de o fornecedor ser obrigatório na cotação
+    await db.update(contasPagar).set({ fornecedorId: null }).where(eq(contasPagar.id, x.aereo.id));
     expect((await pagamento(x.pagAereo.id)).pessoa).toBe(x.aereo.descricao);
   });
 
