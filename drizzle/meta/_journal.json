@@ -470,6 +470,20 @@
       "when": 1795999447003,
       "tag": "0066_clientes_pre_cadastro",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1796045001575,
+      "tag": "0067_strange_songbird",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1796045006907,
+      "tag": "0068_view_fatura_ativa",
+      "breakpoints": true
     }
   ]
 }

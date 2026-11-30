@@ -4,13 +4,18 @@ vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { ErroAcesso } from "@/server/auth";
-import { db } from "@/server/db/client";
+import { db, sql as pg } from "@/server/db/client";
 import { auditoria, clientes, faturas, faturasContador, faturasVersoes, lancamentosFinanceiros, pessoas, vendas, viagens } from "@/server/db/schema";
 import { salvarCliente, type ClienteEntrada } from "@/server/actions/clientes";
 import { definirProximoNumeroFatura, emitirFatura, reemitirFatura } from "@/server/actions/faturas";
 import { baixarParcela, cancelarParcela, desfazerBaixaParcela } from "@/server/actions/financeiro-viagem";
 import { completarVenda } from "@/server/actions/vendas";
 import { emitirFaturaNa, motivosDasVendas } from "@/server/financeiro/faturas";
+import { intervaloDeMeses } from "@/domain/paineis";
+import { lerCandidatas } from "@/server/financeiro/conciliacao";
+import { obterFluxoDeCaixa } from "@/server/queries/caixa";
+import { listarLancamentos } from "@/server/queries/financeiro";
+import { relatorioContas } from "@/server/queries/paineis";
 import { obterCliente } from "@/server/queries/clientes";
 import { listarFaturas, obterFatura, proximoNumeroFatura, vendasParaFaturar } from "@/server/queries/faturas";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
@@ -445,4 +450,77 @@ describe("definirProximoNumeroFatura", () => {
     expect(await comSessao(x.d.id, () => definirProximoNumeroFatura(3000))).toEqual({ ok: false, erro: "Já há faturas emitidas: a numeração só avança" });
     expect(await comSessao(x.d.id, () => proximoNumeroFatura())).toEqual({ proximo: 2001, haFaturas: true });
   }, 60_000);
+});
+
+describe("cancelamento: banco", () => {
+  const cancelar = (id: string) =>
+    pg`update faturas set cancelada_em = now(), cancelada_por = (select emitida_por from faturas where id = ${id}), motivo_cancelamento = 'Cliente desistiu' where id = ${id}`;
+  const outraFatura = (vendaId: string, numero: number, por: string) =>
+    pg`insert into faturas (venda_id, numero, emitida_por) values (${vendaId}, ${numero}, ${por})`;
+
+  it("os três campos do cancelamento vêm juntos e o motivo tem de 5 a 500 caracteres", async () => {
+    const x = await vendida();
+    const v = await vendaDe(x);
+    await comSessao(x.fin.id, () => emitirFatura(v));
+    const [f] = await db.select().from(faturas).where(eq(faturas.vendaId, v));
+    await expect(pg`update faturas set cancelada_em = now() where id = ${f.id}`).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      pg`update faturas set cancelada_em = now(), cancelada_por = ${x.fin.id}, motivo_cancelamento = 'abc' where id = ${f.id}`,
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      pg`update faturas set cancelada_em = now(), cancelada_por = ${x.fin.id}, motivo_cancelamento = ${"a".repeat(501)} where id = ${f.id}`,
+    ).rejects.toMatchObject({ code: "23514" });
+    await cancelar(f.id);
+  }, 60_000);
+
+  it("a venda aceita outra fatura ativa depois da cancelada; a terceira e o número repetido são recusados", async () => {
+    const x = await vendida();
+    const v = await vendaDe(x);
+    await comSessao(x.fin.id, () => emitirFatura(v));
+    const [f] = await db.select().from(faturas).where(eq(faturas.vendaId, v));
+    await cancelar(f.id);
+    await outraFatura(v, 1406, x.fin.id);
+    await expect(outraFatura(v, 1407, x.fin.id)).rejects.toMatchObject({ code: "23505" });
+    await cancelar((await db.select().from(faturas).where(eq(faturas.numero, 1406)))[0].id);
+    await expect(outraFatura(v, 1405, x.fin.id)).rejects.toMatchObject({ code: "23505" });
+  }, 60_000);
+
+  it("não duplica: lista, caixa, contas e candidatas ficam iguais; a fatura nova aparece nas parcelas", async () => {
+    const x = await vendida();
+    const v = await vendaDe(x);
+    const conta = await contaBancaria(x.fin.id, "Sicredi");
+    const p = x.parcelas[0];
+    const reais = `${p.valor / 100n},${(p.valor % 100n).toString().padStart(2, "0")}`;
+    expect(await comSessao(x.fin.id, () => baixarParcela(p.id, { recebidaEm: "2026-11-10", valorRecebido: reais, contaBancariaId: conta }))).toEqual({ ok: true });
+    expect(await comSessao(x.fin.id, () => emitirFatura(v))).toEqual({ ok: true, numero: 1405 });
+
+    const retrato = () =>
+      comSessao(x.fin.id, async () => {
+        const lista = await listarLancamentos({ lado: "todos", de: "2000-01-01", ate: "2099-12-31", base: "vencimento", pagina: 1 } as Parameters<typeof listarLancamentos>[0]);
+        const caixa = await obterFluxoDeCaixa({ viagemId: x.viagemId });
+        const contas = await relatorioContas("receber", intervaloDeMeses("2026-01", "2027-12"));
+        const cand = await lerCandidatas(conta, "2026-01-01", "2027-12-31", []);
+        return {
+          lista: { n: lista.totalLinhas, linhas: lista.linhas.length, soma: lista.linhas.reduce((a, l) => a + l.valorPrevisto, 0n), totais: JSON.stringify(lista.totais, (_k, val) => (typeof val === "bigint" ? val.toString() : val)) },
+          caixa: JSON.stringify({ s: caixa.saldoAtual, sem: caixa.semanas, mes: caixa.meses }, (_k, val) => (typeof val === "bigint" ? val.toString() : val)),
+          contas: JSON.stringify(contas.totais, (_k, val) => (typeof val === "bigint" ? val.toString() : val)),
+          contasLinhas: contas.linhas.length,
+          cand: cand.candidatas.length,
+        };
+      });
+    const antes = await retrato();
+    expect(antes.lista.linhas).toBeGreaterThan(0);
+    expect(antes.contasLinhas).toBeGreaterThan(0);
+    expect(antes.cand).toBe(1);
+
+    const [f] = await db.select().from(faturas).where(eq(faturas.vendaId, v));
+    await cancelar(f.id);
+    await outraFatura(v, 1406, x.fin.id);
+
+    expect(await retrato()).toEqual(antes);
+    const [{ n }] = await pg<{ n: number }[]>`select count(*)::int as n from lancamentos_financeiros where origem = 'parcela' and viagem_id = ${x.viagemId}`;
+    expect(n).toBe(x.parcelas.length);
+    const linhas = await db.select().from(lancamentosFinanceiros).where(and(eq(lancamentosFinanceiros.viagemId, x.viagemId), eq(lancamentosFinanceiros.origem, "parcela")));
+    expect(linhas.map((l) => l.faturaNumero)).toEqual([1406, 1406]);
+  }, 120_000);
 });
