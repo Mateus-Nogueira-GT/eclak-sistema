@@ -90,13 +90,25 @@ describe("filtroNotasDaUrl", () => {
   it("padrão: o mês de hoje, página 1", () => {
     expect(filtroNotasDaUrl({}, "2026-11-23")).toEqual({ de: "2026-11-01", ate: "2026-11-30", pagina: 1 });
   });
-  it("lê período, destinatário e página; inválidos viram o padrão", () => {
-    expect(filtroNotasDaUrl({ de: "2026-01-01", ate: "2026-12-31", destinatario: " marina ", pagina: "3" }, "2026-11-23")).toEqual({
+  it("lê período, busca e página; inválidos viram o padrão", () => {
+    expect(filtroNotasDaUrl({ de: "2026-01-01", ate: "2026-12-31", busca: " marina ", pagina: "3" }, "2026-11-23")).toEqual({
       de: "2026-01-01",
       ate: "2026-12-31",
-      destinatario: "marina",
+      busca: "marina",
       pagina: 3,
     });
     expect(filtroNotasDaUrl({ de: "lixo", pagina: "0" }, "2026-11-23")).toEqual({ de: "2026-11-01", ate: "2026-11-30", pagina: 1 });
+  });
+  it("periodo=todo: sem de e sem ate", () => {
+    expect(filtroNotasDaUrl({ periodo: "todo", ate: "2024-12-31" }, "2026-11-29")).toEqual({ ate: "2024-12-31", pagina: 1 });
+    expect(filtroNotasDaUrl({ periodo: "todo", de: "2025-01-01" }, "2026-11-29")).toEqual({ de: "2025-01-01", pagina: 1 });
+    expect(filtroNotasDaUrl({ de: "2026-05-01", ate: "2026-04-01" }, "2026-11-29")).toEqual({ pagina: 1 });
+    expect(filtroNotasDaUrl({ periodo: "todo" }, "2026-11-29")).toEqual({ pagina: 1 });
+    expect(filtroNotasDaUrl({ periodo: "todo", busca: "NF-77" }, "2026-11-29")).toEqual({ busca: "NF-77", pagina: 1 });
+  });
+  it("destinatario antigo vira busca, salvo havendo busca", () => {
+    expect(filtroNotasDaUrl({}, "2026-11-29")).toEqual({ de: "2026-11-01", ate: "2026-11-30", pagina: 1 });
+    expect(filtroNotasDaUrl({ destinatario: "Souza" }, "2026-11-29")).toMatchObject({ busca: "Souza" });
+    expect(filtroNotasDaUrl({ destinatario: "a", busca: "b" }, "2026-11-29")).toMatchObject({ busca: "b" });
   });
 });

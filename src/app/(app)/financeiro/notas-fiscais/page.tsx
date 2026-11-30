@@ -30,7 +30,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<P
     <div className="mx-auto max-w-[1280px]">
       <PageHeader
         title="Notas fiscais"
-        subtitle="As notas emitidas, com o PDF de cada uma guardado aqui. Procure por período ou pelo nome de quem recebeu a nota."
+        subtitle="As notas emitidas, com o PDF de cada uma guardado aqui. Procure pelo número, pelo nome de quem recebeu a nota ou pelo código da viagem, no período que quiser."
       />
       <NotasFiscais
         key={JSON.stringify(filtro)}

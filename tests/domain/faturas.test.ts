@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   MSG_BLOQUEIO_FATURA,
+  MSG_MOTIVO_CANCELAMENTO,
+  ONDE_RESOLVER_BLOQUEIO,
+  buscaPorNumero,
+  filtroFaturasDaUrl,
+  motivoCancelamentoFaturaSchema,
+  nomeArquivoFatura,
+  retratoMudou,
   ROTULO_BLOQUEIO_FATURA,
   ROTULO_SITUACAO_PARCELA,
   mensagemDoBloqueio,
@@ -142,5 +149,91 @@ describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
       );
       expect(mensagemDoBloqueio({ motivo: "dados_para_faturar", detalhe: null })).toBe("Faltam dados para faturar");
     });
+  });
+});
+
+describe("retratoMudou", () => {
+  const parcelas = [p(1, "2026-12-10", "500000"), p(2, "2027-01-10", "1000000")];
+  const retrato = { nome: "Marcos Souza", documento: "52998224725", total: "1500000", parcelas };
+  const atual = { nome: "Marcos Souza", documento: "52998224725", total: "1500000", parcelas: [...parcelas] };
+
+  it("mesmos dados não mudaram", () => {
+    expect(retratoMudou(retrato, atual)).toBe(false);
+  });
+
+  it("parcela, nome, documento, total ou nulo mudaram", () => {
+    expect(retratoMudou(retrato, { ...atual, parcelas: [parcelas[0], p(2, "2027-01-10", "1000001")] })).toBe(true);
+    expect(retratoMudou(retrato, { ...atual, nome: "Marcos A. Souza" })).toBe(true);
+    expect(retratoMudou(retrato, { ...atual, documento: "11144477735" })).toBe(true);
+    expect(retratoMudou(retrato, { ...atual, total: "1500100" })).toBe(true);
+    expect(retratoMudou(retrato, { ...atual, nome: null })).toBe(true);
+    expect(retratoMudou(retrato, { ...atual, documento: null })).toBe(true);
+  });
+
+  it("outros campos do retrato não contam", () => {
+    expect(retratoMudou({ ...retrato, forma: "Pix" } as typeof retrato, atual)).toBe(false);
+  });
+});
+
+describe("filtroFaturasDaUrl", () => {
+  it("padrão: emitidas, página 1, sem período nem busca", () => {
+    const f = filtroFaturasDaUrl({});
+    expect(f).toEqual({ situacao: "emitidas", pagina: 1 });
+    expect(f).not.toHaveProperty("de");
+    expect(f).not.toHaveProperty("ate");
+    expect(f).not.toHaveProperty("busca");
+  });
+
+  it("campos inválidos voltam ao padrão", () => {
+    expect(filtroFaturasDaUrl({ situacao: "xx", pagina: "0", de: "2027-13-01" })).toEqual({ situacao: "emitidas", pagina: 1 });
+  });
+
+  it("de depois de ate descarta os dois", () => {
+    expect(filtroFaturasDaUrl({ de: "2027-05-01", ate: "2027-04-01" })).toEqual({ situacao: "emitidas", pagina: 1 });
+    expect(filtroFaturasDaUrl({ de: "2027-04-01", ate: "2027-04-01" })).toMatchObject({ de: "2027-04-01", ate: "2027-04-01" });
+  });
+
+  it("lista usa o primeiro valor; busca longa demais é descartada", () => {
+    expect(filtroFaturasDaUrl({ busca: ["1405", "x"] }).busca).toBe("1405");
+    expect(filtroFaturasDaUrl({ busca: "a".repeat(101) })).not.toHaveProperty("busca");
+    expect(filtroFaturasDaUrl({ situacao: "canceladas", pagina: "3" })).toEqual({ situacao: "canceladas", pagina: 3 });
+  });
+});
+
+describe("buscaPorNumero", () => {
+  it("só dígitos de 1 a 6", () => {
+    expect(buscaPorNumero("1405")).toBe(1405);
+    expect(buscaPorNumero("ECL-0001")).toBeNull();
+    expect(buscaPorNumero("12345678901")).toBeNull();
+    expect(buscaPorNumero(" 14 05")).toBeNull();
+  });
+});
+
+describe("nomeArquivoFatura", () => {
+  const f = { numero: 1405, nome: "Lúcia Simões", destino: "Itália", inicio: "2027-08-14", fim: "2027-09-01", versao: 1 };
+
+  it("monta o nome e acrescenta a versão a partir da 2", () => {
+    expect(nomeArquivoFatura(f)).toBe("FATURA_1405_SIMOES_ITALIA_20270814-20270901");
+    expect(nomeArquivoFatura({ ...f, versao: 2 })).toBe("FATURA_1405_SIMOES_ITALIA_20270814-20270901_V2");
+    expect(nomeArquivoFatura({ ...f, nome: "Turismo", destino: "Roma/Florença" })).toBe("FATURA_1405_TURISMO_ROMA-FLORENCA_20270814-20270901");
+  });
+});
+
+describe("ONDE_RESOLVER_BLOQUEIO", () => {
+  it("leva à viagem ou ao cadastro do cliente", () => {
+    const v = { viagemId: "v", clienteId: "c" };
+    expect(ONDE_RESOLVER_BLOQUEIO.venda_a_completar(v)).toEqual({ href: "/viagens/v", rotulo: "Abrir a viagem" });
+    expect(ONDE_RESOLVER_BLOQUEIO.dados_para_faturar(v)).toEqual({ href: "/clientes/c", rotulo: "Abrir o cadastro do cliente" });
+  });
+});
+
+describe("motivoCancelamentoFaturaSchema", () => {
+  it("de 5 a 500 caracteres depois do trim", () => {
+    for (const v of ["    ", "abc", "a".repeat(501)]) {
+      const r = motivoCancelamentoFaturaSchema.safeParse(v);
+      expect(r.success).toBe(false);
+      expect(r.error?.issues[0].message).toBe(MSG_MOTIVO_CANCELAMENTO);
+    }
+    expect(motivoCancelamentoFaturaSchema.parse("  Emitida por engano ")).toBe("Emitida por engano");
   });
 });

@@ -63,9 +63,10 @@ export type NotaFiscalEntrada = z.infer<typeof notaFiscalSchema>;
 export const motivoCancelamentoSchema = obrigatorio(MSG_MOTIVO_NOTA, 500);
 
 export const filtroNotasSchema = z.strictObject({
-  de: data(MSG_DATA),
-  ate: data(MSG_DATA),
-  destinatario: z.string().trim().max(100, "Busca muito longa").optional(),
+  de: data(MSG_DATA).optional(),
+  ate: data(MSG_DATA).optional(),
+  /** Número da nota, destinatário (sem acento) ou código da viagem ligada. */
+  busca: z.string().trim().max(100, "Busca muito longa").optional(),
   pagina: z.number({ error: "Página inválida" }).int("Página inválida").min(1, "Página inválida"),
 });
 export type FiltroNotas = z.infer<typeof filtroNotasSchema>;
@@ -76,16 +77,29 @@ function fimDoMes(d: string): string {
   return new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
 }
 
-/** Filtro da lista a partir da URL: inválidos e vazios valem o padrão (mês de `hoje`, página 1). */
+/**
+ * Filtro da lista a partir da URL: inválidos e vazios valem o padrão (mês de `hoje`, página 1).
+ * `periodo=todo` tira o período padrão (uma ponta informada vale, a outra fica aberta); período invertido é descartado; `destinatario` (link antigo) vira `busca` quando não há `busca`.
+ */
 export function filtroNotasDaUrl(params: Record<string, string | string[] | undefined>, hoje: string): FiltroNotas {
   const forma = filtroNotasSchema.shape;
-  const filtro: Record<string, unknown> = { de: `${hoje.slice(0, 8)}01`, ate: fimDoMes(hoje), pagina: 1 };
-  for (const [k, bruto] of Object.entries(params)) {
-    if (!Object.hasOwn(forma, k)) continue;
-    const t = (Array.isArray(bruto) ? bruto[0] : bruto)?.trim();
+  const primeiro = (k: string) => {
+    const b = params[k];
+    return (Array.isArray(b) ? b[0] : b)?.trim();
+  };
+  const todo = primeiro("periodo") === "todo";
+  const filtro: Record<string, unknown> = todo ? { pagina: 1 } : { de: `${hoje.slice(0, 8)}01`, ate: fimDoMes(hoje), pagina: 1 };
+  const bruto: Record<string, string | undefined> = {};
+  for (const k of Object.keys(forma)) bruto[k] = primeiro(k);
+  if (!bruto.busca) bruto.busca = primeiro("destinatario");
+  for (const [k, t] of Object.entries(bruto)) {
     if (!t) continue;
     const r = forma[k as keyof typeof forma].safeParse(k === "pagina" ? Number(t) : t);
     if (r.success && r.data !== undefined) filtro[k] = r.data;
+  }
+  if (typeof filtro.de === "string" && typeof filtro.ate === "string" && filtro.de > filtro.ate) {
+    delete filtro.de;
+    delete filtro.ate;
   }
   return filtroNotasSchema.parse(filtro);
 }

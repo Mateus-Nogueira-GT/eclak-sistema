@@ -124,7 +124,7 @@ async function semearLancamentos(sql: Sql, contas: Map<string, string>): Promise
 async function emitirFaturas(sql: Sql): Promise<number> {
   const [v] = await sql`
     select v.id from vendas v join viagens vi on vi.id = v.viagem_id join clientes c on c.id = vi.cliente_id
-    where c.grupo = 'Casal Vasconcelos' and not exists (select 1 from faturas f where f.venda_id = v.id)
+    where c.grupo = 'Casal Vasconcelos' and not exists (select 1 from faturas f where f.venda_id = v.id and f.cancelada_em is null)
     order by v.criado_em limit 1`;
   if (!v) return 0;
   const [dir] = await sql`select id from usuarios where email = 'diretor@eclak.local'`;
@@ -135,6 +135,36 @@ async function emitirFaturas(sql: Sql): Promise<number> {
   const { emitirFaturaNa } = await import("../src/server/financeiro/faturas");
   const r = await db.transaction((tx) => emitirFaturaNa(tx, dir.id as string, v.id as string));
   if (!r.ok) throw new Error(`Fatura do seed recusada: ${JSON.stringify(r)}`);
+  return 1;
+}
+
+/**
+ * Uma fatura cancelada no arquivo (F15): escolhe a primeira venda conferida, sem fatura ativa e sem bloqueio
+ * (`motivosDasVendas` vazio; nunca a Família Ribeiro, que fica sem passaporte; no seed é a do Casal Vasconcelos), emite, cancela e emite de novo
+ * (próximo número). Não repete se já houver fatura cancelada.
+ */
+async function cancelarERefaturar(sql: Sql): Promise<number> {
+  const [ja] = await sql`select 1 from faturas where cancelada_em is not null limit 1`;
+  if (ja) return 0;
+  const [dir] = await sql`select id from usuarios where email = 'diretor@eclak.local'`;
+  if (!dir) throw new Error("Falta o usuário diretor do seed");
+  const candidatas = await sql`
+    select v.id from vendas v
+    where v.conferida_em is not null and not exists (select 1 from faturas f where f.venda_id = v.id and f.cancelada_em is null)
+    order by v.criado_em`;
+  const { db } = await import("../src/server/db/client");
+  const { emitirFaturaNa, cancelarFaturaNa, motivosDasVendas } = await import("../src/server/financeiro/faturas");
+  const motivos = await motivosDasVendas(db, candidatas.map((c) => c.id as string));
+  const escolhida = candidatas.find((c) => (motivos.get(c.id as string) ?? []).length === 0);
+  if (!escolhida) return 0;
+  const vendaId = escolhida.id as string;
+  const e1 = await db.transaction((tx) => emitirFaturaNa(tx, dir.id as string, vendaId));
+  if (!e1.ok) throw new Error(`Fatura do seed recusada: ${JSON.stringify(e1)}`);
+  const [f1] = await sql`select id from faturas where venda_id = ${vendaId} and cancelada_em is null`;
+  const c = await db.transaction((tx) => cancelarFaturaNa(tx, dir.id as string, f1.id as string, "Emitida com a forma errada (seed)"));
+  if (!c.ok) throw new Error(`Cancelamento do seed recusado: ${JSON.stringify(c)}`);
+  const e2 = await db.transaction((tx) => emitirFaturaNa(tx, dir.id as string, vendaId));
+  if (!e2.ok) throw new Error(`Refaturamento do seed recusado: ${JSON.stringify(e2)}`);
   return 1;
 }
 
@@ -199,11 +229,13 @@ async function semearNotaFiscal(sql: Sql): Promise<number> {
 }
 
 /** Devolve quantos lançamentos, faturas, cartões, compras no cartão e notas foram criados nesta execução. */
-export async function semearFinanceiro(sql: Sql): Promise<{ lancamentos: number; faturas: number; cartoes: number; compras: number; notas: number }> {
+export async function semearFinanceiro(sql: Sql): Promise<{ lancamentos: number; faturas: number; cartoes: number; compras: number; notas: number; canceladas: number }> {
   const contas = await garantirContas(sql);
   const lancamentos = await semearLancamentos(sql, contas);
-  const faturas = await emitirFaturas(sql);
+  // Antes de `emitirFaturas`: a única venda sem bloqueio é a do Casal Vasconcelos, e a escolha pede venda sem fatura ativa.
+  const canceladas = await cancelarERefaturar(sql);
+  const faturas = (await emitirFaturas(sql)) + canceladas * 2;
   const { cartoes, compras } = await semearCartao(sql, contas);
   const notas = await semearNotaFiscal(sql);
-  return { lancamentos, faturas, cartoes, compras, notas };
+  return { lancamentos, faturas, cartoes, compras, notas, canceladas };
 }

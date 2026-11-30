@@ -383,7 +383,7 @@ export function ListaLancamentos(p: Props) {
                       <span className="text-[13px] text-cinza">
                         {l.pessoa ? l.descricao : null}
                         {l.parcelaNumero !== null && l.parcelaTotal !== null && <> · parcela {l.parcelaNumero}/{l.parcelaTotal}</>}
-                        {l.faturaNumero !== null && <> · Fatura {l.faturaNumero}</>}
+                        {l.origem === "parcela" && l.faturaNumero !== null && <> · <Link href={`/financeiro/faturas?aba=arquivo&busca=${l.faturaNumero}`} className="text-verde hover:underline">Fatura {l.faturaNumero}</Link></>}
                       </span>
                       {l.vendaACompletar && (
                         <span className="mt-1 block">

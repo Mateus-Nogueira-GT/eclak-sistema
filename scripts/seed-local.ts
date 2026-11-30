@@ -278,7 +278,7 @@ async function main() {
     const op = await semearOperacao(sql);
     const conciliadas = await semearConciliacao(sql);
     const b = await semear5b(sql);
-    console.log(`Seed local: ${usuariosNovos} usuário(s), ${fornecedoresNovos} fornecedor(es), ${clientesNovos} cliente(s), ${orcamentosNovos} orçamento(s), ${vendasNovas} viagem(ns) vendida(s), ${fin.lancamentos} lançamento(s), ${fin.faturas} fatura(s), ${fin.cartoes} cartão(ões) com ${fin.compras} compra(s), ${fin.notas} nota(s) fiscal(is), ${op.tarefas} tarefa(s), ${op.roteiros} roteiro(s) e ${op.dailies} daily(ies), ${conciliadas} transação(ões) de extrato, ${b.produtos} produto(s) de estoque, ${b.entradas} entrada(s) de estoque, ${b.caixas} caixa(s) de experiência, ${b.reembolsos} reembolso(s) e ${b.comunicados} comunicado(s) criados.`);
+    console.log(`Seed local: ${usuariosNovos} usuário(s), ${fornecedoresNovos} fornecedor(es), ${clientesNovos} cliente(s), ${orcamentosNovos} orçamento(s), ${vendasNovas} viagem(ns) vendida(s), ${fin.lancamentos} lançamento(s), ${fin.faturas} fatura(s) (${fin.canceladas} cancelada(s)), ${fin.cartoes} cartão(ões) com ${fin.compras} compra(s), ${fin.notas} nota(s) fiscal(is), ${op.tarefas} tarefa(s), ${op.roteiros} roteiro(s) e ${op.dailies} daily(ies), ${conciliadas} transação(ões) de extrato, ${b.produtos} produto(s) de estoque, ${b.entradas} entrada(s) de estoque, ${b.caixas} caixa(s) de experiência, ${b.reembolsos} reembolso(s) e ${b.comunicados} comunicado(s) criados.`);
     console.log(`Logins: ${USUARIOS.map((u) => u.email).join(", ")} (senha ${SENHA})`);
   } catch (e) {
     erroOriginal = e;

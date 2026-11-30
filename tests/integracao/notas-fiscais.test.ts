@@ -11,6 +11,7 @@ import { listarAnexos } from "@/server/queries/anexos";
 import { listarNotasFiscais, obterNotaFiscal } from "@/server/queries/notas-fiscais";
 import { BUCKET_ANEXOS } from "@/server/storage";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
+import { vendida } from "../helpers/venda";
 import { createClient } from "@supabase/supabase-js";
 
 const SEM_PERMISSAO = { ok: false, erro: "Sem permissão" };
@@ -106,14 +107,40 @@ describe("notas fiscais", () => {
     expect(novembro.totalLinhas).toBe(2);
     expect(novembro.total).toBe(1272338n + 10000n);
 
-    expect((await lista({ destinatario: "jose antonio" })).linhas.map((l) => l.numero)).toEqual(["1"]);
-    expect((await lista({ destinatario: "FAMILIA" })).linhas.map((l) => l.numero)).toEqual(["3"]);
-    expect((await lista({ destinatario: "exemplo" })).linhas.map((l) => l.numero)).toEqual(["2"]);
-    expect((await lista({ destinatario: "inexistente" })).linhas).toEqual([]);
+    expect((await lista({ busca: "jose antonio" })).linhas.map((l) => l.numero)).toEqual(["1"]);
+    expect((await lista({ busca: "FAMILIA" })).linhas.map((l) => l.numero)).toEqual(["3"]);
+    expect((await lista({ busca: "exemplo" })).linhas.map((l) => l.numero)).toEqual(["2"]);
+    expect((await lista({ busca: "inexistente" })).linhas).toEqual([]);
     // O período inclui as duas pontas.
     expect((await lista({ de: "2026-11-03", ate: "2026-11-03" })).linhas.map((l) => l.numero)).toEqual(["1"]);
     // % e _ na busca são literais.
-    expect((await lista({ destinatario: "%" })).linhas).toEqual([]);
+    expect((await lista({ busca: "%" })).linhas).toEqual([]);
+  });
+
+  it("busca por número, código da viagem ligada; sem período traz todas; viagemCodigo e ultimoAnexoId", async () => {
+    const x = await vendida();
+    await criar({ numero: "NF-77", emitidaEm: "2025-03-10", destinatario: "Alfa" });
+    const comViagem = ((await criar({ numero: "NF-78", emitidaEm: "2026-11-03", destinatario: "Beta", viagemId: x.viagemId })) as { id: string }).id;
+    const enviar = async (nome: string) => {
+      const f = new FormData();
+      f.set("donoTipo", "nota_fiscal");
+      f.set("donoId", comViagem);
+      f.set("arquivo", new File([PDF], nome, { type: "application/pdf" }));
+      expect(await comSessao(fin, () => enviarAnexo(f))).toMatchObject({ ok: true });
+    };
+    await enviar("a.pdf");
+    await new Promise((r) => setTimeout(r, 20));
+    await enviar("b.pdf");
+    const lista = (f: object) => comSessao(fin, () => listarNotasFiscais({ pagina: 1, ...f }));
+
+    expect((await lista({ busca: "NF-77" })).linhas.map((l) => l.numero)).toEqual(["NF-77"]);
+    expect((await lista({ busca: "ECL-0001-01" })).linhas.map((l) => l.numero)).toEqual(["NF-78"]);
+    expect((await lista({ busca: "ecl-0001" })).linhas.map((l) => l.numero)).toEqual(["NF-78"]);
+    const todas = await lista({});
+    expect(todas.linhas.map((l) => l.numero)).toEqual(["NF-78", "NF-77"]);
+    const [a] = (await comSessao(fin, () => listarAnexos("nota_fiscal", comViagem))).slice(-1);
+    expect(todas.linhas[0]).toMatchObject({ viagemCodigo: "ECL-0001-01", viagemId: x.viagemId, ultimoAnexoId: a.id, anexos: 2 });
+    expect(todas.linhas[1]).toMatchObject({ viagemCodigo: null, ultimoAnexoId: null });
   });
 
   it("pagina de 50 em 50", async () => {
