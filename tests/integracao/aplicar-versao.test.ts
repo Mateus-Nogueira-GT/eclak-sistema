@@ -22,14 +22,16 @@ import {
   viagemPassageiros,
   viagens,
 } from "@/server/db/schema";
+import { salvarCliente } from "@/server/actions/clientes";
 import { baixarParcela } from "@/server/actions/financeiro-viagem";
+import { obterCliente } from "@/server/queries/clientes";
 import { roteiroDaViagem } from "@/server/queries/operacao";
 import { obterProposta } from "@/server/queries/viagens";
 import { travarViagem } from "@/server/trava-viagem";
 import { aplicarVersaoNaVendaNa, lerEstadoDaVendaNa } from "@/server/vendas/aplicar-versao";
 import { comSessao, limparBanco } from "../helpers/db";
 import { negociada } from "../helpers/negociacao";
-import { contaBancaria, vendida, type Fixture } from "../helpers/venda";
+import { contaBancaria, souza, vendida, type Fixture } from "../helpers/venda";
 
 const json = (x: unknown) => JSON.stringify(x, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
 const soma = (xs: bigint[]) => xs.reduce((a, x) => a + x, 0n);
@@ -176,6 +178,27 @@ describe("aplicar a V2 à venda: venda e parcelas", () => {
     expect(a).toMatchObject({ tabela: "parcelas_receber", depois: null, antes: { numero: 2, valor: antes[1].valor.toString() } });
   });
 
+  it("tudo recebido, mesmo total, forma com taxa maior: nenhuma parcela muda e o resumo mostra a taxa não cobrada", async () => {
+    const f = await vendida();
+    const cb = await contaBancaria(f.fin.id);
+    for (const p of f.parcelas) await receber(f, p.id, cb);
+    const antes = await lerParcelas(f.vendaId);
+    const total = (await lerVenda(f.vendaId)).total;
+    const { versaoId } = await negociada(f, nada, { forma: { tipo: "credito", parcelas: 6 }, valorNegociado: formatarReais(total) });
+    const res = (await lerVersao(versaoId)).resultado as ResultadoVersao;
+    const recebidas = soma(antes.map((p) => p.taxaPrevista));
+    expect(BigInt(res.taxa)).toBeGreaterThan(recebidas);
+    const r = await aplicar(f, versaoId);
+    expect(r.ok).toBe(true);
+    expect(await lerParcelas(f.vendaId)).toEqual(antes);
+    expect(soma((await lerParcelas(f.vendaId)).map((p) => p.taxaPrevista))).toBe(recebidas);
+    const resumo = (r as { resumo: ResumoAplicacao }).resumo;
+    expect(resumo.taxaNaoCobrada).toBe((BigInt(res.taxa) - recebidas).toString());
+    expect(resumo.parcelasDepois).toEqual([]);
+    expect(((await lerVersao(versaoId)).aplicacao as ResumoAplicacao).taxaNaoCobrada).toBe(resumo.taxaNaoCobrada);
+    expect(await lerVenda(f.vendaId)).toMatchObject({ total, parcelas: 6, forma: { tipo: "credito", parcelas: 6 } });
+  });
+
   it("venda a completar continua a completar (C2) e os vencimentos em aberto são reaproveitados", async () => {
     const f = await vendida({ aCompletar: true });
     const vendaAntes = await lerVenda(f.vendaId);
@@ -259,6 +282,37 @@ describe("aplicar a V2 à venda: recusas antes de qualquer escrita", () => {
     expect(await aplicar(f, versaoId)).toEqual({ ok: false, recusas: [{ codigo: "R4", numero: 2, totalParcelas: 2 }] });
     expect(await tudo(f, versaoId)).toBe(antes);
     expect((await db.select().from(auditoria)).length).toBe(auditorias);
+  });
+
+  it("R13: passageiro removido do cliente depois da negociação → recusa (alheio) e nada gravado", async () => {
+    const f = await vendida();
+    const v = await lerViagem(f.viagemId);
+    const atuais = await db.select().from(pessoas).where(inArray(pessoas.id, await passageirosDa(f.viagemId)));
+    const p1 = atuais.find((p) => p.titular)!.id;
+    const [p3] = await db.insert(pessoas).values({ clienteId: v.clienteId, ordem: 3, nome: "Pedro Souza" }).returning();
+    const { versaoId } = await negociada(f, nada, { passageiros: [p1, p3.id] });
+    await db.update(pessoas).set({ removidoEm: new Date() }).where(eq(pessoas.id, p3.id));
+    const antes = await tudo(f, versaoId);
+    const auditorias = (await db.select().from(auditoria)).length;
+    expect(await aplicar(f, versaoId)).toEqual({ ok: false, recusas: [{ codigo: "R13", alheio: true }] });
+    expect(await tudo(f, versaoId)).toBe(antes);
+    expect((await db.select().from(auditoria)).length).toBe(auditorias);
+  });
+
+  it("R13: pessoa de outro cliente na lista da negociação → recusa (alheio) e nada gravado", async () => {
+    const f = await vendida();
+    const outro = await comSessao(f.u.id, () =>
+      salvarCliente({ ...souza, telefone: "(65) 9 9888-7777", titular: { nome: "Ana Lima" }, acompanhantes: [] }),
+    );
+    if (!outro.ok) throw new Error(outro.erro);
+    const alheia = (await comSessao(f.u.id, () => obterCliente(outro.id)))!.pessoas[0].id;
+    const p1 = (await passageirosDa(f.viagemId))[0];
+    const { versaoId } = await negociada(f, nada, { passageiros: [p1] });
+    // A action recusa a pessoa alheia; aqui ela entra direto no banco, como numa corrida com a edição do cliente.
+    await db.update(negociacoes).set({ passageiros: [p1, alheia] }).where(eq(negociacoes.viagemId, f.viagemId));
+    const antes = await tudo(f, versaoId);
+    expect(await aplicar(f, versaoId)).toEqual({ ok: false, recusas: [{ codigo: "R13", alheio: true }] });
+    expect(await tudo(f, versaoId)).toBe(antes);
   });
 
   it("R3: total novo abaixo do já recebido → recusa e nada gravado", async () => {

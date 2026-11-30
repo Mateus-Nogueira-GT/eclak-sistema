@@ -22,7 +22,7 @@ import {
   type StatusPagamento,
   type StatusParcela,
 } from "./venda";
-import { MSG_SEM_PASSAGEIRO } from "./viagens-entrada";
+import { MSG_PASSAGEIRO_ALHEIO, MSG_SEM_PASSAGEIRO } from "./viagens-entrada";
 
 /** Tipo da versão de preço: revisão interna da agência ou negociação com o cliente (spec §5.1). */
 export const TIPOS_VERSAO = ["revisao_interna", "negociacao_cliente"] as const;
@@ -535,7 +535,8 @@ export type EstadoVenda = {
 
 export type VersaoNova = { id: string; numero: number; snapshot: Snapshot; preco: bigint; forma: FormaPagamento; resultado: ResultadoVersao };
 
-export type Recusa = { codigo: "R1" | "R2" | "R10" | "R13" } | RecusaParcelas | RecusaContas;
+/** R13: lista vazia (sem `alheio`) ou com pessoa que não é do cliente, ou removida (`alheio`, de `conferirPassageiros`). */
+export type Recusa = { codigo: "R1" | "R2" | "R10" } | { codigo: "R13"; alheio?: true } | RecusaParcelas | RecusaContas;
 
 /** O que a aplicação fez, em JSON (dinheiro em centavos como string): gravado em `aplicacao` e lido na conferência. */
 export type ResumoAplicacao = {
@@ -554,6 +555,11 @@ export type ResumoAplicacao = {
   passageirosEntram: string[];
   passageirosSaem: string[];
   faturaEmitida: boolean;
+  /**
+   * Taxa da versão nova que nenhuma parcela leva (centavos, "0" sem nenhuma): com tudo recebido ou cancelado (k = 0),
+   * a taxa ainda não recebida some das parcelas e aparece aqui como pendência da conferência.
+   */
+  taxaNaoCobrada: string;
 };
 
 export type PlanoAplicacao = {
@@ -570,7 +576,15 @@ const mesmoConjunto = (a: string[], b: string[]): boolean => {
   return sa.size === sb.size && [...sa].every((x) => sb.has(x));
 };
 
-function resumir(estado: EstadoVenda, total: bigint, parcelas: PlanoParcelas, contas: PlanoConta[], entram: string[], saem: string[]): ResumoAplicacao {
+function resumir(
+  estado: EstadoVenda,
+  total: bigint,
+  taxaNova: bigint,
+  parcelas: PlanoParcelas,
+  contas: PlanoConta[],
+  entram: string[],
+  saem: string[],
+): ResumoAplicacao {
   const abertas = estado.parcelas.filter((p) => p.status === "a_receber").sort((a, b) => a.numero - b.numero);
   const parcelasAntes = abertas.map((p) => ({ id: p.id, numero: p.numero, valor: p.valor.toString(), vencimento: p.vencimento }));
   const porId = new Map(abertas.map((p) => [p.id, p]));
@@ -580,6 +594,12 @@ function resumir(estado: EstadoVenda, total: bigint, parcelas: PlanoParcelas, co
         ...parcelas.criar.map((c) => ({ id: null, numero: c.numero, valor: c.valor.toString(), vencimento: c.vencimento })),
       ]
     : parcelasAntes;
+  // Taxa que fica nas parcelas não canceladas depois da aplicação: recebidas + em aberto (alteradas e criadas).
+  const taxaRecebidas = somaBig(estado.parcelas.filter((p) => p.status === "recebida").map((p) => p.taxaPrevista));
+  const taxaAbertas = parcelas.mudou
+    ? somaBig([...parcelas.alterar, ...parcelas.criar].map((x) => x.taxaPrevista))
+    : somaBig(abertas.map((p) => p.taxaPrevista));
+  const naoCobrada = taxaNova - taxaRecebidas - taxaAbertas;
 
   const contaPorId = new Map(estado.contas.map((c) => [c.id, c]));
   const rotulo = (id: string): string => rotuloConta(contaPorId.get(id)!);
@@ -597,6 +617,7 @@ function resumir(estado: EstadoVenda, total: bigint, parcelas: PlanoParcelas, co
     passageirosEntram: entram,
     passageirosSaem: saem,
     faturaEmitida: estado.faturaEmitida,
+    taxaNaoCobrada: (naoCobrada > 0n ? naoCobrada : 0n).toString(),
   };
   for (const p of contas) {
     if (p.acao === "criar") r.contasCriadas.push(p.gerada.fornecedor ?? p.gerada.descricao);
@@ -658,7 +679,7 @@ export function planejarAplicacao(
     parcelas,
     contas,
     passageiros: { entram, saem },
-    resumo: resumir(estado, total, parcelas, contas, entram, saem),
+    resumo: resumir(estado, total, BigInt(nova.resultado.taxa), parcelas, contas, entram, saem),
   };
 }
 
@@ -693,7 +714,7 @@ export function mensagemDaRecusa(r: Recusa, estrategico: boolean, nomes?: { cart
     case "R10":
       return "Nada mudou em relação à versão vendida.";
     case "R13":
-      return MSG_SEM_PASSAGEIRO;
+      return r.alheio ? MSG_PASSAGEIRO_ALHEIO : MSG_SEM_PASSAGEIRO;
     default: {
       const nunca: never = r;
       throw new Error(`Recusa desconhecida: ${JSON.stringify(nunca)}`);

@@ -315,7 +315,7 @@ export async function aplicarVersaoNaVendaNa(
   const recusas: Recusa[] = "recusas" in plano ? [...plano.recusas] : [];
   if (n.passageiros && n.passageiros.length > 0 && !recusas.some((r) => r.codigo === "R13")) {
     const alheio = await conferirPassageiros(tx, viagem.clienteId, [...new Set(n.passageiros)]);
-    if (alheio) recusas.push({ codigo: "R13" });
+    if (alheio) recusas.push({ codigo: "R13", alheio: true });
   }
   if (recusas.length > 0) {
     recusas.sort((a, b) => ORDEM_RECUSA.indexOf(a.codigo) - ORDEM_RECUSA.indexOf(b.codigo));

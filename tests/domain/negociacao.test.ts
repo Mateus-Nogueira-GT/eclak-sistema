@@ -864,8 +864,24 @@ describe("planejarAplicacao (§6.5, §6.7)", () => {
       passageirosEntram: [],
       passageirosSaem: [],
       faturaEmitida: false,
+      taxaNaoCobrada: "0",
     });
     expect(() => JSON.stringify(p.resumo)).not.toThrow();
+  });
+
+  it("resumo.taxaNaoCobrada: com tudo recebido (k = 0) a taxa não recebida é pendência; com parcela em aberto, zero", () => {
+    const todas = parcelas([1, 2, 3, 4].map(() => ({ status: "recebida" as const, taxaPrevista: 1000n })));
+    const v = nova({ forma: { tipo: "boleto", parcelas: 2 }, resultado: resultado("1000000", "7000") });
+    const p = plano(planejarAplicacao(estado({ parcelas: todas }), v, ctx()));
+    expect(p.parcelas.alterar).toEqual([]);
+    expect(p.parcelas.criar).toEqual([]);
+    expect(p.resumo.taxaNaoCobrada).toBe("3000");
+    // Taxa abaixo do já recebido: nada pendente (o excesso fica nas recebidas).
+    const menor = plano(planejarAplicacao(estado({ parcelas: todas }), nova({ forma: { tipo: "boleto", parcelas: 2 }, resultado: resultado("1000000", "500") }), ctx()));
+    expect(menor.resumo.taxaNaoCobrada).toBe("0");
+    // Com parcela em aberto, a taxa inteira é alocada.
+    const aberta = plano(planejarAplicacao(estado(), nova({ resultado: resultado("900000", "7000") }), ctx()));
+    expect(aberta.resumo.taxaNaoCobrada).toBe("0");
   });
 
   it("resumo.totalDepois é o precoCliente (não o preço)", () => {
@@ -1053,6 +1069,9 @@ describe("mensagemDaRecusa (§6.7, N12)", () => {
     expect(mensagemDaRecusa({ codigo: "R10" }, true)).toBe("Nada mudou em relação à versão vendida.");
     expect(mensagemDaRecusa({ codigo: "R13" }, false)).toBe("Escolha ao menos um passageiro");
     expect(mensagemDaRecusa({ codigo: "R13" }, true)).toBe("Escolha ao menos um passageiro");
+    // Pessoa de outro cliente (ou removida): a mensagem de hoje de `conferirPassageiros`.
+    expect(mensagemDaRecusa({ codigo: "R13", alheio: true }, false)).toBe("Passageiro não pertence a este cliente");
+    expect(mensagemDaRecusa({ codigo: "R13", alheio: true }, true)).toBe("Passageiro não pertence a este cliente");
   });
 
   it("nenhuma mensagem ao consultor e ao operacional cita valor (R$ ou número)", () => {
