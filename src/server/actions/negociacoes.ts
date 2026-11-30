@@ -4,6 +4,7 @@ import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { PERFIS_FINANCEIRO, PERFIS_VENDA } from "@/domain/perfis";
+import { primeiroVencimentoDasParcelas } from "@/domain/venda";
 import {
   dadosDaConferenciaSchema,
   MSG_DADOS_INVALIDOS,
@@ -193,10 +194,12 @@ export async function conferirNegociacao(versaoId: string, dados: ConferenciaEnt
 
         // Vencimentos (N14): todas as recusas antes de qualquer escrita.
         const ajustes: { parcela: typeof parcelasReceber.$inferSelect; vencimento: string }[] = [];
+        let venda: typeof vendas.$inferSelect | undefined;
+        let parcelas: (typeof parcelasReceber.$inferSelect)[] = [];
         if (dados.parcelas !== undefined) {
-          const [venda] = await tx.select().from(vendas).where(eq(vendas.viagemId, v.id)).for("update");
+          [venda] = await tx.select().from(vendas).where(eq(vendas.viagemId, v.id)).for("update");
           if (venda && !venda.conferidaEm) return VENCIMENTOS_NA_VENDA_A_COMPLETAR;
-          const parcelas = venda
+          parcelas = venda
             ? await tx.select().from(parcelasReceber).where(eq(parcelasReceber.vendaId, venda.id)).orderBy(asc(parcelasReceber.numero)).for("update")
             : [];
           const abertas = parcelas.filter((p) => p.status === "a_receber");
@@ -213,6 +216,18 @@ export async function conferirNegociacao(versaoId: string, dados: ConferenciaEnt
           if (vencimento === parcela.vencimento) continue;
           await tx.update(parcelasReceber).set({ vencimento }).where(eq(parcelasReceber.id, parcela.id));
           await auditarAlteracao(tx, usuario.id, "parcelas_receber", parcela, { vencimento });
+        }
+        // O primeiro vencimento da venda segue as parcelas (a regra de `completarVenda`).
+        if (venda) {
+          const novas = new Map(ajustes.map((a) => [a.parcela.id, a.vencimento]));
+          const primeiroVencimento = primeiroVencimentoDasParcelas(
+            parcelas.map((p) => ({ ...p, vencimento: novas.get(p.id) ?? p.vencimento })),
+            venda.primeiroVencimento,
+          );
+          if (primeiroVencimento !== venda.primeiroVencimento) {
+            await tx.update(vendas).set({ primeiroVencimento }).where(eq(vendas.id, venda.id));
+            await auditarAlteracao(tx, usuario.id, "vendas", venda, { primeiroVencimento });
+          }
         }
 
         // Esta e as anteriores ainda a conferir, com o mesmo carimbo.

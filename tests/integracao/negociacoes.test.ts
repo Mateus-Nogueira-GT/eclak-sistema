@@ -849,6 +849,10 @@ describe("conferência da negociação pelo financeiro (§6.9)", () => {
     expect((await versoesDa(f.viagemId)).find((v) => v.id === id)!.conferidaEm).toBeInstanceOf(Date);
     const aud = await db.select().from(auditoria).where(and(eq(auditoria.tabela, "parcelas_receber"), eq(auditoria.registroId, p1.id)));
     expect(aud.at(-1)).toMatchObject({ usuarioId: f.fin.id, antes: { vencimento: p1.vencimento }, depois: { vencimento: "2027-01-15" } });
+    // O primeiro vencimento da venda acompanha a primeira parcela em aberto, auditado.
+    const vendaAntes = (await db.select().from(auditoria).where(and(eq(auditoria.tabela, "vendas"), eq(auditoria.registroId, f.vendaId)))).at(-1);
+    expect((await lerVenda(f.vendaId)).primeiroVencimento).toBe("2027-01-15");
+    expect(vendaAntes).toMatchObject({ usuarioId: f.fin.id, antes: { primeiroVencimento: p1.vencimento }, depois: { primeiroVencimento: "2027-01-15" } });
   }, 90_000);
 
   it("venda a completar: vencimentos vão para Venda a completar; sem eles, a conferência só registra", async () => {

@@ -135,7 +135,9 @@ describe("aplicar a V2 à venda: venda e parcelas", () => {
     expect(depois[1]).toMatchObject({ id: antes[1].id, valor: novoTotal - antes[0].valor, vencimento: antes[1].vencimento, status: "a_receber", totalParcelas: 2 });
 
     const venda = await lerVenda(f.vendaId);
-    expect(venda).toEqual({ ...vendaAntes, versaoId, total: novoTotal });
+    // A parcela 1 recebida: o primeiro vencimento passa à primeira em aberto (a regra de `completarVenda`).
+    expect(vendaAntes.primeiroVencimento).toBe(antes[0].vencimento);
+    expect(venda).toEqual({ ...vendaAntes, versaoId, total: novoTotal, primeiroVencimento: antes[1].vencimento });
     expect(venda.versaoInicialId).toBe(vendaAntes.versaoInicialId);
     expect((await lerViagem(f.viagemId)).versaoAprovadaId).toBe(versaoId);
     expect((await lerViagem(f.viagemId)).notaCliente).toBeNull();
@@ -162,7 +164,10 @@ describe("aplicar a V2 à venda: venda e parcelas", () => {
     const aud = await db.select().from(auditoria).where(and(eq(auditoria.registroId, antes[1].id), eq(auditoria.tabela, "parcelas_receber"), eq(auditoria.acao, "alterar")));
     expect(aud.at(-1)).toMatchObject({ antes: { valor: antes[1].valor.toString() }, depois: { valor: (novoTotal - antes[0].valor).toString() } });
     const audVenda = await db.select().from(auditoria).where(and(eq(auditoria.registroId, f.vendaId), eq(auditoria.acao, "alterar")));
-    expect(audVenda.at(-1)).toMatchObject({ antes: { versaoId: vendaAntes.versaoId, total: vendaAntes.total.toString() }, depois: { versaoId, total: novoTotal.toString() } });
+    expect(audVenda.at(-1)).toMatchObject({
+      antes: { versaoId: vendaAntes.versaoId, total: vendaAntes.total.toString(), primeiroVencimento: vendaAntes.primeiroVencimento },
+      depois: { versaoId, total: novoTotal.toString(), primeiroVencimento: antes[1].vencimento },
+    });
   });
 
   it("troca para boleto 4x com nada recebido: 1–2 alteradas no lugar, 3–4 criadas, total_parcelas 4", async () => {
@@ -177,7 +182,7 @@ describe("aplicar a V2 à venda: venda e parcelas", () => {
     expect(depois.every((p) => p.totalParcelas === 4 && p.status === "a_receber" && p.meio === "boleto")).toBe(true);
     expect(depois.map((p) => p.vencimento)).toEqual([antes[0].vencimento, antes[1].vencimento, "2027-02-10", "2027-03-10"]);
     const venda = await lerVenda(f.vendaId);
-    expect(venda).toMatchObject({ parcelas: 4, forma: { tipo: "boleto", parcelas: 4 } });
+    expect(venda).toMatchObject({ parcelas: 4, forma: { tipo: "boleto", parcelas: 4 }, primeiroVencimento: depois[0].vencimento });
     for (const p of depois.slice(2)) {
       const [a] = await db.select().from(auditoria).where(and(eq(auditoria.registroId, p.id), eq(auditoria.acao, "criar")));
       expect(a).toMatchObject({ tabela: "parcelas_receber", usuarioId: f.d.id });

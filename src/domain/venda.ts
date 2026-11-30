@@ -60,6 +60,22 @@ export function primeiroVencimentoProvisorio(aceiteEm: string): string {
   return somarDias(aceiteEm, DIAS_VENCIMENTO_PROVISORIO);
 }
 
+/**
+ * `vendas.primeiro_vencimento` depois de mexer nas parcelas, com a precedência de `completarVenda`: o vencimento da
+ * primeira parcela em aberto (por número); sem nenhuma, a data em que a primeira recebida foi recebida (ou o vencimento
+ * dela); sem nenhuma das duas, `atual`.
+ */
+export function primeiroVencimentoDasParcelas(
+  parcelas: readonly { numero: number; status: string; vencimento: string; recebidaEm: string | null }[],
+  atual: string,
+): string {
+  const ordem = [...parcelas].sort((a, b) => a.numero - b.numero);
+  const aberta = ordem.find((p) => p.status === "a_receber");
+  if (aberta) return aberta.vencimento;
+  const recebida = ordem.find((p) => p.status === "recebida");
+  return recebida ? (recebida.recebidaEm ?? recebida.vencimento) : atual;
+}
+
 /** Dia 15 do mês seguinte ao de `data` (previsão padrão da comissão a receber). */
 function dia15DoMesSeguinte(data: string): string {
   const [a, m] = lerData(data);

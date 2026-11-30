@@ -15,7 +15,7 @@ import {
   type VersaoNova,
 } from "@/domain/negociacao";
 import type { FormaPagamento } from "@/domain/precificacao";
-import { vencimentoPadraoFornecedor } from "@/domain/venda";
+import { primeiroVencimentoDasParcelas, vencimentoPadraoFornecedor } from "@/domain/venda";
 import { registrarAuditoria } from "@/server/auditoria";
 import type { Transacao } from "@/server/db/client";
 import {
@@ -477,11 +477,9 @@ export async function aplicarVersaoNaVendaNa(
 
   const agora = new Date();
 
-  // Venda e versão vigente da viagem (a proposta passa a mostrar a V2). `versao_inicial_id`, aceite e dados da
-  // fatura não mudam; a venda a completar continua a completar (C2).
-  const depoisVenda = { versaoId: ver.id, total: plano.venda.total, forma: plano.venda.forma, parcelas: plano.venda.parcelas };
-  await tx.update(vendas).set(depoisVenda).where(eq(vendas.id, venda.id));
-  await auditarAlteracao(tx, usuarioId, "vendas", venda, depoisVenda);
+  // Versão vigente da viagem (a proposta passa a mostrar a V2). A venda é gravada depois das parcelas (o primeiro
+  // vencimento segue as novas); `versao_inicial_id`, aceite e dados da fatura não mudam; a venda a completar continua
+  // a completar (C2).
   const depoisViagem = { versaoAprovadaId: ver.id, notaCliente: null, atualizadoEm: agora };
   await tx.update(viagens).set(depoisViagem).where(eq(viagens.id, viagem.id));
   await auditarAlteracao(tx, usuarioId, "viagens", viagem, { versaoAprovadaId: ver.id, notaCliente: null });
@@ -512,6 +510,19 @@ export async function aplicarVersaoNaVendaNa(
       .returning();
     for (const x of criadas) await registrarAuditoria(tx, { usuarioId, tabela: "parcelas_receber", registroId: x.id, acao: "criar", depois: semId(x) });
   }
+
+  // A venda depois das parcelas: o primeiro vencimento segue as parcelas novas (a regra de `completarVenda`).
+  const parcelasDepois = await tx.select().from(parcelasReceber).where(eq(parcelasReceber.vendaId, venda.id));
+  const primeiroVencimento = primeiroVencimentoDasParcelas(parcelasDepois, venda.primeiroVencimento);
+  const depoisVenda = {
+    versaoId: ver.id,
+    total: plano.venda.total,
+    forma: plano.venda.forma,
+    parcelas: plano.venda.parcelas,
+    ...(primeiroVencimento !== venda.primeiroVencimento ? { primeiroVencimento } : {}),
+  };
+  await tx.update(vendas).set(depoisVenda).where(eq(vendas.id, venda.id));
+  await auditarAlteracao(tx, usuarioId, "vendas", venda, depoisVenda);
 
   // Contas a pagar, pagamentos e comissões (§6.5.3), na ordem do plano: a conta que sai é cancelada ou retirada
   // antes da conta nova do mesmo item (o índice de conta vigente por item).
