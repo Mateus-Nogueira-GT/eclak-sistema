@@ -194,7 +194,7 @@ export function itensComCotacaoSemFornecedor(itens: ItemLido[]): string[] {
 }
 
 /** Maior custo líquido (com o ajuste do item); empate fica com a primeira (a mais antiga). */
-function piorCotacao(i: Pick<ItemSnapshot, "id" | "tipo" | "servico" | "diarias" | "ajuste">, cs: CotacaoSnapshot[]): CotacaoSnapshot {
+export function piorCotacao(i: Pick<ItemSnapshot, "id" | "tipo" | "servico" | "diarias" | "ajuste">, cs: CotacaoSnapshot[]): CotacaoSnapshot {
   let pior = cs[0];
   let piorCusto = custoLiquido(calcDe(i, pior));
   for (const c of cs.slice(1)) {
