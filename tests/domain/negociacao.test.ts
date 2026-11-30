@@ -996,16 +996,18 @@ describe("planejarAplicacao (§6.5, §6.7)", () => {
 
 describe("mensagemDaRecusa (§6.7, N12)", () => {
   const R4_CONSULTOR = "Há um documento anexado a uma cobrança desta venda. Fale com o financeiro.";
-  const todas: Recusa[] = [
-    { codigo: "R1" },
-    { codigo: "R2" },
-    { codigo: "R3", total: 900000n, minimo: 950000n },
-    { codigo: "R4", numero: 4, totalParcelas: 4 },
-    { codigo: "R5", fornecedor: "Palazzo Hotels" },
-    { codigo: "R7", fornecedor: "Palazzo Hotels" },
-    { codigo: "R10" },
-    { codigo: "R13" },
-  ];
+  // Um registro por código: um código novo em `Recusa` não compila sem entrar aqui.
+  const porCodigo: { [C in Recusa["codigo"]]: Recusa & { codigo: C } } = {
+    R1: { codigo: "R1" },
+    R2: { codigo: "R2" },
+    R3: { codigo: "R3", total: 900000n, minimo: 950000n },
+    R4: { codigo: "R4", numero: 4, totalParcelas: 4 },
+    R5: { codigo: "R5", fornecedor: "Palazzo Hotels" },
+    R7: { codigo: "R7", fornecedor: "Palazzo Hotels" },
+    R10: { codigo: "R10" },
+    R13: { codigo: "R13" },
+  };
+  const todas: Recusa[] = Object.values(porCodigo);
 
   it("R3: sem valores para o consultor; detalhada com formatarReais", () => {
     const r: Recusa = { codigo: "R3", total: 900000n, minimo: 950000n };
