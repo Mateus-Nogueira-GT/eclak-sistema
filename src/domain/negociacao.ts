@@ -1,6 +1,6 @@
 /** Negociação: regras puras (sem banco). */
 
-import { calcDe, piorCotacao, type CotacaoSnapshot, type ItemSnapshot, type ResultadoVersao, type Snapshot } from "./aprovacoes";
+import { calcDe, piorCotacao, type CotacaoLida, type CotacaoSnapshot, type ItemLido, type ItemSnapshot, type ResultadoVersao, type Snapshot } from "./aprovacoes";
 import type { Moeda } from "./cambio";
 import { formatarReais } from "./dinheiro";
 import { FORMA_REFERENCIA, precificar, type FormaPagamento } from "./precificacao";
@@ -23,6 +23,28 @@ import {
   type StatusParcela,
 } from "./venda";
 import { MSG_SEM_PASSAGEIRO } from "./viagens-entrada";
+
+/** Tipo da versão de preço: revisão interna da agência ou negociação com o cliente (spec §5.1). */
+export const TIPOS_VERSAO = ["revisao_interna", "negociacao_cliente"] as const;
+export type TipoVersao = (typeof TIPOS_VERSAO)[number];
+
+/** Situação da negociação pós-venda (spec §5.5). `aberta` e `enviada` estão em andamento. */
+export const SITUACOES_NEGOCIACAO = ["aberta", "enviada", "aplicada", "desistida"] as const;
+export type SituacaoNegociacao = (typeof SITUACOES_NEGOCIACAO)[number];
+
+/** Motivo gravado pela migração nas versões antigas de "nova forma" sem `alteracao` (spec §5.1). */
+export const MOTIVO_NOVA_FORMA_PADRAO = "Nova forma de pagamento acordada com o cliente";
+
+/** Cotação ativa na foto da negociação: o formato de `lerItens`, com o dinheiro como texto (vai em jsonb). */
+export type CotacaoFoto = Omit<CotacaoLida, "valorOriginal" | "valorBrl" | "tarifaFixa"> & {
+  valorOriginal: string;
+  valorBrl: string;
+  tarifaFixa: string;
+};
+/** Item ativo na foto da negociação (campos de `lerItens`, sem as cotações). */
+export type ItemFoto = Omit<ItemLido, "cotacoes">;
+/** Itens e cotações ativos no momento de abrir a negociação (`negociacoes.foto`), para a desistência restaurar. */
+export type FotoNegociacao = { itens: (ItemFoto & { cotacoes: CotacaoFoto[] })[] };
 
 /** "15.000" → 15000n (percentual com 3 casas, em milésimos). */
 export function milesimos(pct: string): bigint {

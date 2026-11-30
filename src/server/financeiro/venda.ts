@@ -74,6 +74,8 @@ export async function lancarVendaNa(
     .values({
       viagemId,
       versaoId: ver.id,
+      // A venda nasce com a versão do aceite como vigente e inicial (etapa 4, spec §5.2).
+      versaoInicialId: ver.id,
       aceiteEm: dados.aceiteEm,
       forma,
       parcelas: forma.parcelas,

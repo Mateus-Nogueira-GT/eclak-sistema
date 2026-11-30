@@ -196,6 +196,7 @@ describe("fecharVenda", () => {
     expect(venda).toMatchObject({
       id: r.id,
       versaoId,
+      versaoInicialId: versaoId,
       aceiteEm: "2026-11-20",
       forma: BOLETO4,
       parcelas: 4,
@@ -433,7 +434,7 @@ describe("pedirNovaForma", () => {
     const f = await comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, forma: nova }));
     expect(f.ok).toBe(true);
     const [venda] = await db.select().from(vendas).where(eq(vendas.viagemId, viagemId));
-    expect(venda).toMatchObject({ versaoId: r.id, forma: nova, parcelas: 6, total: BigInt(r2.precoCliente!) });
+    expect(venda).toMatchObject({ versaoId: r.id, versaoInicialId: r.id, forma: nova, parcelas: 6, total: BigInt(r2.precoCliente!) });
     const ps = await db.select().from(parcelasReceber).where(eq(parcelasReceber.vendaId, venda.id));
     expect(ps).toHaveLength(6);
     expect(ps.every((p) => p.meio === "cartao_credito")).toBe(true);

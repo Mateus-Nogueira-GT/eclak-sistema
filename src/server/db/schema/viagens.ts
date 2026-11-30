@@ -16,6 +16,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { MOEDAS } from "@/domain/cambio";
+import { SITUACOES_NEGOCIACAO, TIPOS_VERSAO } from "@/domain/negociacao";
 import { TIPOS_ITEM } from "@/domain/precificacao";
 import { STATUS_ORCAMENTO, STATUS_VERSAO } from "@/domain/viagens";
 import { clientes, pessoas } from "./clientes";
@@ -27,6 +28,9 @@ export const statusOrcamento = pgEnum("status_orcamento", STATUS_ORCAMENTO);
 export const statusVersao = pgEnum("status_versao", STATUS_VERSAO);
 export const tipoItem = pgEnum("tipo_item", TIPOS_ITEM);
 export const moedaEnum = pgEnum("moeda", MOEDAS);
+// Etapa 4 (negociação e V2): enums na migração própria 0069.
+export const tipoVersaoEnum = pgEnum("tipo_versao", TIPOS_VERSAO);
+export const situacaoNegociacaoEnum = pgEnum("situacao_negociacao", SITUACOES_NEGOCIACAO);
 
 // RLS e os índices parciais (viagens_cliente_idx, itens_viagem_viagem_idx, cotacoes_item_idx,
 // cotacoes_uma_escolhida, versoes_viagem_idx) estão na migração custom 0011_rls_viagens.sql. A FK circular
@@ -143,6 +147,36 @@ export const versoesPrecificacao = pgTable(
     decididoPor: uuid("decidido_por").references(() => usuarios.id),
     decididoEm: timestamp("decidido_em", { withTimezone: true }),
     comentario: text("comentario"),
+    // Etapa 4 (negociação e V2, spec §5.1).
+    tipo: tipoVersaoEnum("tipo").notNull().default("revisao_interna"),
+    /** Motivo da negociação com o cliente (obrigatório nela; 10 a 1000 no schema da action). */
+    motivo: text("motivo"),
+    /**
+     * Venda à qual a versão foi criada depois (só versões pós-venda). A FK para `vendas` está à mão na migração
+     * `…_negociacao.sql`: `vendas.ts` importa daqui, e a referência criaria um ciclo de módulos.
+     */
+    vendaId: uuid("venda_id"),
+    aprovadaAutomaticamente: boolean("aprovada_automaticamente").notNull().default(false),
+    /** Margem mínima usada no envio (para a história). */
+    margemMinimaPct: numeric("margem_minima_pct", { precision: 6, scale: 3 }),
+    conferidaPor: uuid("conferida_por").references(() => usuarios.id),
+    conferidaEm: timestamp("conferida_em", { withTimezone: true }),
+    notaConferencia: text("nota_conferencia"),
+    aplicadaPor: uuid("aplicada_por").references(() => usuarios.id),
+    aplicadaEm: timestamp("aplicada_em", { withTimezone: true }),
+    /** Resumo do que a aplicação à venda fez (§6.5.6). */
+    aplicacao: jsonb("aplicacao"),
   },
-  (t) => [unique("versoes_viagem_numero_unico").on(t.viagemId, t.numero)],
+  (t) => [
+    unique("versoes_viagem_numero_unico").on(t.viagemId, t.numero),
+    check("versoes_negociacao_motivo", sql`${t.tipo} <> 'negociacao_cliente' OR (${t.motivo} IS NOT NULL AND char_length(${t.motivo}) BETWEEN 1 AND 1000)`),
+    check(
+      "versoes_aprovada_automaticamente",
+      sql`NOT ${t.aprovadaAutomaticamente} OR (${t.status} = 'aprovada' AND ${t.decididoPor} IS NULL AND ${t.decididoEm} IS NOT NULL)`,
+    ),
+    // Versões antigas de nova forma ficam com conferida_em e sem conferida_por (migração de dados).
+    check("versoes_conferida", sql`${t.conferidaPor} IS NULL OR ${t.conferidaEm} IS NOT NULL`),
+    check("versoes_aplicada", sql`${t.aplicadaEm} IS NULL OR ${t.vendaId} IS NOT NULL`),
+    check("versoes_nota_conferencia", sql`${t.notaConferencia} IS NULL OR char_length(${t.notaConferencia}) <= 500`),
+  ],
 );

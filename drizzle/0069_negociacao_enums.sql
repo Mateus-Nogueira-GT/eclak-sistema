@@ -1,0 +1,2 @@
+CREATE TYPE "public"."situacao_negociacao" AS ENUM('aberta', 'enviada', 'aplicada', 'desistida');--> statement-breakpoint
+CREATE TYPE "public"."tipo_versao" AS ENUM('revisao_interna', 'negociacao_cliente');

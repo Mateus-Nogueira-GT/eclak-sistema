@@ -38,6 +38,10 @@ export const vendas = pgTable(
     versaoId: uuid("versao_id")
       .notNull()
       .references(() => versoesPrecificacao.id, { onDelete: "restrict" }),
+    /** Versão do aceite (etapa 4); `versaoId` passa a ser a vigente, trocada na aplicação de uma V2. */
+    versaoInicialId: uuid("versao_inicial_id")
+      .notNull()
+      .references(() => versoesPrecificacao.id, { onDelete: "restrict" }),
     aceiteEm: date("aceite_em").notNull(),
     forma: jsonb("forma").notNull(),
     parcelas: integer("parcelas").notNull(),
@@ -136,11 +140,16 @@ export const contasPagar = pgTable(
     contestadaEm: timestamp("contestada_em", { withTimezone: true }),
     motivoPrevisto: text("motivo_previsto"),
     excluidoEm: timestamp("excluido_em", { withTimezone: true }),
+    /** Etapa 4: a V2 pós-venda retirou esta conta (item saiu, ou fornecedor/moeda mudou). */
+    retiradaVersaoId: uuid("retirada_versao_id").references(() => versoesPrecificacao.id, { onDelete: "restrict" }),
+    retiradaEm: timestamp("retirada_em", { withTimezone: true }),
   },
   (t) => [
     check("contas_pagar_valores", sql`${t.valorOriginal} >= 0 AND ${t.previstoVendaBrl} >= 0 AND ${t.previstoBrl} >= 0`),
-    // Uma conta ativa por item da viagem.
-    uniqueIndex("contas_pagar_viagem_item_ativa_unico").on(t.viagemId, t.itemId).where(sql`${t.excluidoEm} IS NULL`),
+    // Uma conta vigente por item da viagem (a retirada numa V2 libera o item para uma conta nova).
+    uniqueIndex("contas_pagar_viagem_item_ativa_unico")
+      .on(t.viagemId, t.itemId)
+      .where(sql`${t.excluidoEm} IS NULL AND ${t.retiradaVersaoId} IS NULL`),
   ],
 );
 

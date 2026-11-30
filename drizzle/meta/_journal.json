@@ -484,6 +484,27 @@
       "when": 1796045006907,
       "tag": "0068_view_fatura_ativa",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1796052107457,
+      "tag": "0069_negociacao_enums",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1796052139934,
+      "tag": "0070_negociacao",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1796052153374,
+      "tag": "0071_negociacoes_rls",
+      "breakpoints": true
     }
   ]
 }
