@@ -9,6 +9,7 @@ import {
   itensComCotacaoSemFornecedor,
   MSG_SEM_FORNECEDOR,
   MSG_SEM_ANTECIPACAO,
+  MSG_VALOR_MENOR_TAXA,
   resultadoDaVersao,
   rotuloForma,
   type CotacaoLida,
@@ -18,6 +19,7 @@ import {
   type Snapshot,
 } from "@/domain/aprovacoes";
 import { margemDaAprovacao } from "@/domain/precificacao";
+import { motivoNegociacaoSchema } from "@/domain/venda-entrada";
 import { REGRAS_INICIAIS as R } from "@/domain/regras";
 
 describe("forma de pagamento da versão", () => {
@@ -64,11 +66,43 @@ describe("forma de pagamento da versão", () => {
       preco: null,
       forma: { tipo: "pix", parcelas: 1 },
       alteracao: null,
+      tipo: "revisao_interna",
+      motivo: null,
+      valorNegociado: null,
     });
     expect(e.parse({ preco: "50.000,10", forma: { tipo: "pix", parcelas: 1 }, alteracao: "Primeira" }).preco).toBe(5000010n);
     const r = e.safeParse({ preco: "abc", forma: { tipo: "pix", parcelas: 1 }, alteracao: "" });
     expect(r.success ? null : r.error.issues[0].message).toBe("Valor inválido");
     expect(e.safeParse({ preco: "0,00", forma: { tipo: "pix", parcelas: 1 }, alteracao: "" }).success).toBe(false);
+  });
+
+  it("envio (etapa 4, N6): tipo opcional (padrão revisão interna), motivo e valor negociado em reais", () => {
+    const e = envioSchema(10);
+    const pix = { tipo: "pix", parcelas: 1 };
+    expect(
+      e.parse({ forma: pix, alteracao: "", tipo: "negociacao_cliente", motivo: "  Cliente pediu desconto  ", valorNegociado: "71.273,78" }),
+    ).toMatchObject({ tipo: "negociacao_cliente", motivo: "Cliente pediu desconto", valorNegociado: 7127378n });
+    expect(e.parse({ forma: pix, alteracao: "", valorNegociado: "  ", motivo: "" })).toMatchObject({ valorNegociado: null, motivo: null });
+    // igual à taxa dá preço do pacote 0 (N7): zero é aceito pelo schema; "menor que a taxa" é da action
+    expect(e.parse({ forma: pix, alteracao: "", valorNegociado: "0,00" }).valorNegociado).toBe(0n);
+    const tipo = e.safeParse({ forma: pix, alteracao: "", tipo: "outro" });
+    expect(tipo.success).toBe(false);
+    const valor = e.safeParse({ forma: pix, alteracao: "", valorNegociado: "abc" });
+    expect(valor.success ? null : [valor.error.issues[0].message, valor.error.issues[0].path]).toEqual(["Valor inválido", ["valorNegociado"]]);
+  });
+
+  it("motivo da negociação: obrigatório, de 10 a 1.000 caracteres depois do trim", () => {
+    const msg = "Escreva o motivo da negociação (de 10 a 1.000 caracteres)";
+    const erro = (v: unknown) => {
+      const r = motivoNegociacaoSchema.safeParse(v);
+      return r.success ? null : r.error.issues[0].message;
+    };
+    expect(erro("  123456789  ")).toBe(msg);
+    expect(erro(undefined)).toBe(msg);
+    expect(erro("x".repeat(1001))).toBe(msg);
+    expect(motivoNegociacaoSchema.parse(" 1234567890 ")).toBe("1234567890");
+    expect(motivoNegociacaoSchema.parse("x".repeat(1000))).toHaveLength(1000);
+    expect(MSG_VALOR_MENOR_TAXA).toBe("Valor menor que a taxa de serviço");
   });
 });
 

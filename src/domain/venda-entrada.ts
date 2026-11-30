@@ -24,7 +24,7 @@ export const MSG_ACEITE = "Informe a data do aceite";
 export const MSG_VENCIMENTO = "Informe o vencimento";
 export const MSG_FATURA_NOME = "Informe o nome da fatura";
 export const MSG_DOCUMENTO = "CPF ou CNPJ inválido";
-export const MSG_PEDIDO_CLIENTE = "Escreva o pedido do cliente";
+export const MSG_MOTIVO_NEGOCIACAO = "Escreva o motivo da negociação (de 10 a 1.000 caracteres)";
 export const MSG_VENCIMENTO_ANTES_DO_ACEITE =
   "O vencimento não pode ser antes do aceite";
 export const MSG_ORDEM_VENCIMENTOS = "Os vencimentos têm de seguir a ordem das parcelas";
@@ -114,8 +114,12 @@ export function novaFormaSchema(parcelamentoMaximo: number) {
   });
 }
 
-/** Pedido de ajustes do cliente (obrigatório). */
-export const pedidoClienteSchema = obrigatorio(MSG_PEDIDO_CLIENTE, 4000);
+/** Motivo da negociação com o cliente (registrar negociação e envio da negociação): de 10 a 1.000 caracteres. */
+export const motivoNegociacaoSchema = z
+  .string({ error: MSG_MOTIVO_NEGOCIACAO })
+  .trim()
+  .min(10, MSG_MOTIVO_NEGOCIACAO)
+  .max(1000, MSG_MOTIVO_NEGOCIACAO);
 
 /** "Nova forma de pagamento acordada com o cliente: <nota>" (sem nota, só a frase). */
 export function alteracaoNovaForma(nota: string | null): string {

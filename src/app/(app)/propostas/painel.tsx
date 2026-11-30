@@ -9,7 +9,7 @@ import { formatarReais } from "@/domain/dinheiro";
 import { rotuloForma } from "@/domain/aprovacoes";
 import { mesmaForma } from "@/domain/negociacao";
 import type { FormaPagamento } from "@/domain/precificacao";
-import { fecharVenda, pedirNovaForma, registrarAjustesCliente } from "@/server/actions/vendas";
+import { fecharVenda, pedirNovaForma, registrarNegociacao } from "@/server/actions/vendas";
 import type { PropostaLista } from "@/server/queries/vendas";
 import { dataBr, dataCurta } from "../viagens/formatos";
 import { useAcao } from "../viagens/[id]/acao";
@@ -130,7 +130,7 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
       return;
     }
     setLocalErro(null);
-    acao.executar(() => registrarAjustesCliente(p.id, pedido.trim()));
+    acao.executar(() => registrarNegociacao(p.id, pedido.trim()));
   }
 
   const erroGeral = localErro ?? acao.erro;
@@ -168,11 +168,11 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
             <Campo label="O que o cliente pediu">
               <textarea
                 rows={3}
-                className={cx(inputCls, marca("nota"))}
+                className={cx(inputCls, marca("motivo"))}
                 value={pedido}
                 onChange={(e) => setPedido(e.target.value)}
               />
-              {msgCampo("nota")}
+              {msgCampo("motivo")}
             </Campo>
             {erroGeral && (
               <p role="alert" className="mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13px] text-texto">{erroGeral}</p>

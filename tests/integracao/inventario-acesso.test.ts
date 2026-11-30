@@ -41,6 +41,8 @@ import {
   viagemPorCodigo,
 } from "@/server/queries/operacao";
 import { obterPrecificacao, obterProposta } from "@/server/queries/viagens";
+import { registrarNegociacao } from "@/server/actions/vendas";
+import { MSG_VIAGEM_VENDIDA } from "@/domain/venda-entrada";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { contaBancaria, vendida, type Fixture } from "../helpers/venda";
 
@@ -146,6 +148,18 @@ describe("inventário §4: leituras comerciais da viagem vendida", () => {
       const palazzo = l.find((f) => f.id === x.fornecedores.palazzo)!;
       expect(Object.keys(palazzo).sort()).toEqual(["cidade", "comissaoPct", "id", "modalidade", "nome", "tarifaFixa", "tipos"]);
     }
+  });
+});
+
+describe("inventário (etapa 4): registrar negociação é dos cinco perfis (C4)", () => {
+  it("consultor e operacional chegam à regra da viagem vendida (não ao 'Sem permissão'), sem dado financeiro", async () => {
+    const antes = json(await db.select().from(viagens).where(eq(viagens.id, x.viagemId)));
+    for (const [perfil, uid] of [["consultor", x.u.id], ["operacional", op]] as const) {
+      const r = await comSessao(uid, () => registrarNegociacao(x.viagemId, "Cliente quer trocar o hotel"));
+      expect([perfil, r]).toEqual([perfil, { ok: false, erro: MSG_VIAGEM_VENDIDA }]);
+      semDadoFinanceiro(`${perfil}: registrarNegociacao`, r);
+    }
+    expect(json(await db.select().from(viagens).where(eq(viagens.id, x.viagemId)))).toBe(antes);
   });
 });
 

@@ -16,7 +16,7 @@ import {
   motivoPrevistoSchema,
   motivoSchema,
   novaFormaSchema,
-  pedidoClienteSchema,
+  motivoNegociacaoSchema,
 } from "@/domain/venda-entrada";
 
 const HOJE = "2026-11-22";
@@ -100,7 +100,7 @@ describe("completarVendaSchema", () => {
 });
 
 describe("nova forma e pedido do cliente", () => {
-  it("forma pelos Parâmetros; nota opcional; pedido obrigatório", () => {
+  it("forma pelos Parâmetros; nota opcional; motivo da negociação obrigatório", () => {
     expect(novaFormaSchema(6).safeParse({ forma: { tipo: "credito", parcelas: 8 } }).success).toBe(false);
     expect(novaFormaSchema(10).parse({ forma: { tipo: "credito", parcelas: 8 }, nota: " Cartão em 8x " })).toEqual({
       forma: { tipo: "credito", parcelas: 8 },
@@ -108,8 +108,8 @@ describe("nova forma e pedido do cliente", () => {
     });
     expect(alteracaoNovaForma("Cartão em 8x")).toBe("Nova forma de pagamento acordada com o cliente: Cartão em 8x");
     expect(alteracaoNovaForma(null)).toBe("Nova forma de pagamento acordada com o cliente");
-    const p = pedidoClienteSchema.safeParse("   ");
-    expect(p.success ? null : p.error.issues[0].message).toBe("Escreva o pedido do cliente");
+    const p = motivoNegociacaoSchema.safeParse("   ");
+    expect(p.success ? null : p.error.issues[0].message).toBe("Escreva o motivo da negociação (de 10 a 1.000 caracteres)");
   });
 });
 

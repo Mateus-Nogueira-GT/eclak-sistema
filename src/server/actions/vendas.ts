@@ -21,8 +21,8 @@ import {
   MSG_ORDEM_VENCIMENTOS,
   MSG_PARCELAS_MUDARAM,
   MSG_VIAGEM_VENDIDA,
+  motivoNegociacaoSchema,
   novaFormaSchema,
-  pedidoClienteSchema,
   vencimentosEmOrdem,
 } from "@/domain/venda-entrada";
 import { hojeEmCuiaba } from "@/domain/clientes";
@@ -374,15 +374,19 @@ export async function pedirNovaForma(
 }
 
 // ---------------------------------------------------------------------------
-// Ajustes pedidos pelo cliente
+// Negociação com o cliente (antes da venda)
 // ---------------------------------------------------------------------------
 
-/** Cliente pediu ajustes: viagem volta a `em_edicao` com a nota (a versão aprovada fica). */
-export async function registrarAjustesCliente(viagemId: string, nota: string): Promise<{ ok: true } | Falha> {
+/**
+ * Registrar negociação (spec §6.3, os cinco perfis, C4): na viagem `aprovado`, volta a `em_edicao` com
+ * `notaCliente` = motivo (a versão aprovada fica). Na `vendida` a negociação depois da venda ainda não existe
+ * (`abrirNegociacao`): recusa com `MSG_VIAGEM_VENDIDA`.
+ */
+export async function registrarNegociacao(viagemId: string, motivo: string): Promise<{ ok: true } | Falha> {
   return comPerfil([...PERFIS_VENDA], async (usuario) => {
     if (!ehUuid(viagemId)) return ORCAMENTO_NAO_ENCONTRADO;
-    const p = pedidoClienteSchema.safeParse(nota);
-    if (!p.success) return { ok: false, erro: p.error.issues[0].message, campos: { nota: p.error.issues[0].message } };
+    const p = motivoNegociacaoSchema.safeParse(motivo);
+    if (!p.success) return { ok: false, erro: p.error.issues[0].message, campos: { motivo: p.error.issues[0].message } };
 
     let r: Falha | null;
     try {
@@ -393,7 +397,7 @@ export async function registrarAjustesCliente(viagemId: string, nota: string): P
         return null;
       });
     } catch (x) {
-      throw erroDeBanco("Erro ao registrar os ajustes do cliente", x);
+      throw erroDeBanco("Erro ao registrar a negociação", x);
     }
     if (r) return r;
     revalidar(viagemId);

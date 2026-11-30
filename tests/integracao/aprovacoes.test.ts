@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { and, asc, eq, inArray } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
-import { MSG_SEM_FORNECEDOR, type ResultadoVersao, type Snapshot } from "@/domain/aprovacoes";
+import { MSG_SEM_FORNECEDOR, MSG_VALOR_MENOR_TAXA, type ResultadoVersao, type Snapshot } from "@/domain/aprovacoes";
+import { formatarReais } from "@/domain/dinheiro";
 import { custoLiquido, margemDaAprovacao, precoDoPacote, type FormaPagamento } from "@/domain/precificacao";
 import { db } from "@/server/db/client";
 import { auditoria, cotacoes, fornecedores, itensViagem, versoesPrecificacao, viagens } from "@/server/db/schema";
@@ -238,6 +239,99 @@ describe("envio para aprovação", () => {
       ok: false,
       erro: "Orçamento não encontrado",
     });
+  });
+});
+
+describe("envio com tipo, motivo e valor negociado (etapa 4, antes da venda)", () => {
+  beforeEach(limparBanco);
+
+  const MOTIVO = "Cliente pediu desconto para fechar";
+  const MSG_MOTIVO_NEG = "Escreva o motivo da negociação (de 10 a 1.000 caracteres)";
+
+  /** Viagem aprovada (V1) e o preço da fórmula em crédito 6x. */
+  async function aprovadaV1() {
+    const c = await cenario();
+    await cotado(c.u.id, c.viagemId);
+    const id1 = await enviar(c.u.id, c.viagemId);
+    expect((await comSessao(c.d.id, () => aprovar(id1))).ok).toBe(true);
+    const vig = await comSessao(c.u.id, () => regrasVigentes());
+    const formula = precoDoPacote(330000n + 50000n, CREDITO6, vig.valores);
+    const taxaServico = 19n * BigInt(vig.valores.taxaServicoPorDia);
+    expect(taxaServico).toBeGreaterThan(0n);
+    return { ...c, id1, formula, taxaServico };
+  }
+
+  it("consultor: negociação com valor negociado = preço ao cliente da fórmula − R$ 500,00; resposta só com ok, id, numero e situação", async () => {
+    const { u, viagemId, formula, taxaServico } = await aprovadaV1();
+    const valor = formula + taxaServico - 50000n;
+    const r = await comSessao(u.id, () =>
+      enviarParaAprovacao(viagemId, { forma: CREDITO6, alteracao: "Desconto", tipo: "negociacao_cliente", motivo: MOTIVO, valorNegociado: formatarReais(valor) }),
+    );
+    expect(r).toMatchObject({ ok: true, numero: 2, situacao: "diretor" });
+    expect(Object.keys(r).sort()).toEqual(["id", "numero", "ok", "situacao"]);
+    const [, v2] = await versoesDa(viagemId);
+    expect(v2).toMatchObject({ status: "aguardando", tipo: "negociacao_cliente", motivo: MOTIVO, preco: formula - 50000n, margemMinimaPct: null, vendaId: null });
+    expect((v2.resultado as ResultadoVersao).precoCliente).toBe(valor.toString());
+  });
+
+  it("revisão interna (explícita ou sem tipo, N6): preço do consultor ignorado, motivo e valor negociado ignorados", async () => {
+    const { u, viagemId, formula } = await aprovadaV1();
+    const r = await comSessao(u.id, () =>
+      enviarParaAprovacao(viagemId, { forma: CREDITO6, alteracao: "", tipo: "revisao_interna", preco: "50.000,00", valorNegociado: "10.000,00", motivo: MOTIVO }),
+    );
+    expect(r).toMatchObject({ ok: true, situacao: "diretor" });
+    const [, v2] = await versoesDa(viagemId);
+    expect(v2).toMatchObject({ tipo: "revisao_interna", motivo: null, preco: formula });
+  });
+
+  it("sem tipo: revisão interna; o Diretor ainda informa o preço (camada estratégica)", async () => {
+    const { d, viagemId } = await aprovadaV1();
+    const r = await comSessao(d.id, () => enviarParaAprovacao(viagemId, { forma: CREDITO6, alteracao: "", preco: "50.000,00" }));
+    expect(r).toMatchObject({ ok: true, situacao: "diretor" });
+    expect((await versoesDa(viagemId))[1]).toMatchObject({ tipo: "revisao_interna", motivo: null, preco: 5000000n });
+  });
+
+  it("negociação: o preço estratégico é ignorado mesmo para o Diretor; sem valor negociado vale a fórmula (N6)", async () => {
+    const { d, viagemId, formula } = await aprovadaV1();
+    const r = await comSessao(d.id, () =>
+      enviarParaAprovacao(viagemId, { forma: CREDITO6, alteracao: "", tipo: "negociacao_cliente", motivo: MOTIVO, preco: "50.000,00" }),
+    );
+    expect(r).toMatchObject({ ok: true, situacao: "diretor" });
+    expect((await versoesDa(viagemId))[1]).toMatchObject({ tipo: "negociacao_cliente", preco: formula });
+  });
+
+  it("valor negociado menor que a taxa de serviço: recusa no campo; igual à taxa dá preço do pacote 0 (N7)", async () => {
+    const { u, viagemId, taxaServico } = await aprovadaV1();
+    const antes = await viagem(viagemId);
+    const e = (valor: bigint) =>
+      comSessao(u.id, () =>
+        enviarParaAprovacao(viagemId, { forma: CREDITO6, alteracao: "", tipo: "negociacao_cliente", motivo: MOTIVO, valorNegociado: formatarReais(valor) }),
+      );
+    expect(await e(taxaServico - 1n)).toEqual({ ok: false, erro: MSG_VALOR_MENOR_TAXA, campos: { valorNegociado: MSG_VALOR_MENOR_TAXA } });
+    expect(await versoesDa(viagemId)).toHaveLength(1);
+    expect(await viagem(viagemId)).toMatchObject({ status: "aprovado", atualizadoEm: antes.atualizadoEm });
+    expect(await e(taxaServico)).toMatchObject({ ok: true, situacao: "diretor" });
+    expect((await versoesDa(viagemId))[1].preco).toBe(0n);
+  });
+
+  it("negociação sem motivo (ou com menos de 10 caracteres): erro no campo motivo, nada gravado", async () => {
+    const { u, viagemId } = await aprovadaV1();
+    for (const motivo of [undefined, null, "  ", "123456789"]) {
+      const r = await comSessao(u.id, () => enviarParaAprovacao(viagemId, { forma: CREDITO6, alteracao: "", tipo: "negociacao_cliente", motivo }));
+      expect(r).toEqual({ ok: false, erro: MSG_MOTIVO_NEG, campos: { motivo: MSG_MOTIVO_NEG } });
+    }
+    expect(await versoesDa(viagemId)).toHaveLength(1);
+  });
+
+  it("aprovar com ajuste uma negociação: a nova versão tem o mesmo tipo e motivo", async () => {
+    const { u, d, viagemId } = await aprovadaV1();
+    const r = await comSessao(u.id, () => enviarParaAprovacao(viagemId, { forma: CREDITO6, alteracao: "", tipo: "negociacao_cliente", motivo: MOTIVO }));
+    if (!r.ok) throw new Error(r.erro);
+    const a = await comSessao(d.id, () => aprovarComAjuste(r.id, { preco: "60.000,00", forma: CREDITO6 }));
+    expect(a).toMatchObject({ ok: true, numero: 3 });
+    const [, v2, v3] = await versoesDa(viagemId);
+    expect(v2).toMatchObject({ status: "devolvida", tipo: "negociacao_cliente", motivo: MOTIVO });
+    expect(v3).toMatchObject({ status: "aprovada_com_ajuste", tipo: "negociacao_cliente", motivo: MOTIVO, vendaId: null });
   });
 });
 

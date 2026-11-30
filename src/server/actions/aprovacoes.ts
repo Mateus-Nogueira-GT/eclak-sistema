@@ -14,16 +14,18 @@ import {
   MSG_NAO_CALCULA,
   MSG_SEM_ANTECIPACAO,
   MSG_SEM_FORNECEDOR,
+  MSG_VALOR_MENOR_TAXA,
   precoCalculado,
   custosDoSnapshot,
   resultadoDaVersao,
   type ResultadoVersao,
   type Snapshot,
 } from "@/domain/aprovacoes";
+import type { TipoVersao } from "@/domain/negociacao";
 import { veCamadaEstrategica } from "@/domain/perfis";
 import type { FormaPagamento, Rateio } from "@/domain/precificacao";
 import type { Regras } from "@/domain/regras";
-import { MSG_VIAGEM_VENDIDA } from "@/domain/venda-entrada";
+import { motivoNegociacaoSchema, MSG_VIAGEM_VENDIDA } from "@/domain/venda-entrada";
 import { diasDaViagem } from "@/domain/viagens";
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
@@ -46,7 +48,22 @@ export type EnvioEntrada = {
   forma: FormaPagamento;
   /** "O que mudou" desde a versão anterior. */
   alteracao: string;
+  /** Padrão: `revisao_interna` (N6). */
+  tipo?: TipoVersao;
+  /** Obrigatório na negociação (de 10 a 1.000 caracteres); ignorado na revisão interna. */
+  motivo?: string | null;
+  /**
+   * Só na negociação: preço ao cliente acordado, em reais ("71.273,78"); o pacote é ele menos a taxa de serviço.
+   * Vazio = preço da fórmula na forma.
+   */
+  valorNegociado?: string | null;
 };
+
+/**
+ * Resposta do envio, igual para todos os perfis: nada de margem, preço ou limite (consultor e operacional nunca
+ * recebem esses dados). `situacao`: "aprovada" (sem o Diretor, dentro da margem mínima) ou "diretor".
+ */
+export type ResultadoEnvio = { ok: true; id: string; numero: number; situacao: "aprovada" | "diretor" };
 
 export type AjusteEntrada = {
   /** Reais em formato brasileiro. */
@@ -143,18 +160,24 @@ function revalidar(viagemId: string) {
 /**
  * Envia o orçamento para o Diretor: nova versão (`numero` = última + 1) `aguardando`, com o snapshot do que foi
  * precificado (pior custo e escolhida de cada item), as regras vigentes e o rateio vigente. Qualquer perfil.
+ * Tipo (N6): na revisão interna só a camada estratégica informa o preço; na negociação com o cliente o motivo é
+ * obrigatório e o preço sai só do valor negociado (menos a taxa de serviço) ou da fórmula.
  */
-export async function enviarParaAprovacao(
-  viagemId: string,
-  dados: EnvioEntrada,
-): Promise<{ ok: true; id: string; numero: number } | Falha> {
+export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada): Promise<ResultadoEnvio | Falha> {
   return comPerfil([], async (usuario) => {
     if (!ehUuid(viagemId)) return ORCAMENTO_NAO_ENCONTRADO;
     const vig = await regrasVigentes();
     const regras = vig.valores;
     const p = envioSchema(regras.parcelamentoMaximo).safeParse(dados);
     if (!p.success) return falhaDeValidacao(p.error);
-    const { forma, alteracao } = p.data;
+    const { forma, alteracao, tipo } = p.data;
+    const negociacao = tipo === "negociacao_cliente";
+    let motivo: string | null = null;
+    if (negociacao) {
+      const m = motivoNegociacaoSchema.safeParse(p.data.motivo ?? "");
+      if (!m.success) return { ok: false, erro: m.error.issues[0].message, campos: { motivo: m.error.issues[0].message } };
+      motivo = m.data;
+    }
 
     let r: { id: string; numero: number } | Falha;
     try {
@@ -163,6 +186,14 @@ export async function enviarParaAprovacao(
         if (!v) return ORCAMENTO_NAO_ENCONTRADO;
         if (v.status === "aguardando_aprovacao") return AGUARDANDO;
         if (v.status === "vendida") return VENDIDA;
+        const dias = diasDaViagem(v.inicio, v.fim);
+        // Valor negociado: o pacote é o valor menos a taxa de serviço (a mesma de `resultadoDaVersao`). Recusa antes
+        // de qualquer escrita; igual à taxa dá pacote 0, aceito (N7).
+        let precoNegociado: bigint | null = null;
+        if (negociacao && p.data.valorNegociado !== null) {
+          precoNegociado = p.data.valorNegociado - BigInt(dias) * BigInt(regras.taxaServicoPorDia);
+          if (precoNegociado < 0n) return { ok: false, erro: MSG_VALOR_MENOR_TAXA, campos: { valorNegociado: MSG_VALOR_MENOR_TAXA } };
+        }
         const agora = new Date();
         // A taxa de roteiro acompanha os Parâmetros vigentes antes do snapshot (mudou desde a última edição?).
         // Daqui em diante, recusa desfaz a transação (Desfazer): envio que falha não muda nada.
@@ -179,10 +210,10 @@ export async function enviarParaAprovacao(
           .where(eq(viagemPassageiros.viagemId, viagemId))
           .orderBy(asc(pessoas.ordem), asc(pessoas.nome));
         const snapshot: Snapshot = { destino: v.destino, inicio: v.inicio, fim: v.fim, passageiros, itens };
-        const dias = diasDaViagem(v.inicio, v.fim);
         const rateio = regras.rateio.metodo;
-        // Só perfis com camada estratégica podem informar um preço diferente da fórmula; os demais sempre usam o calculado.
-        const precoInformado = veCamadaEstrategica(usuario.perfil) ? p.data.preco : null;
+        // Revisão interna: só perfis com camada estratégica podem informar um preço diferente da fórmula; os demais
+        // sempre usam o calculado. Negociação: só o valor negociado (o `preco` estratégico é ignorado, N6).
+        const precoInformado = negociacao ? precoNegociado : veCamadaEstrategica(usuario.perfil) ? p.data.preco : null;
         const preco = precoInformado ?? precoCalculado(custosDoSnapshot(snapshot).custo, forma, regras);
         if (preco === null) throw new Desfazer(NAO_CALCULA);
         let resultado: ResultadoVersao;
@@ -206,6 +237,8 @@ export async function enviarParaAprovacao(
             rateio,
             resultado,
             alteracao,
+            tipo,
+            motivo,
             enviadoPor: usuario.id,
             enviadoEm: agora,
           })
@@ -228,7 +261,8 @@ export async function enviarParaAprovacao(
     }
     if (ehFalha(r)) return r;
     revalidar(viagemId);
-    return { ok: true, ...r };
+    // Só os quatro campos, montados à mão: nada da linha da versão sai para o cliente (Review Focus 3).
+    return { ok: true, id: r.id, numero: r.numero, situacao: "diretor" };
   });
 }
 
@@ -383,6 +417,10 @@ export async function aprovarComAjuste(
             rateio,
             resultado,
             alteracao: "Ajuste do Diretor",
+            // A nova herda da ajustada o tipo, o motivo e a venda (spec §6.1).
+            tipo: ver.tipo,
+            motivo: ver.motivo,
+            vendaId: ver.vendaId,
             enviadoPor: usuario.id,
             enviadoEm: agora,
             decididoPor: usuario.id,

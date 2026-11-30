@@ -23,7 +23,7 @@ import { salvarRegras } from "@/server/actions/regras";
 import { regrasVigentes } from "@/server/queries/regras";
 import { aprovar, devolver, enviarParaAprovacao } from "@/server/actions/aprovacoes";
 import { alterarOrcamento, criarOrcamento, escolherCotacao, salvarCotacao, salvarItem, type ItemEntrada } from "@/server/actions/viagens";
-import { fecharVenda, pedirNovaForma, registrarAjustesCliente, type FechamentoEntrada } from "@/server/actions/vendas";
+import { fecharVenda, pedirNovaForma, registrarNegociacao, type FechamentoEntrada } from "@/server/actions/vendas";
 import { obterCliente } from "@/server/queries/clientes";
 import { obterPrecificacao } from "@/server/queries/viagens";
 import { listarPropostas } from "@/server/queries/vendas";
@@ -388,7 +388,7 @@ describe("viagem vendida não muda", () => {
     ).toEqual(VENDIDA);
     expect(await comSessao(u.id, () => enviarParaAprovacao(viagemId, { forma: BOLETO4, alteracao: "" }))).toEqual(VENDIDA);
     expect(await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "pix", parcelas: 1 } }))).toEqual(VENDIDA);
-    expect(await comSessao(u.id, () => registrarAjustesCliente(viagemId, "Trocar hotel"))).toEqual(VENDIDA);
+    expect(await comSessao(u.id, () => registrarNegociacao(viagemId, "Trocar hotel"))).toEqual(VENDIDA);
     const depois = await viagem(viagemId);
     expect(depois).toMatchObject({ status: "vendida", destino: "Itália", atualizadoEm: antes.atualizadoEm });
     expect(await versoesDa(viagemId)).toHaveLength(1);
@@ -484,14 +484,22 @@ describe("pedirNovaForma", () => {
   });
 });
 
-describe("registrarAjustesCliente", () => {
+describe("registrarNegociacao", () => {
   beforeEach(limparBanco);
 
-  it("volta a em_edicao com a nota do cliente; nota obrigatória; precificação mostra a nota", async () => {
+  const MSG_MOTIVO_NEG = "Escreva o motivo da negociação (de 10 a 1.000 caracteres)";
+
+  it("volta a em_edicao com o motivo; motivo de 10 a 1.000 caracteres; precificação mostra o motivo", async () => {
     const { u, viagemId, versaoId } = await aprovada();
-    expect(await comSessao(u.id, () => registrarAjustesCliente(viagemId, "  "))).toMatchObject({ ok: false, erro: "Escreva o pedido do cliente" });
+    for (const motivo of ["  ", "123456789", "x".repeat(1001)]) {
+      expect(await comSessao(u.id, () => registrarNegociacao(viagemId, motivo))).toEqual({
+        ok: false,
+        erro: MSG_MOTIVO_NEG,
+        campos: { motivo: MSG_MOTIVO_NEG },
+      });
+    }
     expect((await viagem(viagemId)).status).toBe("aprovado");
-    const r = await comSessao(u.id, () => registrarAjustesCliente(viagemId, " Trocar duas noites do cruzeiro por hotel em Luxor "));
+    const r = await comSessao(u.id, () => registrarNegociacao(viagemId, " Trocar duas noites do cruzeiro por hotel em Luxor "));
     expect(r).toEqual({ ok: true });
     expect(await viagem(viagemId)).toMatchObject({
       status: "em_edicao",
@@ -507,7 +515,7 @@ describe("registrarAjustesCliente", () => {
     const ficha = await comSessao(u.id, () => obterPrecificacao(viagemId));
     expect(ficha).toMatchObject({ internacional: true, notaCliente: "Trocar duas noites do cruzeiro por hotel em Luxor" });
     // não aprovado: recusado
-    expect(await comSessao(u.id, () => registrarAjustesCliente(viagemId, "Outro pedido"))).toEqual({
+    expect(await comSessao(u.id, () => registrarNegociacao(viagemId, "Outro pedido"))).toEqual({
       ok: false,
       erro: "O orçamento mudou depois da aprovação. Envie a nova versão para o Diretor.",
     });
@@ -519,6 +527,15 @@ describe("registrarAjustesCliente", () => {
       antes: { status: "em_edicao", notaCliente: "Trocar duas noites do cruzeiro por hotel em Luxor" },
       depois: { status: "aguardando_aprovacao", notaCliente: null },
     });
+  });
+
+  it("C4: operacional, financeiros e Diretor também registram a negociação", async () => {
+    for (const perfil of ["operacional", "fin_operacional", "fin_estrategico", "diretor"] as const) {
+      const { viagemId } = await aprovada();
+      const quem = await criarUsuarioTeste(perfil);
+      expect([perfil, await comSessao(quem.id, () => registrarNegociacao(viagemId, "Cliente quer trocar o hotel"))]).toEqual([perfil, { ok: true }]);
+      expect(await viagem(viagemId)).toMatchObject({ status: "em_edicao", notaCliente: "Cliente quer trocar o hotel" });
+    }
   });
 });
 
@@ -554,7 +571,7 @@ describe("listarPropostas", () => {
     const fora = (await db.select().from(viagens)).map((v) => v.id).find((id) => ![a.viagemId, b.viagemId, c.viagemId].includes(id))!;
     await item(a.u.id, fora, { servico: "Vaticano" });
     expect((await comSessao(b.u.id, () => fecharVenda(b.viagemId, { ...fechamento, forma: { tipo: "pix", parcelas: 1 } }))).ok).toBe(true);
-    expect((await comSessao(c.u.id, () => registrarAjustesCliente(c.viagemId, "Trocar hotel"))).ok).toBe(true);
+    expect((await comSessao(c.u.id, () => registrarNegociacao(c.viagemId, "Trocar hotel"))).ok).toBe(true);
 
     await db.update(versoesPrecificacao).set({ forma: { ...BOLETO4, custoLegado: "privado" } }).where(eq(versoesPrecificacao.id, a.versaoId));
     const fin = await criarUsuarioTeste("fin_operacional");
