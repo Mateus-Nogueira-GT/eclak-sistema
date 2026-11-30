@@ -34,7 +34,15 @@ export function custosDaCotacao(item: ItemFicha, c: CotacaoFicha): { liquido: bi
 }
 
 /** Fornecedor da cotação; sem fornecedor aparece em `ouro`, como pendência. */
-export function NomeFornecedor({ nome }: { nome?: string | null }) {
+export function NomeFornecedor({ nome, excluido }: { nome?: string | null; excluido?: boolean }) {
+  if (nome && excluido) {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-texto">
+        <span aria-hidden className="inline-block h-2 w-2 rounded-full bg-ouro" />
+        {nome} (excluído do cadastro)
+      </span>
+    );
+  }
   if (nome) return <>{nome}</>;
   return (
     <span className="inline-flex items-center gap-1.5 text-texto">
@@ -331,7 +339,7 @@ function Cotacoes({
             const custos = est ? custosDaCotacao(item, c) : null;
             return (
               <tr key={c.id} className="border-t border-linha/70">
-                <td className={td}><NomeFornecedor nome={c.fornecedor?.nome} /></td>
+                <td className={td}><NomeFornecedor nome={c.fornecedor?.nome} excluido={c.fornecedor?.excluido} /></td>
                 <td className={`${td} num text-right`}>
                   {formatarMoeda(c.valorOriginal, c.moeda)}
                   {c.moeda !== "BRL" && c.cambioAplicado && (

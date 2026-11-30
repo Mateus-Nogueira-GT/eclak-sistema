@@ -755,12 +755,12 @@ describe("obterViagemVendida", () => {
     expect(d.real).toEqual(e.real);
   });
 
-  it("cartão direto cancelado mantém a escolha do fornecedor na conferência", async () => {
+  it("cartão direto cancelado: a conferência não pede o fornecedor do cartão (mesma regra da action)", async () => {
     const x = await vendida({ aCompletar: true, cartao: "hotel" });
     expect(await comSessao(x.fin.id, () => cancelarParcela(x.parcelas[0].id, "Pedido do cliente"))).toEqual({ ok: true });
     const f = (await ficha(x.fin.id, x.viagemId))!;
     expect(f.cartaoFornecedor).toBeNull();
-    expect(f.venda.cartaoDireto).toMatchObject({ fornecedorId: null, opcoes: expect.arrayContaining([{ id: x.hotel.fornecedorId, nome: "Palazzo Hotels" }]) });
+    expect(f.venda.cartaoDireto).toBeNull();
     expect(f.venda).toMatchObject({ faturaNome: null, faturaDocumento: null, conferidaEm: null, conferidaPor: null, faturaEmitida: false });
     const lista = await comSessao(x.fin.id, () => listarOrcamentos());
     expect(lista[0].vendaACompletar).toBe(true);

@@ -154,6 +154,8 @@ export function SeletorComBusca(p: {
           id={idLista}
           role="listbox"
           onMouseDown={(e) => e.preventDefault()}
+          // Dentro de um <label> (Campo), o clique numa opção seria repassado ao input e reabriria a lista.
+          onClick={(e) => e.preventDefault()}
           className="absolute z-20 mt-1 max-h-72 w-full min-w-[260px] overflow-auto rounded-[5px] border border-linha bg-white py-1 shadow-lg"
         >
           {linhas.length === 0 && <li className="px-3 py-2 text-[13.5px] text-cinza">Nada encontrado</li>}

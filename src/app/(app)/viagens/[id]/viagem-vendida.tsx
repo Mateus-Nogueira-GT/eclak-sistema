@@ -336,7 +336,9 @@ function FormConferencia({ v }: { v: ViagemVendida }) {
                 <input className={`${inputCls} ${marca(acao, "parcelas")}`} type="date" required min={venda.aceiteEm} value={datas[p.id] ?? p.vencimento}
                   onChange={(e) => setDatas({ ...datas, [p.id]: e.target.value })} />
               </Campo>
-            ) : <p>{dataBr(p.vencimento)} · {p.status === "recebida" ? "Recebida" : "Cancelada"}</p>}
+            ) : p.status === "recebida" ? (
+              <p>Recebida em {dataBr(p.recebidaEm ?? p.vencimento)}: o vencimento na fatura passa a ser essa data</p>
+            ) : <p>{dataBr(p.vencimento)} · Cancelada</p>}
           </div>
         ))}
         <div className="grid gap-4 sm:grid-cols-2">

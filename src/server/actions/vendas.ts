@@ -260,7 +260,11 @@ export async function completarVenda(vendaId: string, dados: CompletarVendaEntra
       const recusa = await validarFornecedorCartaoNa(tx, venda.viagemId, parcelasCartao, venda.fornecedorCartaoId, e.fornecedorCartaoId);
       if (recusa) return recusa;
     }
-    for (const { parcela, vencimento } of ajustes) {
+    // Parcela recebida antes da conferência: o vencimento provisório (aceite + 7) não pode ir para a fatura;
+    // passa a ser a data em que foi recebida.
+    const recebidas = parcelas.flatMap((p) =>
+      p.status === "recebida" && p.recebidaEm ? [{ parcela: p, vencimento: p.recebidaEm }] : []);
+    for (const { parcela, vencimento } of [...recebidas, ...ajustes]) {
       if (vencimento === parcela.vencimento) continue;
       await tx.update(parcelasReceber).set({ vencimento }).where(eq(parcelasReceber.id, parcela.id));
       await auditarAlteracao(tx, usuario.id, "parcelas_receber", parcela, { vencimento });
@@ -269,7 +273,7 @@ export async function completarVenda(vendaId: string, dados: CompletarVendaEntra
       faturaNome: e.faturaNome,
       faturaDocumento: e.faturaDocumento,
       ...(cartaoDireto && e.fornecedorCartaoId ? { fornecedorCartaoId: e.fornecedorCartaoId } : {}),
-      primeiroVencimento: ajustes[0]?.vencimento ?? venda.primeiroVencimento,
+      primeiroVencimento: ajustes[0]?.vencimento ?? recebidas[0]?.vencimento ?? venda.primeiroVencimento,
       conferidaEm: new Date(),
       conferidaPor: usuario.id,
     };
