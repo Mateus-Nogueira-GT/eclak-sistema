@@ -1,15 +1,22 @@
 /** Negociação: regras puras (sem banco). */
 
 import { piorCotacao, type CotacaoSnapshot, type ItemSnapshot, type Snapshot } from "./aprovacoes";
+import type { Moeda } from "./cambio";
 import type { FormaPagamento } from "./precificacao";
 import {
   DIAS_VENCIMENTO_PROVISORIO,
   alocarTaxasPrevistas,
+  contasDoSnapshot,
   cronogramaRecebimento,
   meioDaForma,
   somarDias,
   somarMeses,
+  type ComissaoTipo,
+  type ContaGerada,
   type MeioRecebimento,
+  type StatusComissao,
+  type StatusConta,
+  type StatusPagamento,
   type StatusParcela,
 } from "./venda";
 
@@ -226,4 +233,242 @@ export function replanejarParcelas(e: {
   });
 
   return { mudou: true, alterar, apagar: sobram.map((p) => p.id), criar, provisorias: criar.map((c) => c.numero) };
+}
+
+// ---------------------------------------------------------------------------
+// Contas a pagar, pagamentos e comissões (spec §6.5.3, tabela §6.6)
+// ---------------------------------------------------------------------------
+
+export type PagamentoEstado = {
+  id: string;
+  numero: number;
+  status: StatusPagamento;
+  valorOriginal: bigint;
+  valorBrlPrevisto: bigint;
+  valorBrlPago: bigint | null;
+  faturaCartaoId: string | null;
+  repasseParcelaId: string | null;
+  temAnexo: boolean;
+};
+
+export type ComissaoEstado = { id: string; status: StatusComissao; valorPrevisto: bigint };
+
+export type ContaEstado = {
+  id: string;
+  itemId: string;
+  fornecedorId: string | null;
+  fornecedor: string | null;
+  descricao: string;
+  moeda: Moeda;
+  status: StatusConta;
+  previstoBrl: bigint;
+  previstoVendaBrl: bigint;
+  comissaoTipo: ComissaoTipo;
+  comissaoTipoVenda: ComissaoTipo;
+  retiradaVersaoId: string | null;
+  pagamentos: PagamentoEstado[];
+  comissao: ComissaoEstado | null;
+  temReembolso: boolean;
+  /** A fatura do cartão do ciclo de hoje (onde cairia um complemento) já foi paga. */
+  cicloDeHojePago: boolean;
+};
+
+/**
+ * Equivalente puro de `contaBase` (`actions/financeiro-viagem.ts`): a conta do item como nasceria no snapshot com o
+ * tipo de comissão `tipo`. A modalidade vem do tipo e é chaveada no fornecedor **da conta** (sem fornecedor, `{}`:
+ * sempre `descontada`). Item ausente → `null` (`contaBase` lança `NAO_CALCULA`); um erro de cálculo de
+ * `contasDoSnapshot` sobe como está.
+ */
+export function contaNoTipo(
+  snapshot: Snapshot,
+  conta: { itemId: string; fornecedorId: string | null },
+  tipo: ComissaoTipo,
+  fim: string,
+): ContaGerada | null {
+  const modalidade: Record<string, "net" | "comissionado"> = conta.fornecedorId
+    ? { [conta.fornecedorId]: tipo === "a_receber" ? "comissionado" : "net" }
+    : {};
+  return contasDoSnapshot(snapshot, modalidade, fim).find((c) => c.itemId === conta.itemId) ?? null;
+}
+
+/**
+ * Dinheiro comprometido: pagamento pago, pagamento em fatura do cartão (a compra já aconteceu), pagamento quitado
+ * por repasse, comissão recebida ou "não será recebida", ou reembolso ligado.
+ */
+export function comprometida(c: ContaEstado): boolean {
+  return (
+    c.pagamentos.some((p) => p.status === "pago" || p.faturaCartaoId !== null || p.repasseParcelaId !== null) ||
+    c.comissao?.status === "recebida" ||
+    c.comissao?.status === "nao_recebida" ||
+    c.temReembolso
+  );
+}
+
+export type Classe = "igual" | "valores" | "troca" | "sai" | "entra";
+
+/** Compara a conta do item na versão da venda (`antes`) e na nova (`depois`). */
+export function classificarConta(antes: ContaGerada | null, depois: ContaGerada | null): Classe {
+  if (!antes && !depois) throw new Error("Item sem conta nas duas versões");
+  if (!depois) return "sai";
+  if (!antes) return "entra";
+  if (antes.fornecedorId !== depois.fornecedorId || antes.moeda !== depois.moeda) return "troca";
+  const igual =
+    antes.cotacaoId === depois.cotacaoId &&
+    antes.valorOriginal === depois.valorOriginal &&
+    antes.cambioAplicado === depois.cambioAplicado &&
+    antes.comissaoPct === depois.comissaoPct &&
+    antes.descontoAVistaPct === depois.descontoAVistaPct &&
+    antes.valorBrl === depois.valorBrl &&
+    antes.descricao === depois.descricao;
+  return igual ? "igual" : "valores";
+}
+
+export type PlanoConta =
+  | { acao: "manter"; contaId: string }
+  | {
+      acao: "ajustar";
+      contaId: string;
+      campos: { cotacaoId: string; valorOriginal: bigint; cambioAplicado: string | null; comissaoPct: string; descontoAVistaPct: string | null; descricao: string };
+      previstoVendaBrl: bigint;
+      previstoBrl: bigint;
+      /** Já pago acima do novo previsto (pendência "pago acima do novo valor"). */
+      pagoAcima: bigint;
+      comissaoPlano: { baseBrl: bigint; pct: string; valorPrevisto: bigint } | null;
+    }
+  | { acao: "cancelar"; contaId: string; cancelarComissaoId: string | null }
+  | {
+      acao: "retirar";
+      contaId: string;
+      apagarPagamentos: string[];
+      previstoBrl: bigint;
+      status: "a_pagar" | "paga";
+      pago: bigint;
+      cancelarComissaoId: string | null;
+      zerarComissaoId: string | null;
+      /** Alguma linha que fica está numa fatura do cartão (pendência "peça o estorno no cartão"). */
+      noCartao: boolean;
+    }
+  | { acao: "criar"; gerada: ContaGerada };
+
+export type RecusaContas = { codigo: "R5"; fornecedor: string } | { codigo: "R7"; fornecedor: string };
+
+const vigente = (c: ContaEstado): boolean => c.status !== "cancelada" && c.retiradaVersaoId === null;
+const rotuloConta = (c: ContaEstado): string => c.fornecedor ?? c.descricao;
+const pagoDe = (c: ContaEstado): bigint => somaBig(c.pagamentos.filter((p) => p.status === "pago").map((p) => p.valorBrlPago ?? 0n));
+const maxBig = (a: bigint, b: bigint): bigint => (a > b ? a : b);
+const minBig = (a: bigint, b: bigint): bigint => (a < b ? a : b);
+
+function noTipo(s: Snapshot, c: ContaEstado, tipo: ComissaoTipo, fim: string): ContaGerada {
+  const g = contaNoTipo(s, c, tipo, fim);
+  if (!g) throw new Error(`Conta sem item no snapshot: ${c.itemId}`);
+  return g;
+}
+
+/** Conta que continua com valores mudados: campos novos, previsto com a diferença do financeiro, plano da comissão. */
+function ajustar(c: ContaEstado, depois: ContaGerada, e: { antes: Snapshot; depois: Snapshot; fim: string }): PlanoConta | RecusaContas {
+  const antigo = noTipo(e.antes, c, c.comissaoTipo, e.fim).previstoBrl;
+  const novo = noTipo(e.depois, c, c.comissaoTipo, e.fim).previstoBrl;
+  const alvo = novo + (c.previstoBrl - antigo);
+  const pago = pagoDe(c);
+  const previstoBrl = maxBig(pago, alvo);
+  const pagoAcima = maxBig(0n, pago - alvo);
+
+  // O complemento de `atualizarPrevisto`: sem linha em aberto, o aumento acima do já pago vira linha nova; no cartão,
+  // ela cairia na fatura do ciclo de hoje (R7 se já paga).
+  const complemento = c.pagamentos.some((p) => p.status !== "pago") ? 0n : minBig(previstoBrl - c.previstoBrl, previstoBrl - pago);
+  if (complemento > 0n && c.cicloDeHojePago) return { codigo: "R7", fornecedor: rotuloConta(c) };
+
+  let comissaoPlano: { baseBrl: bigint; pct: string; valorPrevisto: bigint } | null = null;
+  if (c.comissao && c.comissao.status !== "cancelada") {
+    // Como a ponte lê a comissão na venda (`naVenda(c, "a_receber")`); sem comissão no snapshot novo, o plano é zero.
+    const g = noTipo(e.depois, c, "a_receber", e.fim);
+    comissaoPlano = { baseBrl: g.valorBrl, pct: g.comissaoPct, valorPrevisto: g.comissao?.valor ?? 0n };
+  }
+
+  return {
+    acao: "ajustar",
+    contaId: c.id,
+    campos: {
+      cotacaoId: depois.cotacaoId,
+      valorOriginal: depois.valorOriginal,
+      cambioAplicado: depois.cambioAplicado,
+      comissaoPct: depois.comissaoPct,
+      descontoAVistaPct: depois.descontoAVistaPct,
+      descricao: depois.descricao,
+    },
+    previstoVendaBrl: noTipo(e.depois, c, c.comissaoTipoVenda, e.fim).previstoBrl,
+    previstoBrl,
+    pagoAcima,
+    comissaoPlano,
+  };
+}
+
+/** Conta que sai (item fora ou fornecedor/moeda trocados): cancelada sem dinheiro comprometido, senão retirada. */
+function tirar(c: ContaEstado): PlanoConta | RecusaContas {
+  const prevista = c.comissao?.status === "prevista" ? c.comissao.id : null;
+  if (!comprometida(c)) return { acao: "cancelar", contaId: c.id, cancelarComissaoId: prevista };
+
+  const apagar = c.pagamentos.filter((p) => p.status === "a_pagar" && p.faturaCartaoId === null);
+  if (apagar.some((p) => p.temAnexo)) return { codigo: "R5", fornecedor: rotuloConta(c) };
+  const apagadas = new Set(apagar.map((p) => p.id));
+  const ficam = c.pagamentos.filter((p) => !apagadas.has(p.id));
+  const pago = pagoDe(c);
+  const baixada = c.comissao && (c.comissao.status === "recebida" || c.comissao.status === "nao_recebida") ? c.comissao.id : null;
+  return {
+    acao: "retirar",
+    contaId: c.id,
+    apagarPagamentos: apagar.map((p) => p.id),
+    previstoBrl: pago + somaBig(ficam.filter((p) => p.status !== "pago").map((p) => p.valorBrlPrevisto)),
+    // `acertarStatusConta`: paga com todas as linhas que ficam pagas (nenhuma linha conta como todas pagas).
+    status: ficam.every((p) => p.status === "pago") ? "paga" : "a_pagar",
+    pago,
+    cancelarComissaoId: prevista,
+    zerarComissaoId: baixada,
+    noCartao: ficam.some((p) => p.faturaCartaoId !== null),
+  };
+}
+
+/**
+ * Plano das contas a pagar quando a V2 é aplicada à venda. Só contas vigentes entram (N11): não canceladas e não
+ * retiradas; a retirada nunca volta, e o item dela que reaparece ganha conta nova (`criar`). Ordem: as contas
+ * vigentes na ordem recebida (a troca dá `[retirar|cancelar, criar]`), depois os itens novos na ordem do snapshot.
+ * Linha paga nunca muda. Devolve a primeira recusa (R5, R7) sem plano parcial.
+ */
+export function planejarContas(e: {
+  contas: ContaEstado[];
+  antes: Snapshot;
+  depois: Snapshot;
+  modalidades: Record<string, "net" | "comissionado">;
+  fim: string;
+}): PlanoConta[] | RecusaContas {
+  const antes = new Map(contasDoSnapshot(e.antes, e.modalidades, e.fim).map((g) => [g.itemId, g]));
+  const depois = contasDoSnapshot(e.depois, e.modalidades, e.fim);
+  const depoisPorItem = new Map(depois.map((g) => [g.itemId, g]));
+  const plano: PlanoConta[] = [];
+  const continuam = new Set<string>();
+
+  for (const c of e.contas.filter(vigente)) {
+    const a = antes.get(c.itemId);
+    if (!a) throw new Error(`Conta sem item na versão da venda: ${c.itemId}`);
+    const d = depoisPorItem.get(c.itemId) ?? null;
+    const classe = classificarConta(a, d);
+    if (classe === "igual" || classe === "valores") continuam.add(c.itemId);
+    if (classe === "igual") {
+      plano.push({ acao: "manter", contaId: c.id });
+    } else if (classe === "valores") {
+      const r = ajustar(c, d!, { antes: e.antes, depois: e.depois, fim: e.fim });
+      if ("codigo" in r) return r;
+      plano.push(r);
+    } else {
+      const r = tirar(c);
+      if ("codigo" in r) return r;
+      plano.push(r);
+      if (classe === "troca") {
+        plano.push({ acao: "criar", gerada: d! });
+        continuam.add(c.itemId);
+      }
+    }
+  }
+  for (const g of depois) if (!continuam.has(g.itemId)) plano.push({ acao: "criar", gerada: g });
+  return plano;
 }

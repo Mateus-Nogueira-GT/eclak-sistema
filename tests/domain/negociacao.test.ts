@@ -1,15 +1,23 @@
 import { describe, expect, it } from "vitest";
 import {
+  classificarConta,
+  comprometida,
+  contaNoTipo,
   cotacaoIgualABase,
   dentroDaMargemMinima,
   herdarAjustes,
   mesmaForma,
   milesimos,
   nadaMudou,
+  planejarContas,
   replanejarParcelas,
+  type ContaEstado,
+  type PagamentoEstado,
   type ParcelaEstado,
+  type PlanoConta,
   type PlanoParcelas,
 } from "@/domain/negociacao";
+import { contasDoSnapshot, type ContaGerada } from "@/domain/venda";
 import type { FormaPagamento } from "@/domain/precificacao";
 import type { CotacaoSnapshot, ItemSnapshot, Snapshot } from "@/domain/aprovacoes";
 import { margemDaAprovacao } from "@/domain/precificacao";
@@ -392,5 +400,290 @@ describe("replanejarParcelas", () => {
         }
       }
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Contas a pagar na V2 (spec §6.5.3, §6.6)
+// ---------------------------------------------------------------------------
+
+describe("contas a pagar na V2", () => {
+  const FIM = "2027-01-15";
+  const MOD: Record<string, "net" | "comissionado"> = { fP: "comissionado", fN: "net", fQ: "comissionado" };
+  const hotelCot = (valorBrl: string, extra: Partial<CotacaoSnapshot> = {}) =>
+    cot("H1", valorBrl, { fornecedorId: "fP", fornecedor: "Palazzo Hotels", comissaoPct: "4.000", ...extra });
+  const hotel = (c: CotacaoSnapshot) => ({ ...item("IH", [c]), servico: "Palazzo 5 noites" });
+  const traslado = () => ({ ...item("IT", [cot("T1", "50000", { fornecedorId: "fN", fornecedor: "Transfer", comissaoPct: "0.000" })]), tipo: "Transfer" as const });
+  const ANTES = snap([hotel(hotelCot("310600")), traslado()]);
+  const DEPOIS = snap([hotel(hotelCot("280000")), traslado()]);
+  const gerada = (s: Snapshot, itemId: string, mod = MOD): ContaGerada => contasDoSnapshot(s, mod, FIM).find((g) => g.itemId === itemId)!;
+
+  const pag = (id: string, extra: Partial<PagamentoEstado> = {}): PagamentoEstado => ({
+    id,
+    numero: 1,
+    status: "a_pagar",
+    valorOriginal: 310600n,
+    valorBrlPrevisto: 310600n,
+    valorBrlPago: null,
+    faturaCartaoId: null,
+    repasseParcelaId: null,
+    temAnexo: false,
+    ...extra,
+  });
+  const contaHotel = (extra: Partial<ContaEstado> = {}): ContaEstado => ({
+    id: "cH",
+    itemId: "IH",
+    fornecedorId: "fP",
+    fornecedor: "Palazzo Hotels",
+    descricao: "Palazzo 5 noites",
+    moeda: "BRL",
+    status: "a_pagar",
+    previstoBrl: 310600n,
+    previstoVendaBrl: 310600n,
+    comissaoTipo: "a_receber",
+    comissaoTipoVenda: "a_receber",
+    retiradaVersaoId: null,
+    pagamentos: [pag("p1")],
+    comissao: { id: "k1", status: "prevista", valorPrevisto: 12424n },
+    temReembolso: false,
+    cicloDeHojePago: false,
+    ...extra,
+  });
+  const contaTraslado = (): ContaEstado => ({
+    ...contaHotel(),
+    id: "cT",
+    itemId: "IT",
+    fornecedorId: "fN",
+    fornecedor: "Transfer",
+    descricao: "Servico IT",
+    previstoBrl: 50000n,
+    previstoVendaBrl: 50000n,
+    comissaoTipo: "descontada",
+    comissaoTipoVenda: "descontada",
+    pagamentos: [pag("pT", { valorOriginal: 50000n, valorBrlPrevisto: 50000n })],
+    comissao: null,
+  });
+  const planejar = (contas: ContaEstado[], depois: Snapshot = DEPOIS, antes: Snapshot = ANTES) =>
+    planejarContas({ contas, antes, depois, modalidades: MOD, fim: FIM });
+  const doHotel = (r: PlanoConta[] | { codigo: string }) => {
+    if (!Array.isArray(r)) throw new Error(`recusa ${r.codigo}`);
+    return r.filter((x) => ("contaId" in x ? x.contaId === "cH" : x.gerada.itemId === "IH"));
+  };
+
+  it("o fixture bate com o brief (hotel 310600, comissão 12424 → 280000, 11200)", () => {
+    expect(gerada(ANTES, "IH").valorBrl).toBe(310600n);
+    expect(gerada(ANTES, "IH").comissao?.valor).toBe(12424n);
+    expect(gerada(DEPOIS, "IH").comissao?.valor).toBe(11200n);
+  });
+
+  describe("classificarConta", () => {
+    it("as mesmas gerada → igual", () => {
+      expect(classificarConta(gerada(ANTES, "IH"), gerada(ANTES, "IH"))).toBe("igual");
+    });
+    it("outro valor → valores", () => {
+      expect(classificarConta(gerada(ANTES, "IH"), gerada(DEPOIS, "IH"))).toBe("valores");
+    });
+    it("outro fornecedorId → troca", () => {
+      const d = snap([hotel(hotelCot("310600", { fornecedorId: "fQ", fornecedor: "Outro" }))]);
+      expect(classificarConta(gerada(ANTES, "IH"), gerada(d, "IH"))).toBe("troca");
+    });
+    it("moeda BRL → EUR → troca", () => {
+      const d = snap([hotel(hotelCot("310600", { moeda: "EUR", valorOriginal: "50000", cambioAplicado: "6.2120" }))]);
+      expect(classificarConta(gerada(ANTES, "IH"), gerada(d, "IH"))).toBe("troca");
+    });
+    it("depois null → sai; antes null → entra", () => {
+      expect(classificarConta(gerada(ANTES, "IH"), null)).toBe("sai");
+      expect(classificarConta(null, gerada(ANTES, "IH"))).toBe("entra");
+    });
+    it("cotação herdada com ajustadoPeloDiretor igual nas duas → igual", () => {
+      const a = snap([hotel(marcada(hotelCot("300000")))]);
+      const b = snap([hotel(marcada(hotelCot("300000")))]);
+      expect(classificarConta(gerada(a, "IH"), gerada(b, "IH"))).toBe("igual");
+    });
+    it("só a descrição muda → valores", () => {
+      const d = snap([{ ...hotel(hotelCot("310600")), servico: "Palazzo 6 noites" }]);
+      expect(classificarConta(gerada(ANTES, "IH"), gerada(d, "IH"))).toBe("valores");
+    });
+  });
+
+  describe("comprometida", () => {
+    it("nada pago, sem fatura, repasse, comissão baixada ou reembolso → não", () => {
+      expect(comprometida(contaHotel())).toBe(false);
+    });
+    it("cada um dos sinais compromete", () => {
+      expect(comprometida(contaHotel({ pagamentos: [pag("p1", { status: "pago", valorBrlPago: 1n })] }))).toBe(true);
+      expect(comprometida(contaHotel({ pagamentos: [pag("p1", { faturaCartaoId: "fat" })] }))).toBe(true);
+      expect(comprometida(contaHotel({ pagamentos: [pag("p1", { repasseParcelaId: "par" })] }))).toBe(true);
+      expect(comprometida(contaHotel({ comissao: { id: "k1", status: "recebida", valorPrevisto: 12424n } }))).toBe(true);
+      expect(comprometida(contaHotel({ comissao: { id: "k1", status: "nao_recebida", valorPrevisto: 12424n } }))).toBe(true);
+      expect(comprometida(contaHotel({ temReembolso: true }))).toBe(true);
+      expect(comprometida(contaHotel({ comissao: { id: "k1", status: "cancelada", valorPrevisto: 12424n } }))).toBe(false);
+      expect(comprometida(contaHotel({ pagamentos: [pag("p1", { temAnexo: true })] }))).toBe(false);
+    });
+  });
+
+  describe("contaNoTipo (equivalente puro de contaBase)", () => {
+    it("modalidade derivada do tipo, chaveada no fornecedor da conta", () => {
+      expect(contaNoTipo(ANTES, { itemId: "IH", fornecedorId: "fP" }, "a_receber", FIM)?.previstoBrl).toBe(310600n);
+      expect(contaNoTipo(ANTES, { itemId: "IH", fornecedorId: "fP" }, "descontada", FIM)?.previstoBrl).toBe(298176n);
+      expect(contaNoTipo(ANTES, { itemId: "IH", fornecedorId: "fP" }, "a_receber", FIM)).toEqual(
+        gerada(ANTES, "IH", { fP: "comissionado" }),
+      );
+    });
+    it("sem fornecedor → sempre descontada; item ausente → null", () => {
+      expect(contaNoTipo(ANTES, { itemId: "IH", fornecedorId: null }, "a_receber", FIM)?.comissaoTipo).toBe("descontada");
+      expect(contaNoTipo(ANTES, { itemId: "X", fornecedorId: "fP" }, "a_receber", FIM)).toBeNull();
+    });
+  });
+
+  describe("planejarContas", () => {
+    it("ajustar mantém a diferença lançada pelo financeiro (+1.000)", () => {
+      const [p] = doHotel(planejar([contaHotel({ previstoBrl: 311600n }), contaTraslado()]));
+      expect(p).toEqual({
+        acao: "ajustar",
+        contaId: "cH",
+        campos: { cotacaoId: "H1", valorOriginal: 280000n, cambioAplicado: null, comissaoPct: "4.000", descontoAVistaPct: null, descricao: "Palazzo 5 noites" },
+        previstoVendaBrl: 280000n,
+        previstoBrl: 281000n,
+        pagoAcima: 0n,
+        comissaoPlano: { baseBrl: 280000n, pct: "4.000", valorPrevisto: 11200n },
+      });
+    });
+
+    it("ajustar nunca fica abaixo do pago: pagoAcima é a diferença", () => {
+      const c = contaHotel({
+        previstoBrl: 311600n,
+        pagamentos: [pag("p1", { status: "pago", valorBrlPago: 300000n }), pag("p2", { numero: 2, valorBrlPrevisto: 11600n })],
+      });
+      const [p] = doHotel(planejar([c]));
+      expect(p).toMatchObject({ acao: "ajustar", previstoBrl: 300000n, pagoAcima: 19000n });
+    });
+
+    it("comissão recebida: o plano é rebaseado", () => {
+      const [p] = doHotel(planejar([contaHotel({ comissao: { id: "k1", status: "recebida", valorPrevisto: 12424n } })]));
+      expect(p).toMatchObject({ acao: "ajustar", comissaoPlano: { baseBrl: 280000n, pct: "4.000", valorPrevisto: 11200n } });
+    });
+
+    it("comissão cancelada ou inexistente: sem plano de comissão", () => {
+      const [a] = doHotel(planejar([contaHotel({ comissao: { id: "k1", status: "cancelada", valorPrevisto: 12424n } })]));
+      expect(a).toMatchObject({ acao: "ajustar", comissaoPlano: null });
+      const [b] = doHotel(planejar([contaHotel({ comissao: null })]));
+      expect(b).toMatchObject({ acao: "ajustar", comissaoPlano: null });
+    });
+
+    it("comissão viva e percentual negociado a zero: plano zerado, não nulo", () => {
+      const d = snap([hotel(hotelCot("280000", { comissaoPct: "0.000" })), traslado()]);
+      const [p] = doHotel(planejar([contaHotel()], d));
+      expect(p).toMatchObject({ acao: "ajustar", comissaoPlano: { baseBrl: 280000n, pct: "0.000", valorPrevisto: 0n } });
+    });
+
+    it("conta trocada para descontada depois da venda: o previsto atual usa o líquido nos dois snapshots", () => {
+      // definirComissaoTipo: 298176 (líquido) + 310600 − 310600; a comissão prevista foi cancelada.
+      const c = contaHotel({
+        comissaoTipo: "descontada",
+        previstoBrl: 298176n,
+        comissao: { id: "k1", status: "cancelada", valorPrevisto: 12424n },
+        pagamentos: [pag("p1", { valorBrlPrevisto: 298176n })],
+      });
+      const [p] = doHotel(planejar([c]));
+      expect(p).toMatchObject({ acao: "ajustar", previstoBrl: 268800n, previstoVendaBrl: 280000n, pagoAcima: 0n, comissaoPlano: null });
+    });
+
+    it("sai sem nada comprometido → cancelar, com a comissão prevista", () => {
+      const r = planejar([contaHotel(), contaTraslado()], snap([traslado()]));
+      expect(doHotel(r)).toEqual([{ acao: "cancelar", contaId: "cH", cancelarComissaoId: "k1" }]);
+    });
+
+    it("sai com uma paga e uma aberta sem fatura → retirar, apaga a aberta", () => {
+      const c = contaHotel({
+        pagamentos: [pag("p1", { status: "pago", valorBrlPrevisto: 100000n, valorBrlPago: 100000n }), pag("p2", { numero: 2, valorBrlPrevisto: 210600n })],
+      });
+      expect(doHotel(planejar([c], snap([traslado()])))).toEqual([
+        { acao: "retirar", contaId: "cH", apagarPagamentos: ["p2"], previstoBrl: 100000n, status: "paga", pago: 100000n, cancelarComissaoId: "k1", zerarComissaoId: null, noCartao: false },
+      ]);
+    });
+
+    it("sai com a aberta numa fatura do cartão → retirar, nada apagado, noCartao", () => {
+      const c = contaHotel({
+        pagamentos: [
+          pag("p1", { status: "pago", valorBrlPrevisto: 100000n, valorBrlPago: 100000n }),
+          pag("p2", { numero: 2, valorBrlPrevisto: 210600n, faturaCartaoId: "fat" }),
+        ],
+      });
+      expect(doHotel(planejar([c], snap([traslado()])))).toEqual([
+        { acao: "retirar", contaId: "cH", apagarPagamentos: [], previstoBrl: 310600n, status: "a_pagar", pago: 100000n, cancelarComissaoId: "k1", zerarComissaoId: null, noCartao: true },
+      ]);
+    });
+
+    it("sai com a comissão recebida e nada pago → retirar (comprometida), zera a comissão; sem linhas fica paga", () => {
+      const c = contaHotel({ comissao: { id: "k1", status: "recebida", valorPrevisto: 12424n } });
+      expect(doHotel(planejar([c], snap([traslado()])))).toEqual([
+        { acao: "retirar", contaId: "cH", apagarPagamentos: ["p1"], previstoBrl: 0n, status: "paga", pago: 0n, cancelarComissaoId: null, zerarComissaoId: "k1", noCartao: false },
+      ]);
+    });
+
+    it("sai com reembolso → retirar, nunca cancelar", () => {
+      const [p] = doHotel(planejar([contaHotel({ temReembolso: true })], snap([traslado()])));
+      expect(p.acao).toBe("retirar");
+    });
+
+    it("troca → [retirar|cancelar, criar], nessa ordem", () => {
+      const d = snap([hotel(hotelCot("280000", { fornecedorId: "fQ", fornecedor: "Outro Hotel" })), traslado()]);
+      const sem = doHotel(planejar([contaHotel()], d));
+      expect(sem.map((x) => x.acao)).toEqual(["cancelar", "criar"]);
+      expect(sem[1]).toEqual({ acao: "criar", gerada: gerada(d, "IH") });
+      const com = doHotel(planejar([contaHotel({ temReembolso: true })], d));
+      expect(com.map((x) => x.acao)).toEqual(["retirar", "criar"]);
+    });
+
+    it("a linha aberta a apagar com anexo → R5", () => {
+      const c = contaHotel({
+        pagamentos: [pag("p1", { status: "pago", valorBrlPago: 100000n }), pag("p2", { numero: 2, temAnexo: true })],
+      });
+      expect(planejar([c], snap([traslado()]))).toEqual({ codigo: "R5", fornecedor: "Palazzo Hotels" });
+    });
+
+    it("sai sem comprometida e com uma linha com anexo → cancelar (a linha fica)", () => {
+      const r = planejar([contaHotel({ pagamentos: [pag("p1", { temAnexo: true })] })], snap([traslado()]));
+      expect(doHotel(r)).toEqual([{ acao: "cancelar", contaId: "cH", cancelarComissaoId: "k1" }]);
+    });
+
+    it("valores sem linha em aberto, com aumento e ciclo de hoje pago → R7", () => {
+      const d = snap([hotel(hotelCot("320000")), traslado()]);
+      const c = contaHotel({
+        pagamentos: [pag("p1", { status: "pago", valorBrlPago: 310600n, faturaCartaoId: "fat" })],
+        status: "paga",
+        cicloDeHojePago: true,
+      });
+      expect(planejar([c], d)).toEqual({ codigo: "R7", fornecedor: "Palazzo Hotels" });
+      // Sem o ciclo pago, o aumento vira complemento normalmente.
+      const [p] = doHotel(planejar([{ ...c, cicloDeHojePago: false }], d));
+      expect(p).toMatchObject({ acao: "ajustar", previstoBrl: 320000n });
+      // Com linha em aberto, não há complemento.
+      const aberta = { ...c, pagamentos: [...c.pagamentos, pag("p2", { numero: 2, valorBrlPrevisto: 0n })] };
+      expect(Array.isArray(planejar([aberta], d))).toBe(true);
+      // Redução não vira complemento.
+      expect(Array.isArray(planejar([c]))).toBe(true);
+    });
+
+    it("conta retirada não entra no plano; o item que volta vira criar", () => {
+      const retirada = contaHotel({ retiradaVersaoId: "v2", status: "paga" });
+      const r = planejar([retirada, contaTraslado()]);
+      expect(doHotel(r)).toEqual([{ acao: "criar", gerada: gerada(DEPOIS, "IH") }]);
+      const cancelada = contaHotel({ status: "cancelada" });
+      expect(doHotel(planejar([cancelada, contaTraslado()]))).toEqual([{ acao: "criar", gerada: gerada(DEPOIS, "IH") }]);
+    });
+
+    it("item novo → criar com as modalidades atuais", () => {
+      const r = planejar([contaTraslado()], ANTES, snap([traslado()]));
+      expect(doHotel(r)).toEqual([{ acao: "criar", gerada: gerada(ANTES, "IH") }]);
+    });
+
+    it("só preço ou forma (snapshots iguais) → só manter", () => {
+      expect(planejar([contaHotel(), contaTraslado()], ANTES)).toEqual([
+        { acao: "manter", contaId: "cH" },
+        { acao: "manter", contaId: "cT" },
+      ]);
+    });
   });
 });
