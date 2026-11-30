@@ -79,6 +79,22 @@ describe("câmbio nas regras", () => {
     expect(normalizarRegras(REGRAS_INICIAIS)).toEqual(REGRAS_INICIAIS);
   });
 
+  it("versão antiga sem margem mínima recebe 15,000%, com ou sem cambio", () => {
+    const semMargem: Record<string, unknown> = { ...REGRAS_INICIAIS };
+    delete semMargem.margemMinimaPct;
+    expect(normalizarRegras(semMargem).margemMinimaPct).toBe("15.000");
+    const semAmbos = { ...semMargem };
+    delete semAmbos.cambio;
+    const lida = normalizarRegras(semAmbos);
+    expect(lida.margemMinimaPct).toBe("15.000");
+    expect(lida.cambio).toEqual(REGRAS_INICIAIS.cambio);
+  });
+
+  it("CAMPOS põe 'Margem mínima' logo depois de 'Margem de referência'", () => {
+    const rotulos = CAMPOS.map((x) => x.rotulo);
+    expect(rotulos[rotulos.indexOf("Margem de referência") + 1]).toBe("Margem mínima");
+  });
+
   it("histórico mostra 'Câmbio EUR: 5,8930 → 6,0000' e a data", () => {
     const depois = {
       ...REGRAS_INICIAIS,
