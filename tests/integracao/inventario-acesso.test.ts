@@ -7,7 +7,7 @@ import { and, eq } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import { db } from "@/server/db/client";
-import { lancamentos, pessoas, viagens } from "@/server/db/schema";
+import { lancamentos, negociacoes, pessoas, viagens } from "@/server/db/schema";
 import { criarRoteiro } from "@/server/actions/roteiros";
 import { criarTarefa } from "@/server/actions/tarefas";
 import {
@@ -42,7 +42,9 @@ import {
 } from "@/server/queries/operacao";
 import { obterPrecificacao, obterProposta } from "@/server/queries/viagens";
 import { registrarNegociacao } from "@/server/actions/vendas";
-import { MSG_VIAGEM_VENDIDA } from "@/domain/venda-entrada";
+import { msgNegociacaoEmAndamento } from "@/domain/venda-entrada";
+import { dataEmCuiaba } from "@/domain/clientes";
+import { desistirNegociacao } from "@/server/actions/negociacoes";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { contaBancaria, vendida, type Fixture } from "../helpers/venda";
 
@@ -152,14 +154,21 @@ describe("inventário §4: leituras comerciais da viagem vendida", () => {
 });
 
 describe("inventário (etapa 4): registrar negociação é dos cinco perfis (C4)", () => {
-  it("consultor e operacional chegam à regra da viagem vendida (não ao 'Sem permissão'), sem dado financeiro", async () => {
-    const antes = json(await db.select().from(viagens).where(eq(viagens.id, x.viagemId)));
-    for (const [perfil, uid] of [["consultor", x.u.id], ["operacional", op]] as const) {
-      const r = await comSessao(uid, () => registrarNegociacao(x.viagemId, "Cliente quer trocar o hotel"));
-      expect([perfil, r]).toEqual([perfil, { ok: false, erro: MSG_VIAGEM_VENDIDA }]);
-      semDadoFinanceiro(`${perfil}: registrarNegociacao`, r);
-    }
-    expect(json(await db.select().from(viagens).where(eq(viagens.id, x.viagemId)))).toBe(antes);
+  it("consultor abre a negociação na vendida; o operacional chega à R6 (não ao 'Sem permissão'); sem dado financeiro", async () => {
+    const r = await comSessao(x.u.id, () => registrarNegociacao(x.viagemId, "Cliente quer trocar o hotel"));
+    expect(r).toEqual({ ok: true });
+    semDadoFinanceiro("consultor: registrarNegociacao", r);
+    const [n] = await db.select().from(negociacoes).where(eq(negociacoes.viagemId, x.viagemId));
+    const r6 = await comSessao(op, () => registrarNegociacao(x.viagemId, "Cliente quer trocar o hotel"));
+    expect(r6).toEqual({ ok: false, erro: msgNegociacaoEmAndamento("Teste consultor", dataEmCuiaba(n.abertaEm)) });
+    semDadoFinanceiro("operacional: registrarNegociacao", r6);
+    // Deixa a fixture como estava (sem negociação em andamento) para os outros testes.
+    const d = await comSessao(op, () => desistirNegociacao(x.viagemId));
+    expect(d).toEqual({ ok: true });
+    semDadoFinanceiro("operacional: desistirNegociacao", d);
+    expect(await db.select({ status: viagens.status, notaCliente: viagens.notaCliente }).from(viagens).where(eq(viagens.id, x.viagemId))).toEqual([
+      { status: "vendida", notaCliente: null },
+    ]);
   });
 });
 

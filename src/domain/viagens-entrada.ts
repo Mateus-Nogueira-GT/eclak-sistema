@@ -65,6 +65,9 @@ const camposOrcamento = {
   internacional: camposViagem.internacional,
 };
 
+/** Passageiros do orçamento (pelo menos um, ids sem repetição); reaproveitado pelos passageiros da negociação (R13). */
+export const passageirosSchema = camposOrcamento.passageiros;
+
 const voltaDepoisDaIda = (v: { inicio: string; fim: string }, ctx: z.RefinementCtx) => {
   if (v.fim < v.inicio) ctx.addIssue({ code: "custom", message: MSG_VOLTA, path: ["fim"] });
 };

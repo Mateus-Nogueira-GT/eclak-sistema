@@ -4,6 +4,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import type { ResultadoVersao, Snapshot } from "@/domain/aprovacoes";
 import { MSG_SEM_ANTECIPACAO } from "@/domain/aprovacoes";
+import { MSG_DATAS_DEPOIS_DA_VENDA } from "@/domain/venda-entrada";
 import type { FormaPagamento } from "@/domain/precificacao";
 import type { Regras } from "@/domain/regras";
 import { db, sql } from "@/server/db/client";
@@ -376,7 +377,7 @@ describe("fecharVenda", () => {
 describe("viagem vendida não muda", () => {
   beforeEach(limparBanco);
 
-  it("itens, cotações, cabeçalho, envio e ajustes recusados", async () => {
+  it("itens, cotações, cabeçalho, envio e ajustes recusados (sem negociação aberta)", async () => {
     const { u, viagemId, hotel, barata, pessoas, palazzo } = await aprovada();
     const fechou = await comSessao(u.id, () => fecharVenda(viagemId, fechamento));
     expect(fechou.ok).toBe(true);
@@ -389,12 +390,15 @@ describe("viagem vendida não muda", () => {
       await comSessao(u.id, () =>
         alterarOrcamento(viagemId, { destino: "Grécia", inicio: "2027-08-14", fim: "2027-09-01", passageiros: pessoas }, antes.atualizadoEm.toISOString()),
       ),
-    ).toEqual(VENDIDA);
+    ).toEqual({ ok: false, erro: MSG_DATAS_DEPOIS_DA_VENDA });
     expect(await comSessao(u.id, () => enviarParaAprovacao(viagemId, { forma: BOLETO4, alteracao: "" }))).toEqual(VENDIDA);
     expect(await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "pix", parcelas: 1 }, motivo: MOTIVO_FORMA }))).toEqual(VENDIDA);
-    expect(await comSessao(u.id, () => registrarNegociacao(viagemId, "Trocar hotel"))).toEqual(VENDIDA);
     const depois = await viagem(viagemId);
     expect(depois).toMatchObject({ status: "vendida", destino: "Itália", atualizadoEm: antes.atualizadoEm });
+    expect(await versoesDa(viagemId)).toHaveLength(1);
+    // Etapa 4: registrar a negociação na vendida abre a negociação depois da venda; a viagem continua vendida.
+    expect(await comSessao(u.id, () => registrarNegociacao(viagemId, "Trocar hotel"))).toEqual({ ok: true });
+    expect(await viagem(viagemId)).toMatchObject({ status: "vendida", destino: "Itália", notaCliente: "Trocar hotel" });
     expect(await versoesDa(viagemId)).toHaveLength(1);
   });
 });

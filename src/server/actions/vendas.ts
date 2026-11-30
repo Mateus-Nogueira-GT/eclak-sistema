@@ -43,6 +43,7 @@ import { agendarEnvios, enfileirarCartaoDaViagem, enfileirarPastaDaViagem } from
 import { criarTarefasAutomaticas } from "@/server/operacao/tarefas-automaticas";
 import { regrasDaVersao, regrasVigentes } from "@/server/queries/regras";
 import { travarViagem } from "@/server/trava-viagem";
+import { abrirNegociacaoNa } from "@/server/vendas/negociacao";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
 //
@@ -114,6 +115,15 @@ async function travarAprovada(
 ): Promise<{ v: ViagemLinha; ver: VersaoLinha } | Falha> {
   const v = await travarViagem(tx, viagemId);
   if (!v) return ORCAMENTO_NAO_ENCONTRADO;
+  return aprovadaTravada(tx, v, vendidaFalha);
+}
+
+/** Núcleo de `travarAprovada`, com a viagem já travada. */
+async function aprovadaTravada(
+  tx: Transacao,
+  v: ViagemLinha,
+  vendidaFalha: Falha,
+): Promise<{ v: ViagemLinha; ver: VersaoLinha } | Falha> {
   if (v.status === "vendida") return vendidaFalha;
   if (v.status === "aguardando_aprovacao") return AGUARDANDO;
   if (v.status !== "aprovado" || !v.versaoAprovadaId) return v.versaoAprovadaId ? MUDOU : NAO_APROVADO;
@@ -398,9 +408,9 @@ export async function pedirNovaForma(
 // ---------------------------------------------------------------------------
 
 /**
- * Registrar negociação (spec §6.3, os cinco perfis, C4): na viagem `aprovado`, volta a `em_edicao` com
- * `notaCliente` = motivo (a versão aprovada fica). Na `vendida` a negociação depois da venda ainda não existe
- * (`abrirNegociacao`): recusa com `MSG_VIAGEM_VENDIDA`.
+ * Registrar negociação (os cinco perfis, C4). Antes da venda (spec §6.3): na viagem `aprovado`, volta a `em_edicao`
+ * com `notaCliente` = motivo (a versão aprovada fica). Na `vendida` (§6.4): abre a negociação depois da venda
+ * (`abrirNegociacaoNa`: R1, R2, R6, foto e `notaCliente`); a viagem continua `vendida`.
  */
 export async function registrarNegociacao(viagemId: string, motivo: string): Promise<{ ok: true } | Falha> {
   return comPerfil([...PERFIS_VENDA], async (usuario) => {
@@ -411,7 +421,13 @@ export async function registrarNegociacao(viagemId: string, motivo: string): Pro
     let r: Falha | null;
     try {
       r = await db.transaction(async (tx) => {
-        const t = await travarAprovada(tx, viagemId, VENDIDA);
+        const v = await travarViagem(tx, viagemId);
+        if (!v) return ORCAMENTO_NAO_ENCONTRADO;
+        if (v.status === "vendida") {
+          const a = await abrirNegociacaoNa(tx, usuario.id, v, p.data);
+          return ehFalha(a) ? a : null;
+        }
+        const t = await aprovadaTravada(tx, v, VENDIDA);
         if (ehFalha(t)) return t;
         await mudarViagem(tx, usuario.id, t.v, { status: "em_edicao", notaCliente: p.data }, new Date());
         return null;

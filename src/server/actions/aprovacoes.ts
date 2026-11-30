@@ -1,41 +1,33 @@
 "use server";
 
-import { asc, eq, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import {
   ajustarSnapshot,
   ajusteSchema,
   envioSchema,
-  itensComCotacaoSemFornecedor,
-  itensDoSnapshot,
   motivoSchema,
   MOTIVO_SUBSTITUIDA,
   MSG_JA_DECIDIDO,
   MSG_NAO_CALCULA,
   MSG_SEM_ANTECIPACAO,
-  MSG_SEM_FORNECEDOR,
-  MSG_VALOR_MENOR_TAXA,
-  precoCalculado,
-  custosDoSnapshot,
   resultadoDaVersao,
   type ResultadoVersao,
   type Snapshot,
 } from "@/domain/aprovacoes";
-import { dentroDaMargemMinima, herdarAjustes, type TipoVersao } from "@/domain/negociacao";
+import { dentroDaMargemMinima, type TipoVersao } from "@/domain/negociacao";
 import { veCamadaEstrategica } from "@/domain/perfis";
 import type { FormaPagamento, Rateio } from "@/domain/precificacao";
 import type { Regras } from "@/domain/regras";
 import { motivoNegociacaoSchema, MSG_VIAGEM_VENDIDA } from "@/domain/venda-entrada";
-import { diasDaViagem } from "@/domain/viagens";
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { db, type Transacao } from "@/server/db/client";
-import { pessoas, versoesPrecificacao, viagemPassageiros, viagens } from "@/server/db/schema";
+import { versoesPrecificacao, viagens } from "@/server/db/schema";
 import { regrasDaVersao, regrasVigentes } from "@/server/queries/regras";
-import { sincronizarTaxaRoteiro } from "@/server/taxa-roteiro";
 import { travarViagem } from "@/server/trava-viagem";
-import { lerItens } from "@/server/viagens/itens";
-import { substituidasNa, versaoVigenteNa } from "@/server/viagens/versoes";
+import { montarVersaoNa } from "@/server/vendas/montar-versao";
+import { versaoVigenteNa } from "@/server/viagens/versoes";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
 //
@@ -172,9 +164,7 @@ function revalidar(viagemId: string) {
 export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada): Promise<ResultadoEnvio | Falha> {
   return comPerfil([], async (usuario) => {
     if (!ehUuid(viagemId)) return ORCAMENTO_NAO_ENCONTRADO;
-    const vig = await regrasVigentes();
-    const regras = vig.valores;
-    const p = envioSchema(regras.parcelamentoMaximo).safeParse(dados);
+    const p = envioSchema((await regrasVigentes()).valores.parcelamentoMaximo).safeParse(dados);
     if (!p.success) return falhaDeValidacao(p.error);
     const { forma, alteracao, tipo } = p.data;
     const negociacao = tipo === "negociacao_cliente";
@@ -194,47 +184,21 @@ export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada)
         if (v.status === "vendida") return VENDIDA;
         // A versão vigente (a aprovada, antes da venda) só importa para a negociação: rateio, herança e automática.
         const vigente = negociacao ? await versaoVigenteNa(tx, v) : null;
-        const dias = diasDaViagem(v.inicio, v.fim);
-        // Valor negociado: o pacote é o valor menos a taxa de serviço (a mesma de `resultadoDaVersao`). Recusa antes
-        // de qualquer escrita; igual à taxa dá pacote 0, aceito (N7).
-        let precoNegociado: bigint | null = null;
-        if (negociacao && p.data.valorNegociado !== null) {
-          precoNegociado = p.data.valorNegociado - BigInt(dias) * BigInt(regras.taxaServicoPorDia);
-          if (precoNegociado < 0n) return { ok: false, erro: MSG_VALOR_MENOR_TAXA, campos: { valorNegociado: MSG_VALOR_MENOR_TAXA } };
-        }
         const agora = new Date();
-        // A taxa de roteiro acompanha os Parâmetros vigentes antes do snapshot (mudou desde a última edição?).
-        // Daqui em diante, recusa desfaz a transação (Desfazer): envio que falha não muda nada.
-        await sincronizarTaxaRoteiro(tx, viagemId, regras, usuario.id, agora);
-        const lidos = await lerItens(tx, viagemId);
-        const semFornecedor = itensComCotacaoSemFornecedor(lidos);
-        if (semFornecedor.length > 0) throw new Desfazer({ ok: false, erro: MSG_SEM_FORNECEDOR(semFornecedor) });
-        const vivos = itensDoSnapshot(lidos);
-        if ("erro" in vivos) throw new Desfazer({ ok: false, erro: vivos.erro });
-        const itens = vigente ? herdarAjustes(vigente.snapshot as Snapshot, await substituidasNa(tx, viagemId), vivos) : vivos;
-        const passageiros = await tx
-          .select({ id: pessoas.id, nome: pessoas.nome })
-          .from(viagemPassageiros)
-          .innerJoin(pessoas, eq(pessoas.id, viagemPassageiros.pessoaId))
-          .where(eq(viagemPassageiros.viagemId, viagemId))
-          .orderBy(asc(pessoas.ordem), asc(pessoas.nome));
-        const snapshot: Snapshot = { destino: v.destino, inicio: v.inicio, fim: v.fim, passageiros, itens };
-        // Negociação: o rateio da vigente (pode ser o que o Diretor escolheu no ajuste, C6); senão, o vigente.
-        const rateio = vigente ? (vigente.rateio as Rateio) : regras.rateio.metodo;
         // Revisão interna: só perfis com camada estratégica podem informar um preço diferente da fórmula; os demais
         // sempre usam o calculado. Negociação: só o valor negociado (o `preco` estratégico é ignorado, N6).
-        const precoInformado = negociacao ? precoNegociado : veCamadaEstrategica(usuario.perfil) ? p.data.preco : null;
-        const preco = precoInformado ?? precoCalculado(custosDoSnapshot(snapshot).custo, forma, regras);
-        if (preco === null) throw new Desfazer(NAO_CALCULA);
-        let resultado: ResultadoVersao;
-        try {
-          resultado = resultadoDaVersao(snapshot, preco, forma, dias, rateio, regras);
-        } catch {
-          throw new Desfazer(NAO_CALCULA);
-        }
+        // A montagem sincroniza a taxa de roteiro (escreve): daqui em diante, recusa desfaz a transação (Desfazer).
+        const m = await montarVersaoNa(
+          tx,
+          v,
+          { forma, tipo, valorNegociado: negociacao ? p.data.valorNegociado : null, precoEstrategico: veCamadaEstrategica(usuario.perfil) ? p.data.preco : null },
+          { vigente, negociacao: null, usuarioId: usuario.id },
+        );
+        if ("ok" in m) throw new Desfazer(m);
+        const { snapshot, preco, dias, rateio, resultado } = m;
         // Margem mínima: a vigente no envio (política de hoje), gravada em toda negociação. Comparação exata em
         // inteiros sobre a margem final (depois do rateio) e o preço do pacote.
-        const margemMinimaPct = negociacao ? regras.margemMinimaPct : null;
+        const margemMinimaPct = negociacao ? m.margemMinimaPct : null;
         const automatica =
           vigente !== null && margemMinimaPct !== null && dentroDaMargemMinima(BigInt(resultado.final), preco, margemMinimaPct);
 
@@ -248,7 +212,7 @@ export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada)
             preco,
             forma,
             dias,
-            regrasVersaoId: vig.versaoId,
+            regrasVersaoId: m.regrasVersaoId,
             rateio,
             resultado,
             alteracao,

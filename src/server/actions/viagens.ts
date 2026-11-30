@@ -6,7 +6,7 @@ import type { Filial } from "@/domain/perfis";
 import { cambioAplicado, converter, type Moeda } from "@/domain/cambio";
 import type { TipoItem } from "@/domain/precificacao";
 import type { Regras } from "@/domain/regras";
-import { MSG_VIAGEM_VENDIDA } from "@/domain/venda-entrada";
+import { MSG_DATAS_DEPOIS_DA_VENDA, MSG_NEGOCIACAO_ENVIADA, MSG_VIAGEM_VENDIDA } from "@/domain/venda-entrada";
 import {
   cotacaoSchema,
   itemSchema,
@@ -21,6 +21,7 @@ import { db, type Transacao } from "@/server/db/client";
 import { cotacoes, fornecedores, itensViagem, viagemPassageiros, viagens } from "@/server/db/schema";
 import { agregadoViagem, conferirPassageiros, criarViagemComClienteNovoNa, criarViagemNa, type TelefoneEmUso } from "@/server/viagens/criar";
 import { regrasVigentes } from "@/server/queries/regras";
+import { negociacaoEmAndamentoNa } from "@/server/vendas/negociacao";
 import { proximaOrdem, sincronizarTaxaRoteiro } from "@/server/taxa-roteiro";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
@@ -72,6 +73,8 @@ const AGUARDANDO: Falha = {
   erro: "Orçamento aguardando aprovação. Peça ao Diretor para devolver antes de alterar.",
 };
 const VENDIDA: Falha = { ok: false, erro: MSG_VIAGEM_VENDIDA };
+const DATAS_DEPOIS_DA_VENDA: Falha = { ok: false, erro: MSG_DATAS_DEPOIS_DA_VENDA };
+const NEGOCIACAO_ENVIADA: Falha = { ok: false, erro: MSG_NEGOCIACAO_ENVIADA };
 const CONCORRENCIA: Falha = {
   ok: false,
   erro: "Este orçamento foi alterado por outra pessoa. Recarregue a página.",
@@ -99,8 +102,9 @@ function falhaDeValidacao(erro: import("zod").ZodError): Falha {
 const semControle = (x: Record<string, unknown>) => Object.fromEntries(Object.entries(x).filter(([k]) => k !== "id"));
 
 /**
- * Trava a viagem (`for update`) para uma alteração de item/cotação/cabeçalho.
- * Em `aguardando_aprovacao` ou `vendida` recusa.
+ * Trava a viagem (`for update`) para uma alteração de item/cotação.
+ * Em `aguardando_aprovacao` recusa. A `vendida` só com negociação `aberta` (§6.4): sem ela, `MSG_VIAGEM_VENDIDA`
+ * (R11); com ela no Diretor, "Negociação enviada ao Diretor. Aguarde a decisão.".
  */
 async function travarViagemEdicao(tx: Transacao, viagemId: string): Promise<ViagemLinha | Falha> {
   const [v] = await tx
@@ -110,7 +114,11 @@ async function travarViagemEdicao(tx: Transacao, viagemId: string): Promise<Viag
     .for("update");
   if (!v) return ORCAMENTO_NAO_ENCONTRADO;
   if (v.status === "aguardando_aprovacao") return AGUARDANDO;
-  if (v.status === "vendida") return VENDIDA;
+  if (v.status === "vendida") {
+    const n = await negociacaoEmAndamentoNa(tx, v.id);
+    if (!n) return VENDIDA;
+    if (n.situacao !== "aberta") return NEGOCIACAO_ENVIADA;
+  }
   return v;
 }
 
@@ -229,7 +237,8 @@ export async function alterarOrcamento(
           .where(and(eq(viagens.id, id), isNull(viagens.excluidoEm)))
           .for("update");
         if (!atual) return ORCAMENTO_NAO_ENCONTRADO;
-        if (atual.status === "vendida") return VENDIDA;
+        // R9: depois da venda, destino e datas não mudam (os passageiros vão na negociação).
+        if (atual.status === "vendida") return DATAS_DEPOIS_DA_VENDA;
         if (!atualizadoEmEsperado || new Date(atualizadoEmEsperado).getTime() !== atual.atualizadoEm.getTime()) {
           return CONCORRENCIA;
         }

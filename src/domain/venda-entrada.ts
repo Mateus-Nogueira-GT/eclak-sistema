@@ -113,6 +113,23 @@ export const motivoNegociacaoSchema = z
   .min(10, MSG_MOTIVO_NEGOCIACAO)
   .max(1000, MSG_MOTIVO_NEGOCIACAO);
 
+// Negociação depois da venda (etapa 4, spec §6.4 e §6.7).
+
+/** R9: destino e datas da vendida não mudam (nem com negociação aberta). */
+export const MSG_DATAS_DEPOIS_DA_VENDA =
+  "Depois da venda, a negociação muda itens, fornecedores, preço, forma de pagamento e passageiros. Datas e destino não mudam por aqui.";
+/** Editar ou desistir com a negociação no Diretor (a edição fica travada até ele decidir). */
+export const MSG_NEGOCIACAO_ENVIADA = "Negociação enviada ao Diretor. Aguarde a decisão.";
+/** R12. */
+export const MSG_DESISTIR_ENVIADA = "A negociação está com o Diretor. Peça para ele devolver antes de desistir.";
+/** Desistir ou definir os passageiros sem negociação em andamento. */
+export const MSG_SEM_NEGOCIACAO = "Não há negociação aberta nesta viagem";
+
+/** R6: "Já há uma negociação em andamento nesta viagem, aberta por <nome> em dd/mm." (`dia` em AAAA-MM-DD). */
+export function msgNegociacaoEmAndamento(nome: string, dia: string): string {
+  return `Já há uma negociação em andamento nesta viagem, aberta por ${nome} em ${dia.slice(8, 10)}/${dia.slice(5, 7)}.`;
+}
+
 /** Nova forma acordada com o cliente (negociação só de forma): forma pelos Parâmetros da versão aprovada e o motivo. */
 export function novaFormaSchema(parcelamentoMaximo: number) {
   return z.strictObject({
