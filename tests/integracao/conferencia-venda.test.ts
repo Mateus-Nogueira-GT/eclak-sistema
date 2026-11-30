@@ -19,7 +19,7 @@ const lerVenda = async (id: string) => (await db.select().from(vendas).where(eq(
 const lerParcelas = (id: string) => db.select().from(parcelasReceber)
   .where(eq(parcelasReceber.vendaId, id)).orderBy(asc(parcelasReceber.numero));
 const alteracoes = (id: string) => db.select().from(auditoria)
-  .where(and(eq(auditoria.registroId, id), eq(auditoria.acao, "alterar")));
+  .where(and(eq(auditoria.registroId, id), eq(auditoria.acao, "alterar"))).orderBy(asc(auditoria.id));
 const dados = (x: Fixture) => ({
   ...FATURA,
   parcelas: x.parcelas.map((p) => ({ id: p.id, vencimento: p.vencimento })),
@@ -54,7 +54,14 @@ describe("conferência da venda", () => {
     expect(await comSessao(x.fin.id, () => completarVenda(x.vendaId, dados(x))))
       .toMatchObject({ ok: false, erro: MUDARAM });
     expect(await comSessao(x.fin.id, completar)).toEqual({ ok: true });
-    expect(await lerParcelas(x.vendaId)).toEqual([antes[0], { ...antes[1], vencimento: novoVencimento }, antes[2]]);
+    // A recebida passa a vencer na data em que foi recebida; a cancelada não muda.
+    expect(await lerParcelas(x.vendaId)).toEqual([
+      { ...antes[0], vencimento: venda.aceiteEm }, { ...antes[1], vencimento: novoVencimento }, antes[2],
+    ]);
+    // A baixa também é uma alteração auditada; a da conferência é a última.
+    expect((await alteracoes(antes[0].id)).at(-1)).toMatchObject({
+      usuarioId: x.fin.id, antes: { vencimento: antes[0].vencimento }, depois: { vencimento: venda.aceiteEm },
+    });
     expect(await lerVenda(x.vendaId)).toEqual({
       ...venda,
       faturaNome: "Marcos Souza",
@@ -98,12 +105,14 @@ describe("conferência da venda", () => {
     expect(antes[0]).toMatchObject({ status: "recebida", recebidaEm: venda.aceiteEm });
     expect(await comSessao(x.fin.id, () => completarVenda(x.vendaId, dados(x)))).toMatchObject({ ok: false, erro: MUDARAM });
     expect(await comSessao(x.fin.id, () => completarVenda(x.vendaId, { ...FATURA, parcelas: [] }))).toEqual({ ok: true });
+    expect(antes[0].vencimento).not.toBe(venda.aceiteEm);
     expect(await lerVenda(x.vendaId)).toMatchObject({
-      primeiroVencimento: venda.primeiroVencimento,
+      primeiroVencimento: venda.aceiteEm,
       conferidaPor: x.fin.id,
       faturaDocumento: "52998224725",
     });
-    expect(await lerParcelas(x.vendaId)).toEqual(antes);
+    // Só o vencimento muda (para a data do recebimento); a baixa fica intacta.
+    expect(await lerParcelas(x.vendaId)).toEqual([{ ...antes[0], vencimento: venda.aceiteEm }]);
   });
 
   it("cartão direto exige fornecedor com conta ativa e recusa fornecedor já pago pela ECLAK", async () => {
