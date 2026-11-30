@@ -651,7 +651,7 @@ export function mensagemDaRecusa(r: Recusa, estrategico: boolean, nomes?: { cart
       return "Viagem conciliada: a negociação depende do Diretor desfazer a conciliação.";
     case "R2":
       return estrategico
-        ? "Cartão direto: o repasse liga a parcela às contas do fornecedor (`vendaCartaoDireto`, `pagoNoCartao`); refazer quebraria o repasse esperado."
+        ? "Cartão direto: o repasse liga a parcela às contas do fornecedor; refazer quebraria o repasse esperado."
         : "Venda paga no cartão do fornecedor: a negociação depois da venda é feita com o financeiro, fora do sistema.";
     case "R3":
       return estrategico

@@ -1045,7 +1045,7 @@ describe("mensagemDaRecusa (§6.7, N12)", () => {
       "Venda paga no cartão do fornecedor: a negociação depois da venda é feita com o financeiro, fora do sistema.",
     );
     expect(mensagemDaRecusa({ codigo: "R2" }, true)).toBe(
-      "Cartão direto: o repasse liga a parcela às contas do fornecedor (`vendaCartaoDireto`, `pagoNoCartao`); refazer quebraria o repasse esperado.",
+      "Cartão direto: o repasse liga a parcela às contas do fornecedor; refazer quebraria o repasse esperado.",
     );
     expect(mensagemDaRecusa({ codigo: "R10" }, false)).toBe("Nada mudou em relação à versão vendida.");
     expect(mensagemDaRecusa({ codigo: "R10" }, true)).toBe("Nada mudou em relação à versão vendida.");
