@@ -106,22 +106,22 @@ export function vencimentosEmOrdem(vencimentos: readonly string[]): boolean {
   return vencimentos.every((vencimento, indice) => indice === 0 || vencimento >= vencimentos[indice - 1]);
 }
 
-/** Nova forma acordada com o cliente: forma pelos Parâmetros da versão aprovada e nota opcional. */
-export function novaFormaSchema(parcelamentoMaximo: number) {
-  return z.strictObject({
-    forma: formaSchema(parcelamentoMaximo),
-    nota: texto(2000),
-  });
-}
-
-/** Motivo da negociação com o cliente (registrar negociação e envio da negociação): de 10 a 1.000 caracteres. */
+/** Motivo da negociação com o cliente (registrar negociação, envio da negociação e nova forma): de 10 a 1.000 caracteres. */
 export const motivoNegociacaoSchema = z
   .string({ error: MSG_MOTIVO_NEGOCIACAO })
   .trim()
   .min(10, MSG_MOTIVO_NEGOCIACAO)
   .max(1000, MSG_MOTIVO_NEGOCIACAO);
 
-/** "Nova forma de pagamento acordada com o cliente: <nota>" (sem nota, só a frase). */
+/** Nova forma acordada com o cliente (negociação só de forma): forma pelos Parâmetros da versão aprovada e o motivo. */
+export function novaFormaSchema(parcelamentoMaximo: number) {
+  return z.strictObject({
+    forma: formaSchema(parcelamentoMaximo),
+    motivo: motivoNegociacaoSchema,
+  });
+}
+
+/** "Nova forma de pagamento acordada com o cliente: <motivo>" (sem motivo, só a frase). */
 export function alteracaoNovaForma(nota: string | null): string {
   return nota ? `${ALTERACAO_NOVA_FORMA}: ${nota}` : ALTERACAO_NOVA_FORMA;
 }

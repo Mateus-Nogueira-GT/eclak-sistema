@@ -14,6 +14,7 @@ type Busca = { viagem?: string | string[]; aviso?: string | string[] };
 
 const AVISOS: Record<string, string> = {
   "nova-forma": "Nova forma enviada ao Diretor. A venda segue depois da aprovação.",
+  "nova-forma-aprovada": "Nova forma aprovada sem o Diretor. Registre a venda com ela.",
 };
 
 // Defesa em profundidade: o proxy já barra, mas a tela não depende só dele.

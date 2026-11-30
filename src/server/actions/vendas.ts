@@ -4,7 +4,7 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { MSG_NAO_CALCULA, resultadoDaVersao, type ResultadoVersao, type Snapshot } from "@/domain/aprovacoes";
 import { msgConferenciaComFatura } from "@/domain/faturas";
-import { mesmaForma } from "@/domain/negociacao";
+import { dentroDaMargemMinima, mesmaForma } from "@/domain/negociacao";
 import { PERFIS_FINANCEIRO, PERFIS_VENDA } from "@/domain/perfis";
 import type { FormaPagamento, Rateio } from "@/domain/precificacao";
 import {
@@ -41,7 +41,7 @@ import { auditarAlteracao, Desfazer, ehFalha, falha, naViagemVendidaNa, validarF
 import { lancarVendaNa } from "@/server/financeiro/venda";
 import { agendarEnvios, enfileirarCartaoDaViagem, enfileirarPastaDaViagem } from "@/server/integracoes/eventos";
 import { criarTarefasAutomaticas } from "@/server/operacao/tarefas-automaticas";
-import { regrasDaVersao } from "@/server/queries/regras";
+import { regrasDaVersao, regrasVigentes } from "@/server/queries/regras";
 import { travarViagem } from "@/server/trava-viagem";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
@@ -67,7 +67,11 @@ export type CompletarVendaEntrada = {
   fornecedorCartaoId?: string | null;
 };
 
-export type NovaFormaEntrada = { forma: FormaPagamento; nota?: string | null };
+export type NovaFormaEntrada = {
+  forma: FormaPagamento;
+  /** Obrigatório: de 10 a 1.000 caracteres (é uma negociação com o cliente). */
+  motivo?: string | null;
+};
 
 const ORCAMENTO_NAO_ENCONTRADO: Falha = { ok: false, erro: "Orçamento não encontrado" };
 const JA_VENDIDA: Falha = { ok: false, erro: MSG_JA_VENDIDA };
@@ -122,7 +126,7 @@ async function mudarViagem(
   tx: Transacao,
   usuarioId: string,
   v: ViagemLinha,
-  depois: Partial<Pick<ViagemLinha, "status" | "vendidaEm" | "notaCliente">>,
+  depois: Partial<Pick<ViagemLinha, "status" | "vendidaEm" | "notaCliente" | "versaoAprovadaId">>,
   agora: Date,
 ): Promise<void> {
   await tx
@@ -302,18 +306,22 @@ export async function desfazerConferencia(vendaId: string): Promise<Ok | Falha> 
 // ---------------------------------------------------------------------------
 
 /**
- * Cliente acordou outra forma de pagamento: nova versão `aguardando` com o snapshot, preço, dias, regras e rateio
- * da aprovada e a nova forma (o resultado é recalculado: a taxa muda a margem); viagem `aguardando_aprovacao`
- * (a versão aprovada fica até a decisão).
+ * Cliente acordou outra forma de pagamento (negociação só de forma, spec §6.3): nova versão `negociacao_cliente`
+ * com o motivo, o snapshot, preço, dias, regras e rateio da aprovada e a nova forma (o resultado é recalculado: a
+ * taxa muda a margem). Dentro da Margem mínima vigente, nasce `aprovada` sem o Diretor e a viagem continua
+ * `aprovado` com ela; fora, fica `aguardando` e a viagem `aguardando_aprovacao` (a aprovada fica até a decisão).
+ * A resposta é a mesma do envio (`situacao`), sem margem nem limite.
  */
 export async function pedirNovaForma(
   viagemId: string,
   dados: NovaFormaEntrada,
-): Promise<{ ok: true; id: string; numero: number } | Falha> {
+): Promise<{ ok: true; id: string; numero: number; situacao: "aprovada" | "diretor" } | Falha> {
   return comPerfil([...PERFIS_VENDA], async (usuario) => {
     if (!ehUuid(viagemId)) return ORCAMENTO_NAO_ENCONTRADO;
+    // O limite é política de hoje (Parâmetros vigentes); o cálculo usa as regras da versão aprovada.
+    const { margemMinimaPct } = (await regrasVigentes()).valores;
 
-    let r: { id: string; numero: number } | Falha;
+    let r: { id: string; numero: number; situacao: "aprovada" | "diretor" } | Falha;
     try {
       r = await db.transaction(async (tx) => {
         const t = await travarAprovada(tx, viagemId, VENDIDA);
@@ -322,7 +330,7 @@ export async function pedirNovaForma(
         const regras = await regrasDaVersao(ver.regrasVersaoId, tx);
         const p = novaFormaSchema(regras.parcelamentoMaximo).safeParse(dados);
         if (!p.success) return falhaDeValidacao(p.error);
-        const { forma, nota } = p.data;
+        const { forma, motivo } = p.data;
         if (mesmaForma(forma, ver.forma as FormaPagamento)) return FORMA_IGUAL;
         const snapshot = ver.snapshot as Snapshot;
         let resultado: ResultadoVersao;
@@ -331,6 +339,7 @@ export async function pedirNovaForma(
         } catch {
           return NAO_CALCULA;
         }
+        const automatica = dentroDaMargemMinima(BigInt(resultado.final), ver.preco, margemMinimaPct);
         const agora = new Date();
         const [max] = await tx
           .select({ n: sql<number>`coalesce(max(${versoesPrecificacao.numero}), 0)::int` })
@@ -341,7 +350,7 @@ export async function pedirNovaForma(
           .values({
             viagemId,
             numero: max.n + 1,
-            status: "aguardando",
+            status: automatica ? "aprovada" : "aguardando",
             snapshot,
             preco: ver.preco,
             forma,
@@ -349,9 +358,15 @@ export async function pedirNovaForma(
             regrasVersaoId: ver.regrasVersaoId,
             rateio: ver.rateio,
             resultado,
-            alteracao: alteracaoNovaForma(nota),
+            alteracao: alteracaoNovaForma(motivo),
+            tipo: "negociacao_cliente",
+            motivo,
+            margemMinimaPct,
+            aprovadaAutomaticamente: automatica,
             enviadoPor: usuario.id,
             enviadoEm: agora,
+            // Aprovada sem o Diretor: decidida agora, sem decisor (CHECK `versoes_aprovada_automaticamente`).
+            ...(automatica ? { decididoEm: agora } : {}),
           })
           .returning();
         await registrarAuditoria(tx, {
@@ -361,15 +376,20 @@ export async function pedirNovaForma(
           acao: "criar",
           depois: semId(nova),
         });
+        if (automatica) {
+          await mudarViagem(tx, usuario.id, v, { versaoAprovadaId: nova.id }, agora);
+          return { id: nova.id, numero: nova.numero, situacao: "aprovada" as const };
+        }
         await mudarViagem(tx, usuario.id, v, { status: "aguardando_aprovacao" }, agora);
-        return { id: nova.id, numero: nova.numero };
+        return { id: nova.id, numero: nova.numero, situacao: "diretor" as const };
       });
     } catch (x) {
       throw erroDeBanco("Erro ao enviar a nova forma", x);
     }
     if (ehFalha(r)) return r;
     revalidar(viagemId);
-    return { ok: true, ...r };
+    // Só os quatro campos, montados à mão (Review Focus 3).
+    return { ok: true, id: r.id, numero: r.numero, situacao: r.situacao };
   });
 }
 

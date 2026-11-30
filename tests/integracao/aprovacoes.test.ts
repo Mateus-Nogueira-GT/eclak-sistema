@@ -2,15 +2,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { and, asc, eq, inArray } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
-import { MSG_SEM_FORNECEDOR, MSG_VALOR_MENOR_TAXA, type ResultadoVersao, type Snapshot } from "@/domain/aprovacoes";
+import { MOTIVO_SUBSTITUIDA, MSG_SEM_ANTECIPACAO, MSG_SEM_FORNECEDOR, MSG_VALOR_MENOR_TAXA, type ResultadoVersao, type Snapshot } from "@/domain/aprovacoes";
 import { formatarReais } from "@/domain/dinheiro";
 import { custoLiquido, margemDaAprovacao, precoDoPacote, type FormaPagamento } from "@/domain/precificacao";
+import type { Regras } from "@/domain/regras";
 import { db } from "@/server/db/client";
 import { auditoria, cotacoes, fornecedores, itensViagem, versoesPrecificacao, viagens } from "@/server/db/schema";
 import { salvarCliente, type ClienteEntrada } from "@/server/actions/clientes";
 import { salvarRegras } from "@/server/actions/regras";
 import { aprovar, aprovarComAjuste, devolver, enviarParaAprovacao } from "@/server/actions/aprovacoes";
 import { alterarOrcamento, criarOrcamento, escolherCotacao, salvarCotacao, salvarItem, type ItemEntrada } from "@/server/actions/viagens";
+import { registrarNegociacao } from "@/server/actions/vendas";
 import { ErroAcesso } from "@/server/auth";
 import { obterCliente } from "@/server/queries/clientes";
 import { regrasVigentes } from "@/server/queries/regras";
@@ -270,7 +272,7 @@ describe("envio com tipo, motivo e valor negociado (etapa 4, antes da venda)", (
     expect(r).toMatchObject({ ok: true, numero: 2, situacao: "diretor" });
     expect(Object.keys(r).sort()).toEqual(["id", "numero", "ok", "situacao"]);
     const [, v2] = await versoesDa(viagemId);
-    expect(v2).toMatchObject({ status: "aguardando", tipo: "negociacao_cliente", motivo: MOTIVO, preco: formula - 50000n, margemMinimaPct: null, vendaId: null });
+    expect(v2).toMatchObject({ status: "aguardando", tipo: "negociacao_cliente", motivo: MOTIVO, preco: formula - 50000n, margemMinimaPct: "15.000", aprovadaAutomaticamente: false, vendaId: null });
     expect((v2.resultado as ResultadoVersao).precoCliente).toBe(valor.toString());
   });
 
@@ -332,6 +334,209 @@ describe("envio com tipo, motivo e valor negociado (etapa 4, antes da venda)", (
     const [, v2, v3] = await versoesDa(viagemId);
     expect(v2).toMatchObject({ status: "devolvida", tipo: "negociacao_cliente", motivo: MOTIVO });
     expect(v3).toMatchObject({ status: "aprovada_com_ajuste", tipo: "negociacao_cliente", motivo: MOTIVO, vendaId: null });
+  });
+});
+
+describe("aprovação automática da negociação (etapa 4, antes da venda)", () => {
+  beforeEach(limparBanco);
+
+  const MOTIVO = "Cliente pediu desconto para fechar";
+
+  /** Grava nos Parâmetros vigentes (relidos agora) só o que muda. */
+  async function parametros(did: string, patch: Partial<Regras>) {
+    const vig = await comSessao(did, () => regrasVigentes());
+    const g = await comSessao(did, () => salvarRegras({ ...vig.valores, ...patch }));
+    if (!g.ok) throw new Error(g.erro);
+  }
+
+  /** Viagem aprovada (V1, crédito 6x) com custo fixo zero gravado antes do primeiro envio (N17): margem final > 0. */
+  async function aprovadaSemFixo() {
+    const c = await cenario();
+    await parametros(c.d.id, { custoFixoMensal: "0" });
+    const cot = await cotado(c.u.id, c.viagemId);
+    const id1 = await enviar(c.u.id, c.viagemId);
+    expect((await comSessao(c.d.id, () => aprovar(id1))).ok).toBe(true);
+    const [v1] = await versoesDa(c.viagemId);
+    return { ...c, ...cot, id1, v1 };
+  }
+
+  const negociar = (uid: string, viagemId: string, extra: Partial<Parameters<typeof enviarParaAprovacao>[1]> = {}) =>
+    comSessao(uid, () => enviarParaAprovacao(viagemId, { forma: CREDITO6, alteracao: "", tipo: "negociacao_cliente", motivo: MOTIVO, ...extra }));
+
+  /** "15.000" a partir de milésimos. */
+  const pctDe = (m: bigint) => `${m / 1000n}.${String(m % 1000n).padStart(3, "0")}`;
+
+  it("dentro da margem mínima (0,000%): aprovada sem o Diretor, viagem aprovado com a nova, nota do cliente limpa", async () => {
+    const { u, d, viagemId, id1 } = await aprovadaSemFixo();
+    await parametros(d.id, { margemMinimaPct: "0.000" });
+    expect((await comSessao(u.id, () => registrarNegociacao(viagemId, MOTIVO))).ok).toBe(true);
+    expect((await viagem(viagemId)).notaCliente).toBe(MOTIVO);
+
+    const r = await negociar(u.id, viagemId);
+    expect(r).toMatchObject({ ok: true, numero: 2, situacao: "aprovada" });
+    expect(Object.keys(r).sort()).toEqual(["id", "numero", "ok", "situacao"]);
+    const [v1, v2] = await versoesDa(viagemId);
+    expect(v1).toMatchObject({ id: id1, status: "aprovada" });
+    expect(v2).toMatchObject({
+      status: "aprovada",
+      tipo: "negociacao_cliente",
+      motivo: MOTIVO,
+      aprovadaAutomaticamente: true,
+      decididoPor: null,
+      margemMinimaPct: "0.000",
+      comentario: null,
+    });
+    expect(v2.decididoEm).toBeInstanceOf(Date);
+    expect(await viagem(viagemId)).toMatchObject({ status: "aprovado", versaoAprovadaId: v2.id, notaCliente: null });
+    const audV = await db.select().from(auditoria).where(eq(auditoria.registroId, viagemId)).orderBy(asc(auditoria.id));
+    expect(audV.at(-1)).toMatchObject({
+      acao: "alterar",
+      antes: { status: "em_edicao", versaoAprovadaId: id1, notaCliente: MOTIVO },
+      depois: { status: "aprovado", versaoAprovadaId: v2.id, notaCliente: null },
+    });
+
+    const l = await comSessao(d.id, () => listarPedidosAprovacao());
+    expect(l.aguardando).toHaveLength(0);
+    const auto = l.decididos.find((x) => x.versaoId === v2.id)!;
+    expect(auto).toMatchObject({ status: "aprovada", aprovadaAutomaticamente: true, tipo: "negociacao_cliente", motivo: MOTIVO, decididoPor: null });
+    expect(l.decididos.find((x) => x.versaoId === id1)).toMatchObject({ aprovadaAutomaticamente: false, tipo: "revisao_interna", motivo: null });
+    expect(await comSessao(d.id, () => obterPedido(v2.id))).toMatchObject({ aprovadaAutomaticamente: true, tipo: "negociacao_cliente", motivo: MOTIVO });
+  });
+
+  it("abaixo da margem mínima (99,000%): vai ao Diretor como hoje", async () => {
+    const { u, d, viagemId, id1 } = await aprovadaSemFixo();
+    await parametros(d.id, { margemMinimaPct: "99.000" });
+    const r = await negociar(u.id, viagemId);
+    expect(r).toMatchObject({ ok: true, numero: 2, situacao: "diretor" });
+    const [, v2] = await versoesDa(viagemId);
+    expect(v2).toMatchObject({ status: "aguardando", aprovadaAutomaticamente: false, decididoPor: null, decididoEm: null, margemMinimaPct: "99.000" });
+    expect(await viagem(viagemId)).toMatchObject({ status: "aguardando_aprovacao", versaoAprovadaId: id1 });
+    const l = await comSessao(d.id, () => listarPedidosAprovacao());
+    expect(l.aguardando.map((x) => [x.versaoId, x.aprovadaAutomaticamente, x.tipo, x.motivo])).toEqual([[v2.id, false, "negociacao_cliente", MOTIVO]]);
+  });
+
+  it("limite exato em inteiros: mínima 1 milésimo acima de final/preço vai ao Diretor; igual (truncada) aprova; versão igual à aprovada é aceita antes da venda", async () => {
+    const { u, d, viagemId, v1 } = await aprovadaSemFixo();
+    const final = BigInt((v1.resultado as ResultadoVersao).final);
+    expect(final).toBeGreaterThan(0n);
+    const m = (final * 100000n) / v1.preco; // milésimos, truncado
+    expect(m).toBeGreaterThan(0n);
+
+    await parametros(d.id, { margemMinimaPct: pctDe(m + 1n) });
+    const acima = await negociar(u.id, viagemId);
+    expect(acima).toMatchObject({ ok: true, numero: 2, situacao: "diretor" });
+    const [, v2] = await versoesDa(viagemId);
+    // mesma forma, itens, rateio e preço da fórmula: o resultado é o da V1 (nada mudou, e antes da venda vale)
+    expect(v2.preco).toBe(v1.preco);
+    expect((v2.resultado as ResultadoVersao).final).toBe(final.toString());
+    expect(v2).toMatchObject({ status: "aguardando", margemMinimaPct: pctDe(m + 1n) });
+    expect((await comSessao(d.id, () => devolver(v2.id, "Rever o desconto"))).ok).toBe(true);
+    expect(await viagem(viagemId)).toMatchObject({ status: "devolvido", versaoAprovadaId: v1.id });
+
+    await parametros(d.id, { margemMinimaPct: pctDe(m) });
+    const igual = await negociar(u.id, viagemId);
+    expect(igual).toMatchObject({ ok: true, numero: 3, situacao: "aprovada" });
+    const [, , v3] = await versoesDa(viagemId);
+    expect(v3).toMatchObject({ status: "aprovada", aprovadaAutomaticamente: true, margemMinimaPct: pctDe(m) });
+    expect(await viagem(viagemId)).toMatchObject({ status: "aprovado", versaoAprovadaId: v3.id });
+  });
+
+  it("Review Focus 4: margem antes do rateio acima de 15% com a final abaixo vai ao Diretor (Parâmetros iniciais)", async () => {
+    const c = await cenario();
+    await cotado(c.u.id, c.viagemId);
+    const id1 = await enviar(c.u.id, c.viagemId);
+    await comSessao(c.d.id, () => aprovar(id1));
+    const r = await negociar(c.u.id, c.viagemId);
+    expect(r).toMatchObject({ ok: true, situacao: "diretor" });
+    const [, v2] = await versoesDa(c.viagemId);
+    const res = v2.resultado as ResultadoVersao;
+    expect(BigInt(res.antes) * 100000n).toBeGreaterThanOrEqual(v2.preco * 15000n);
+    expect(BigInt(res.final) * 100000n).toBeLessThan(v2.preco * 15000n);
+    expect(v2).toMatchObject({ status: "aguardando", margemMinimaPct: "15.000" });
+  });
+
+  it("revisão interna nunca é automática, mesmo com mínima 0,000%", async () => {
+    const { u, d, viagemId, id1 } = await aprovadaSemFixo();
+    await parametros(d.id, { margemMinimaPct: "0.000" });
+    const r = await comSessao(u.id, () => enviarParaAprovacao(viagemId, { forma: CREDITO6, alteracao: "Revisão", tipo: "revisao_interna" }));
+    expect(r).toMatchObject({ ok: true, numero: 2, situacao: "diretor" });
+    const [, v2] = await versoesDa(viagemId);
+    expect(v2).toMatchObject({ status: "aguardando", tipo: "revisao_interna", aprovadaAutomaticamente: false, margemMinimaPct: null });
+    expect(await viagem(viagemId)).toMatchObject({ status: "aguardando_aprovacao", versaoAprovadaId: id1 });
+  });
+
+  it("negociação sem versão aprovada não é automática", async () => {
+    const c = await cenario();
+    await parametros(c.d.id, { custoFixoMensal: "0", margemMinimaPct: "0.000" });
+    await cotado(c.u.id, c.viagemId);
+    const r = await negociar(c.u.id, c.viagemId);
+    expect(r).toMatchObject({ ok: true, numero: 1, situacao: "diretor" });
+    expect((await versoesDa(c.viagemId))[0]).toMatchObject({ status: "aguardando", aprovadaAutomaticamente: false, margemMinimaPct: "0.000" });
+  });
+
+  it("R8: forma antecipada na negociação é recusada, nada gravado", async () => {
+    const { u, d, viagemId } = await aprovadaSemFixo();
+    await parametros(d.id, { margemMinimaPct: "0.000" });
+    const antes = await viagem(viagemId);
+    const r = await negociar(u.id, viagemId, { forma: { ...CREDITO6, antecipado: true } });
+    expect(r).toMatchObject({ ok: false, erro: MSG_SEM_ANTECIPACAO });
+    expect(await versoesDa(viagemId)).toHaveLength(1);
+    expect(await viagem(viagemId)).toEqual(antes);
+  });
+
+  it("herança do ajuste do Diretor (C6): o hotel não negociado mantém o valor ajustado e a marca; o rateio é o da versão ajustada", async () => {
+    const c = await cenario();
+    const forn = await fornecedorPadrao(c.u.id);
+    const hotel = await item(c.u.id, c.viagemId, { tipo: "Hotelaria", servico: "Palazzo Barocci", cidade: "Roma", diarias: 3 });
+    const cotHotel = await cotacao(c.u.id, hotel, { valor: "3.106,00", comissao: "4", descontoAVista: "4" });
+    const passeio = await item(c.u.id, c.viagemId, { servico: "Coliseu", cidade: "Roma" });
+    const cotPasseio = await cotacao(c.u.id, passeio, { valor: "500,00" });
+    const id1 = await enviar(c.u.id, c.viagemId);
+    const [v1] = await versoesDa(c.viagemId);
+    expect(v1.rateio).toBe("por_dia");
+    const aj = await comSessao(c.d.id, () =>
+      aprovarComAjuste(id1, { preco: formatarReais(v1.preco), forma: CREDITO6, rateio: "por_viagem", itens: [{ itemId: hotel, valorFornecedor: "2.800,00" }] }),
+    );
+    expect(aj).toMatchObject({ ok: true, numero: 2 });
+    const [d1, v2] = await versoesDa(c.viagemId);
+    expect(d1).toMatchObject({ status: "devolvida", comentario: MOTIVO_SUBSTITUIDA });
+    expect(v2).toMatchObject({ status: "aprovada_com_ajuste", rateio: "por_viagem" });
+
+    expect((await comSessao(c.u.id, () => registrarNegociacao(c.viagemId, MOTIVO))).ok).toBe(true);
+    const ed = await comSessao(c.u.id, () => salvarCotacao(passeio, { moeda: "BRL", valor: "400,00", fornecedorId: forn }, cotPasseio));
+    expect(ed.ok).toBe(true);
+    const r = await negociar(c.u.id, c.viagemId);
+    expect(r).toMatchObject({ ok: true, numero: 3 });
+    const [, , v3] = await versoesDa(c.viagemId);
+    expect(v3.rateio).toBe("por_viagem");
+    const s3 = v3.snapshot as Snapshot;
+    const h3 = s3.itens.find((i) => i.id === hotel)!;
+    expect(h3.precificada).toMatchObject({ id: cotHotel, valorBrl: "280000", ajustadoPeloDiretor: true });
+    expect(h3.escolhida).toMatchObject({ id: cotHotel, valorBrl: "280000", ajustadoPeloDiretor: true });
+    const p3 = s3.itens.find((i) => i.id === passeio)!;
+    expect(p3.precificada).toMatchObject({ id: cotPasseio, valorBrl: "40000" });
+    expect(p3.precificada.ajustadoPeloDiretor).toBeUndefined();
+    // a cotação do hotel no banco continua a de antes do ajuste
+    expect((await db.select().from(cotacoes).where(eq(cotacoes.id, cotHotel)))[0].valorBrl).toBe(310600n);
+    expect((v3.resultado as ResultadoVersao).custo).toBe((custoLiquido({ id: "", tipo: "Hotelaria", nome: "", diarias: 3, valorFornecedor: 280000n, comissaoPct: "4.000", descontoAVistaPct: null }) + 40000n).toString());
+  });
+
+  it("herança: hotel negociado (valor mudou) entra com a cotação viva, sem a marca", async () => {
+    const c = await cenario();
+    const forn = await fornecedorPadrao(c.u.id);
+    const hotel = await item(c.u.id, c.viagemId, { tipo: "Hotelaria", servico: "Palazzo Barocci", cidade: "Roma", diarias: 3 });
+    const cotHotel = await cotacao(c.u.id, hotel, { valor: "3.106,00", comissao: "4", descontoAVista: "4" });
+    await cotacao(c.u.id, await item(c.u.id, c.viagemId, { servico: "Coliseu", cidade: "Roma" }), { valor: "500,00" });
+    const id1 = await enviar(c.u.id, c.viagemId);
+    const [v1] = await versoesDa(c.viagemId);
+    await comSessao(c.d.id, () => aprovarComAjuste(id1, { preco: formatarReais(v1.preco), forma: CREDITO6, itens: [{ itemId: hotel, valorFornecedor: "2.800,00" }] }));
+    expect((await comSessao(c.u.id, () => registrarNegociacao(c.viagemId, MOTIVO))).ok).toBe(true);
+    await comSessao(c.u.id, () => salvarCotacao(hotel, { moeda: "BRL", valor: "2.900,00", comissao: "4", descontoAVista: "4", fornecedorId: forn }, cotHotel));
+    expect(await negociar(c.u.id, c.viagemId)).toMatchObject({ ok: true, numero: 3 });
+    const [, , v3] = await versoesDa(c.viagemId);
+    const h3 = (v3.snapshot as Snapshot).itens.find((i) => i.id === hotel)!;
+    expect(h3.precificada).toMatchObject({ id: cotHotel, valorBrl: "290000" });
+    expect(h3.precificada.ajustadoPeloDiretor).toBeUndefined();
   });
 });
 

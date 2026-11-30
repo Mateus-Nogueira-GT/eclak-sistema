@@ -24,6 +24,7 @@ import {
   type Rateio,
   type TipoItem,
 } from "@/domain/precificacao";
+import type { TipoVersao } from "@/domain/negociacao";
 import { veCamadaEstrategica } from "@/domain/perfis";
 import type { Regras } from "@/domain/regras";
 import { hojeEmCuiaba, type FaltasParaFaturar } from "@/domain/clientes";
@@ -716,6 +717,11 @@ export type PedidoLista = {
   enviadoEm: Date;
   decididoPor: string | null;
   decididoEm: Date | null;
+  /** Negociação aprovada sem o Diretor, dentro da Margem mínima (etapa 4). */
+  aprovadaAutomaticamente: boolean;
+  tipo: TipoVersao;
+  /** Motivo da negociação com o cliente; `null` na revisão interna. */
+  motivo: string | null;
 };
 
 const DIAS_DECIDIDOS = 30;
@@ -767,6 +773,9 @@ export async function listarPedidosAprovacao(): Promise<{ aguardando: PedidoList
       enviadoEm: l.ver.enviadoEm,
       decididoPor: l.decididoPor ?? null,
       decididoEm: l.ver.decididoEm,
+      aprovadaAutomaticamente: l.ver.aprovadaAutomaticamente,
+      tipo: l.ver.tipo,
+      motivo: l.ver.motivo,
     }),
   );
   const t = (d: Date | null) => d?.getTime() ?? 0;
@@ -850,6 +859,9 @@ export async function obterPedido(versaoId: string): Promise<Pedido | null> {
     enviadoEm: l.ver.enviadoEm,
     decididoPor: l.decididoPor ?? null,
     decididoEm: l.ver.decididoEm,
+    aprovadaAutomaticamente: l.ver.aprovadaAutomaticamente,
+    tipo: l.ver.tipo,
+    motivo: l.ver.motivo,
     snapshot,
     resultado: l.ver.resultado as ResultadoVersao,
     custo,

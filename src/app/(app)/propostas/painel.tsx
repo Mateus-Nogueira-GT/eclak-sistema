@@ -118,9 +118,14 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
       return;
     }
     setLocalErro(null);
+    let situacao: "aprovada" | "diretor" = "diretor";
     acao.executar(
-      () => pedirNovaForma(p.id, { forma, nota: notaForma.trim() }),
-      () => router.replace("/propostas?aviso=nova-forma"),
+      async () => {
+        const r = await pedirNovaForma(p.id, { forma, motivo: notaForma.trim() });
+        if (r.ok) situacao = r.situacao;
+        return r;
+      },
+      () => router.replace(situacao === "aprovada" ? "/propostas?aviso=nova-forma-aprovada" : "/propostas?aviso=nova-forma"),
     );
   }
 
@@ -227,11 +232,11 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
                 <Campo label="Por que a forma mudou" className="mt-3 max-w-[560px]">
                   <textarea
                     rows={2}
-                    className={cx(inputCls, marca("nota"))}
+                    className={cx(inputCls, marca("motivo"))}
                     value={notaForma}
                     onChange={(e) => setNotaForma(e.target.value)}
                   />
-                  {msgCampo("nota")}
+                  {msgCampo("motivo")}
                 </Campo>
                 <p className="mt-2 text-[13px] text-cinza">Nova forma: {rotuloForma(forma)}.</p>
               </div>

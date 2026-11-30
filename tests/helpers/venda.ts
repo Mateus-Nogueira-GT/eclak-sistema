@@ -2,6 +2,7 @@
 // arquivo de teste, os mocks de `next/cache` e `@/server/supabase` (vi.mock só vale no arquivo de teste).
 import { asc, eq } from "drizzle-orm";
 import type { FormaPagamento } from "@/domain/precificacao";
+import type { Regras } from "@/domain/regras";
 import { somarMeses } from "@/domain/venda";
 import { db } from "@/server/db/client";
 import { comissoes, contasPagar, pagamentosFornecedor, parcelasReceber } from "@/server/db/schema";
@@ -97,15 +98,18 @@ export async function cotacao(uid: string, itemId: string, dados: Record<string,
  * (500,00), transfer em EUR net (1.000,00 EUR), aéreo (8.000,00) e a taxa de roteiro automática. Com `cartao`, a
  * venda é "Cartão direto no fornecedor" (1 parcela) recebida no cartão desse fornecedor (hotel = Palazzo Hotels,
  * passeio = Roma Tours, transfer = Euro Transfer). `forma` troca o meio de pagamento.
- * `aCompletar` deixa a venda pendente de conferência e usa os vencimentos provisórios.
+ * `aCompletar` deixa a venda pendente de conferência e usa os vencimentos provisórios. `regras` é gravado nos
+ * Parâmetros antes do primeiro envio (N17: `{ custoFixoMensal: "0" }` deixa a margem final positiva).
  */
-export async function vendida(o: { florenca?: boolean; cartao?: "hotel" | "passeio" | "transfer"; forma?: FormaPagamento; aCompletar?: boolean } = {}) {
+export async function vendida(
+  o: { florenca?: boolean; cartao?: "hotel" | "passeio" | "transfer"; forma?: FormaPagamento; aCompletar?: boolean; regras?: Partial<Regras> } = {},
+) {
   const u = await criarUsuarioTeste("consultor");
   const d = await criarUsuarioTeste("diretor");
   const fin = await criarUsuarioTeste("fin_operacional");
   const vig = await comSessao(d.id, () => regrasVigentes());
-  if (vig.valores.taxaRoteiro.minimoItens !== 2) {
-    const g = await comSessao(d.id, () => salvarRegras({ ...vig.valores, taxaRoteiro: { ...vig.valores.taxaRoteiro, minimoItens: 2 } }));
+  if (vig.valores.taxaRoteiro.minimoItens !== 2 || o.regras) {
+    const g = await comSessao(d.id, () => salvarRegras({ ...vig.valores, taxaRoteiro: { ...vig.valores.taxaRoteiro, minimoItens: 2 }, ...o.regras }));
     if (!g.ok) throw new Error(g.erro);
   }
   const c = await comSessao(u.id, () =>

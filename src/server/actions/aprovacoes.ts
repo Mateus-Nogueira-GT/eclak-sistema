@@ -21,7 +21,7 @@ import {
   type ResultadoVersao,
   type Snapshot,
 } from "@/domain/aprovacoes";
-import type { TipoVersao } from "@/domain/negociacao";
+import { dentroDaMargemMinima, herdarAjustes, type TipoVersao } from "@/domain/negociacao";
 import { veCamadaEstrategica } from "@/domain/perfis";
 import type { FormaPagamento, Rateio } from "@/domain/precificacao";
 import type { Regras } from "@/domain/regras";
@@ -35,6 +35,7 @@ import { regrasDaVersao, regrasVigentes } from "@/server/queries/regras";
 import { sincronizarTaxaRoteiro } from "@/server/taxa-roteiro";
 import { travarViagem } from "@/server/trava-viagem";
 import { lerItens } from "@/server/viagens/itens";
+import { substituidasNa, versaoVigenteNa } from "@/server/viagens/versoes";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
 //
@@ -162,6 +163,11 @@ function revalidar(viagemId: string) {
  * precificado (pior custo e escolhida de cada item), as regras vigentes e o rateio vigente. Qualquer perfil.
  * Tipo (N6): na revisão interna só a camada estratégica informa o preço; na negociação com o cliente o motivo é
  * obrigatório e o preço sai só do valor negociado (menos a taxa de serviço) ou da fórmula.
+ *
+ * Negociação com versão vigente (spec §6.2): o rateio é o da vigente e as cotações não negociadas herdam o ajuste do
+ * Diretor (`herdarAjustes`). Dentro da Margem mínima vigente, a versão nasce `aprovada` sem o Diretor e a viagem fica
+ * `aprovado` com ela (`situacao: "aprovada"`); fora, vai ao Diretor como hoje. Revisão interna nunca é automática.
+ * A forma antecipada é recusada pelo `formaSchema` (R8, `MSG_SEM_ANTECIPACAO`).
  */
 export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada): Promise<ResultadoEnvio | Falha> {
   return comPerfil([], async (usuario) => {
@@ -179,13 +185,15 @@ export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada)
       motivo = m.data;
     }
 
-    let r: { id: string; numero: number } | Falha;
+    let r: { id: string; numero: number; situacao: ResultadoEnvio["situacao"] } | Falha;
     try {
       r = await db.transaction(async (tx) => {
         const v = await travarViagem(tx, viagemId);
         if (!v) return ORCAMENTO_NAO_ENCONTRADO;
         if (v.status === "aguardando_aprovacao") return AGUARDANDO;
         if (v.status === "vendida") return VENDIDA;
+        // A versão vigente (a aprovada, antes da venda) só importa para a negociação: rateio, herança e automática.
+        const vigente = negociacao ? await versaoVigenteNa(tx, v) : null;
         const dias = diasDaViagem(v.inicio, v.fim);
         // Valor negociado: o pacote é o valor menos a taxa de serviço (a mesma de `resultadoDaVersao`). Recusa antes
         // de qualquer escrita; igual à taxa dá pacote 0, aceito (N7).
@@ -201,8 +209,9 @@ export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada)
         const lidos = await lerItens(tx, viagemId);
         const semFornecedor = itensComCotacaoSemFornecedor(lidos);
         if (semFornecedor.length > 0) throw new Desfazer({ ok: false, erro: MSG_SEM_FORNECEDOR(semFornecedor) });
-        const itens = itensDoSnapshot(lidos);
-        if ("erro" in itens) throw new Desfazer({ ok: false, erro: itens.erro });
+        const vivos = itensDoSnapshot(lidos);
+        if ("erro" in vivos) throw new Desfazer({ ok: false, erro: vivos.erro });
+        const itens = vigente ? herdarAjustes(vigente.snapshot as Snapshot, await substituidasNa(tx, viagemId), vivos) : vivos;
         const passageiros = await tx
           .select({ id: pessoas.id, nome: pessoas.nome })
           .from(viagemPassageiros)
@@ -210,7 +219,8 @@ export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada)
           .where(eq(viagemPassageiros.viagemId, viagemId))
           .orderBy(asc(pessoas.ordem), asc(pessoas.nome));
         const snapshot: Snapshot = { destino: v.destino, inicio: v.inicio, fim: v.fim, passageiros, itens };
-        const rateio = regras.rateio.metodo;
+        // Negociação: o rateio da vigente (pode ser o que o Diretor escolheu no ajuste, C6); senão, o vigente.
+        const rateio = vigente ? (vigente.rateio as Rateio) : regras.rateio.metodo;
         // Revisão interna: só perfis com camada estratégica podem informar um preço diferente da fórmula; os demais
         // sempre usam o calculado. Negociação: só o valor negociado (o `preco` estratégico é ignorado, N6).
         const precoInformado = negociacao ? precoNegociado : veCamadaEstrategica(usuario.perfil) ? p.data.preco : null;
@@ -222,13 +232,18 @@ export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada)
         } catch {
           throw new Desfazer(NAO_CALCULA);
         }
+        // Margem mínima: a vigente no envio (política de hoje), gravada em toda negociação. Comparação exata em
+        // inteiros sobre a margem final (depois do rateio) e o preço do pacote.
+        const margemMinimaPct = negociacao ? regras.margemMinimaPct : null;
+        const automatica =
+          vigente !== null && margemMinimaPct !== null && dentroDaMargemMinima(BigInt(resultado.final), preco, margemMinimaPct);
 
         const [ver] = await tx
           .insert(versoesPrecificacao)
           .values({
             viagemId,
             numero: await proximoNumero(tx, viagemId),
-            status: "aguardando",
+            status: automatica ? "aprovada" : "aguardando",
             snapshot,
             preco,
             forma,
@@ -239,8 +254,12 @@ export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada)
             alteracao,
             tipo,
             motivo,
+            margemMinimaPct,
+            aprovadaAutomaticamente: automatica,
             enviadoPor: usuario.id,
             enviadoEm: agora,
+            // Aprovada sem o Diretor: decidida agora, sem decisor (CHECK `versoes_aprovada_automaticamente`).
+            ...(automatica ? { decididoEm: agora } : {}),
           })
           .returning();
         await registrarAuditoria(tx, {
@@ -250,10 +269,14 @@ export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada)
           acao: "criar",
           depois: semId(ver),
         });
+        if (automatica) {
+          await mudarStatusViagem(tx, usuario.id, v, { status: "aprovado", versaoAprovadaId: ver.id, notaCliente: null }, agora);
+          return { id: ver.id, numero: ver.numero, situacao: "aprovada" as const };
+        }
         // O pedido de ajustes do cliente foi atendido por esta versão.
         const depois = v.notaCliente === null ? {} : { notaCliente: null };
         await mudarStatusViagem(tx, usuario.id, v, { status: "aguardando_aprovacao", ...depois }, agora);
-        return { id: ver.id, numero: ver.numero };
+        return { id: ver.id, numero: ver.numero, situacao: "diretor" as const };
       });
     } catch (e) {
       if (e instanceof Desfazer) return e.falha;
@@ -262,7 +285,7 @@ export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada)
     if (ehFalha(r)) return r;
     revalidar(viagemId);
     // Só os quatro campos, montados à mão: nada da linha da versão sai para o cliente (Review Focus 3).
-    return { ok: true, id: r.id, numero: r.numero, situacao: "diretor" };
+    return { ok: true, id: r.id, numero: r.numero, situacao: r.situacao };
   });
 }
 
