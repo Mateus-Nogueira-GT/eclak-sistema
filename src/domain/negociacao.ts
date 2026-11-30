@@ -1,7 +1,8 @@
 /** Negociação: regras puras (sem banco). */
 
-import { piorCotacao, type CotacaoSnapshot, type ItemSnapshot, type Snapshot } from "./aprovacoes";
+import { piorCotacao, type CotacaoSnapshot, type ItemSnapshot, type ResultadoVersao, type Snapshot } from "./aprovacoes";
 import type { Moeda } from "./cambio";
+import { formatarReais } from "./dinheiro";
 import type { FormaPagamento } from "./precificacao";
 import {
   DIAS_VENCIMENTO_PROVISORIO,
@@ -19,6 +20,7 @@ import {
   type StatusPagamento,
   type StatusParcela,
 } from "./venda";
+import { MSG_SEM_PASSAGEIRO } from "./viagens-entrada";
 
 /** "15.000" → 15000n (percentual com 3 casas, em milésimos). */
 export function milesimos(pct: string): bigint {
@@ -338,7 +340,7 @@ export type PlanoConta =
        * Comissão a criar: a conta não tem comissão viva (nenhuma ou só `cancelada`), está `a_receber` e o snapshot
        * novo nesse tipo dá comissão > 0 (a mesma regra do item novo). Com ela, `comissaoPlano` é `null`.
        */
-      comissaoNova?: { baseBrl: bigint; pct: string; valorPrevisto: bigint } | null;
+      comissaoNova: { baseBrl: bigint; pct: string; valorPrevisto: bigint } | null;
     }
   | { acao: "cancelar"; contaId: string; cancelarComissaoId: string | null }
   | {
@@ -483,4 +485,194 @@ export function planejarContas(e: {
   }
   for (const g of depois) if (!continuam.has(g.itemId)) plano.push({ acao: "criar", gerada: g });
   return plano;
+}
+
+// ---------------------------------------------------------------------------
+// Plano da aplicação da V2 à venda (spec §6.5) e recusas (§6.7)
+// ---------------------------------------------------------------------------
+
+export type EstadoVenda = {
+  vendaId: string;
+  viagemId: string;
+  conciliada: boolean;
+  /** Venda de cartão direto no fornecedor (parcela `cartao_fornecedor` não cancelada). */
+  cartaoDireto: boolean;
+  total: bigint;
+  forma: FormaPagamento;
+  versao: { id: string; numero: number; snapshot: Snapshot; preco: bigint };
+  parcelas: ParcelaEstado[];
+  contas: ContaEstado[];
+  passageiros: string[];
+  faturaEmitida: boolean;
+  inicio: string;
+  fim: string;
+  hoje: string;
+};
+
+export type VersaoNova = { id: string; numero: number; snapshot: Snapshot; preco: bigint; forma: FormaPagamento; resultado: ResultadoVersao };
+
+export type Recusa = { codigo: "R1" | "R2" | "R10" | "R13" } | RecusaParcelas | RecusaContas;
+
+/** O que a aplicação fez, em JSON (dinheiro em centavos como string): gravado em `aplicacao` e lido na conferência. */
+export type ResumoAplicacao = {
+  totalAntes: string;
+  totalDepois: string;
+  /** Parcelas em aberto antes da aplicação. */
+  parcelasAntes: { id: string; numero: number; valor: string; vencimento: string }[];
+  /** Parcelas em aberto depois (as criadas sem id). */
+  parcelasDepois: { id: string | null; numero: number; valor: string; vencimento: string }[];
+  contasCriadas: string[];
+  contasAjustadas: string[];
+  contasCanceladas: string[];
+  contasRetiradas: { fornecedor: string; pago: string; noCartao: boolean }[];
+  pagoAcima: { fornecedor: string; valor: string }[];
+  comissoesCanceladas: string[];
+  passageirosEntram: string[];
+  passageirosSaem: string[];
+  faturaEmitida: boolean;
+};
+
+export type PlanoAplicacao = {
+  venda: { versaoId: string; total: bigint; forma: FormaPagamento; parcelas: number };
+  parcelas: PlanoParcelas;
+  contas: PlanoConta[];
+  passageiros: { entram: string[]; saem: string[] };
+  resumo: ResumoAplicacao;
+};
+
+const mesmoConjunto = (a: string[], b: string[]): boolean => {
+  const sa = new Set(a);
+  const sb = new Set(b);
+  return sa.size === sb.size && [...sa].every((x) => sb.has(x));
+};
+
+function resumir(estado: EstadoVenda, total: bigint, parcelas: PlanoParcelas, contas: PlanoConta[], entram: string[], saem: string[]): ResumoAplicacao {
+  const abertas = estado.parcelas.filter((p) => p.status === "a_receber").sort((a, b) => a.numero - b.numero);
+  const parcelasAntes = abertas.map((p) => ({ id: p.id, numero: p.numero, valor: p.valor.toString(), vencimento: p.vencimento }));
+  const porId = new Map(abertas.map((p) => [p.id, p]));
+  const parcelasDepois = parcelas.mudou
+    ? [
+        ...parcelas.alterar.map((a) => ({ id: a.id, numero: porId.get(a.id)!.numero, valor: a.valor.toString(), vencimento: a.vencimento })),
+        ...parcelas.criar.map((c) => ({ id: null, numero: c.numero, valor: c.valor.toString(), vencimento: c.vencimento })),
+      ]
+    : parcelasAntes;
+
+  const contaPorId = new Map(estado.contas.map((c) => [c.id, c]));
+  const rotulo = (id: string): string => rotuloConta(contaPorId.get(id)!);
+  const r: ResumoAplicacao = {
+    totalAntes: estado.total.toString(),
+    totalDepois: total.toString(),
+    parcelasAntes,
+    parcelasDepois,
+    contasCriadas: [],
+    contasAjustadas: [],
+    contasCanceladas: [],
+    contasRetiradas: [],
+    pagoAcima: [],
+    comissoesCanceladas: [],
+    passageirosEntram: entram,
+    passageirosSaem: saem,
+    faturaEmitida: estado.faturaEmitida,
+  };
+  for (const p of contas) {
+    if (p.acao === "criar") r.contasCriadas.push(p.gerada.fornecedor ?? p.gerada.descricao);
+    else if (p.acao === "ajustar") {
+      r.contasAjustadas.push(rotulo(p.contaId));
+      if (p.pagoAcima > 0n) r.pagoAcima.push({ fornecedor: rotulo(p.contaId), valor: p.pagoAcima.toString() });
+    } else if (p.acao === "cancelar") {
+      r.contasCanceladas.push(rotulo(p.contaId));
+      if (p.cancelarComissaoId) r.comissoesCanceladas.push(rotulo(p.contaId));
+    } else if (p.acao === "retirar") {
+      r.contasRetiradas.push({ fornecedor: rotulo(p.contaId), pago: p.pago.toString(), noCartao: p.noCartao });
+      if (p.cancelarComissaoId) r.comissoesCanceladas.push(rotulo(p.contaId));
+    }
+  }
+  return r;
+}
+
+/**
+ * Plano da aplicação da V2 à venda (§6.5), ou todas as recusas (§6.7) na ordem R1, R2, R10, R13, parcelas (R3/R4),
+ * contas (R5/R7). As recusas são acumuladas, não param na primeira. `passageirosNovos` nulo: a lista não muda.
+ * Uma V2 que só muda os passageiros não é R10.
+ */
+export function planejarAplicacao(
+  estado: EstadoVenda,
+  nova: VersaoNova,
+  ctx: { modalidades: Record<string, "net" | "comissionado">; passageirosNovos: string[] | null },
+): PlanoAplicacao | { recusas: Recusa[] } {
+  const recusas: Recusa[] = [];
+  const total = BigInt(nova.resultado.precoCliente!);
+  const novos = ctx.passageirosNovos;
+
+  if (estado.conciliada) recusas.push({ codigo: "R1" });
+  if (estado.cartaoDireto || nova.forma.tipo === "cartao_fornecedor") recusas.push({ codigo: "R2" });
+  const mesmosPassageiros = novos === null || mesmoConjunto(novos, estado.passageiros);
+  if (mesmosPassageiros && nadaMudou({ snapshot: estado.versao.snapshot, preco: estado.versao.preco, forma: estado.forma }, nova)) {
+    recusas.push({ codigo: "R10" });
+  }
+  if (novos !== null && novos.length === 0) recusas.push({ codigo: "R13" });
+
+  const parcelas = replanejarParcelas({
+    parcelas: estado.parcelas,
+    totalNovo: total,
+    formaAntiga: estado.forma,
+    formaNova: nova.forma,
+    taxaNova: BigInt(nova.resultado.taxa),
+    hoje: estado.hoje,
+  });
+  if ("codigo" in parcelas) recusas.push(parcelas);
+  const contas = planejarContas({ contas: estado.contas, antes: estado.versao.snapshot, depois: nova.snapshot, modalidades: ctx.modalidades, fim: estado.fim });
+  if (!Array.isArray(contas)) recusas.push(contas);
+
+  if (recusas.length > 0 || "codigo" in parcelas || !Array.isArray(contas)) return { recusas };
+
+  const atuais = new Set(estado.passageiros);
+  const entram = novos === null ? [] : [...new Set(novos)].filter((p) => !atuais.has(p));
+  const saem = novos === null ? [] : estado.passageiros.filter((p) => !novos.includes(p));
+  return {
+    venda: { versaoId: nova.id, total, forma: nova.forma, parcelas: nova.forma.parcelas },
+    parcelas,
+    contas,
+    passageiros: { entram, saem },
+    resumo: resumir(estado, total, parcelas, contas, entram, saem),
+  };
+}
+
+const MSG_ANEXO = "Há um documento anexado a uma cobrança desta venda. Fale com o financeiro.";
+
+/**
+ * Texto da recusa (§6.7, N12). `estrategico` falso (consultor e operacional): nunca cita valor nem a situação de um
+ * pagamento. Verdadeiro (Diretor e financeiro): o texto detalhado, com o dinheiro em `formatarReais`.
+ * `nomes.cartao`: o nome do cartão da R7; sem ele, a frase sai sem o nome.
+ */
+export function mensagemDaRecusa(r: Recusa, estrategico: boolean, nomes?: { cartao?: string }): string {
+  switch (r.codigo) {
+    case "R1":
+      return "Viagem conciliada: a negociação depende do Diretor desfazer a conciliação.";
+    case "R2":
+      return estrategico
+        ? "Cartão direto: o repasse liga a parcela às contas do fornecedor (`vendaCartaoDireto`, `pagoNoCartao`); refazer quebraria o repasse esperado."
+        : "Venda paga no cartão do fornecedor: a negociação depois da venda é feita com o financeiro, fora do sistema.";
+    case "R3":
+      return estrategico
+        ? `O novo total (${formatarReais(r.total)}) é menor que o já recebido e cancelado (${formatarReais(r.minimo)}). Envie a negociação com total de pelo menos ${formatarReais(r.minimo)} e registre a devolução da diferença ao cliente em Reembolsos (Pix, transferência ou crédito).`
+        : "O novo valor não cabe na venda como está. Fale com o financeiro.";
+    case "R4":
+      return estrategico ? `Remova o anexo da parcela ${r.numero} de ${r.totalParcelas} antes de aplicar a negociação.` : MSG_ANEXO;
+    case "R5":
+      return estrategico ? `Remova os anexos dos pagamentos de ${r.fornecedor} antes de aplicar a negociação.` : MSG_ANEXO;
+    case "R7": {
+      if (!estrategico) return MSG_ANEXO;
+      const cartao = nomes?.cartao ? `cartão ${nomes.cartao}` : "cartão";
+      return `A fatura do ${cartao} deste ciclo já foi paga: desfaça a baixa da fatura ou acerte o pagamento antes.`;
+    }
+    case "R10":
+      return "Nada mudou em relação à versão vendida.";
+    case "R13":
+      return MSG_SEM_PASSAGEIRO;
+    default: {
+      const nunca: never = r;
+      throw new Error(`Recusa desconhecida: ${JSON.stringify(nunca)}`);
+    }
+  }
 }

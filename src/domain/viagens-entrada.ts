@@ -5,6 +5,7 @@ import { lerPercentual, lerReais } from "./dinheiro";
 import type { TipoItem } from "./precificacao";
 
 export const MSG_PASSAGEIRO_ALHEIO = "Passageiro não pertence a este cliente";
+export const MSG_SEM_PASSAGEIRO = "Escolha ao menos um passageiro";
 export const MSG_TAXA_AUTOMATICA = "A taxa de roteiro é automática";
 const MSG_VOLTA = "A volta não pode ser antes da ida";
 
@@ -55,9 +56,9 @@ const camposOrcamento = {
   fim: camposViagem.fim,
   passageiros: z
     .array(z.string({ error: MSG_PASSAGEIRO_ALHEIO }).regex(UUID, MSG_PASSAGEIRO_ALHEIO), {
-      error: "Escolha ao menos um passageiro",
+      error: MSG_SEM_PASSAGEIRO,
     })
-    .min(1, "Escolha ao menos um passageiro")
+    .min(1, MSG_SEM_PASSAGEIRO)
     .max(MAX_PASSAGEIROS, "Passageiros demais")
     .transform((ids) => [...new Set(ids.map((x) => x.toLowerCase()))]),
   observacoes: camposViagem.observacoes,

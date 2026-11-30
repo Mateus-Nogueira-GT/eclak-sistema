@@ -6,12 +6,18 @@ import {
   cotacaoIgualABase,
   dentroDaMargemMinima,
   herdarAjustes,
+  mensagemDaRecusa,
   mesmaForma,
   milesimos,
   nadaMudou,
+  planejarAplicacao,
   planejarContas,
   replanejarParcelas,
   type ContaEstado,
+  type EstadoVenda,
+  type PlanoAplicacao,
+  type Recusa,
+  type VersaoNova,
   type PagamentoEstado,
   type ParcelaEstado,
   type PlanoConta,
@@ -19,7 +25,7 @@ import {
 } from "@/domain/negociacao";
 import { contasDoSnapshot, type ContaGerada } from "@/domain/venda";
 import type { FormaPagamento } from "@/domain/precificacao";
-import type { CotacaoSnapshot, ItemSnapshot, Snapshot } from "@/domain/aprovacoes";
+import type { CotacaoSnapshot, ItemSnapshot, ResultadoVersao, Snapshot } from "@/domain/aprovacoes";
 import { margemDaAprovacao } from "@/domain/precificacao";
 import { REGRAS_INICIAIS } from "@/domain/regras";
 
@@ -704,5 +710,352 @@ describe("contas a pagar na V2", () => {
         { acao: "manter", contaId: "cT" },
       ]);
     });
+  });
+});
+
+describe("planejarAplicacao (§6.5, §6.7)", () => {
+  const FIM = "2027-01-15";
+  const MOD: Record<string, "net" | "comissionado"> = { fP: "comissionado", fN: "net" };
+  const hotelCot = (valorBrl: string) => cot("H1", valorBrl, { fornecedorId: "fP", fornecedor: "Palazzo Hotels", comissaoPct: "4.000" });
+  const hotel = (c: CotacaoSnapshot) => ({ ...item("IH", [c]), servico: "Palazzo 5 noites" });
+  const traslado = () => ({ ...item("IT", [cot("T1", "50000", { fornecedorId: "fN", fornecedor: "Transfer", comissaoPct: "0.000" })]), tipo: "Transfer" as const });
+  const ANTES = snap([hotel(hotelCot("310600")), traslado()]);
+  const DEPOIS = snap([hotel(hotelCot("280000")), traslado()]);
+  const boleto4: FormaPagamento = { tipo: "boleto", parcelas: 4 };
+  const venc = ["2026-12-10", "2027-01-10", "2027-02-10", "2027-03-10"];
+
+  const parcelas = (over: Partial<ParcelaEstado>[] = []): ParcelaEstado[] =>
+    [1, 2, 3, 4].map((n) => ({
+      id: `r${n}`,
+      numero: n,
+      totalParcelas: 4,
+      status: n === 1 ? ("recebida" as const) : ("a_receber" as const),
+      valor: 250000n,
+      vencimento: venc[n - 1],
+      meio: "boleto" as const,
+      taxaPrevista: 0n,
+      temAnexo: false,
+      ...(over[n - 1] ?? {}),
+    }));
+  const pag = (id: string, extra: Partial<PagamentoEstado> = {}): PagamentoEstado => ({
+    id,
+    numero: 1,
+    status: "a_pagar",
+    valorOriginal: 310600n,
+    valorBrlPrevisto: 310600n,
+    valorBrlPago: null,
+    faturaCartaoId: null,
+    repasseParcelaId: null,
+    temAnexo: false,
+    ...extra,
+  });
+  const contaHotel = (extra: Partial<ContaEstado> = {}): ContaEstado => ({
+    id: "cH",
+    itemId: "IH",
+    fornecedorId: "fP",
+    fornecedor: "Palazzo Hotels",
+    descricao: "Palazzo 5 noites",
+    moeda: "BRL",
+    status: "a_pagar",
+    previstoBrl: 310600n,
+    previstoVendaBrl: 310600n,
+    comissaoTipo: "a_receber",
+    comissaoTipoVenda: "a_receber",
+    retiradaVersaoId: null,
+    pagamentos: [pag("pH")],
+    comissao: { id: "k1", status: "prevista", valorPrevisto: 12424n },
+    temReembolso: false,
+    cicloDeHojePago: false,
+    ...extra,
+  });
+  const contaTraslado = (): ContaEstado => ({
+    ...contaHotel(),
+    id: "cT",
+    itemId: "IT",
+    fornecedorId: "fN",
+    fornecedor: "Transfer",
+    descricao: "Servico IT",
+    previstoBrl: 50000n,
+    previstoVendaBrl: 50000n,
+    comissaoTipo: "descontada",
+    comissaoTipoVenda: "descontada",
+    pagamentos: [pag("pT", { valorOriginal: 50000n, valorBrlPrevisto: 50000n })],
+    comissao: null,
+  });
+  const estado = (extra: Partial<EstadoVenda> = {}): EstadoVenda => ({
+    vendaId: "v1",
+    viagemId: "vg1",
+    conciliada: false,
+    cartaoDireto: false,
+    total: 1000000n,
+    forma: boleto4,
+    versao: { id: "ver1", numero: 1, snapshot: ANTES, preco: 980000n },
+    parcelas: parcelas(),
+    contas: [contaHotel(), contaTraslado()],
+    passageiros: ["p1"],
+    faturaEmitida: false,
+    inicio: "2027-01-10",
+    fim: FIM,
+    hoje: "2026-12-15",
+    ...extra,
+  });
+  const resultado = (precoCliente: string, taxa = "0"): ResultadoVersao => ({
+    custo: "0",
+    imposto: "0",
+    taxa,
+    antes: "0",
+    antesPct: "0.0",
+    fixo: "0",
+    final: "0",
+    finalPct: "0.0",
+    diasCobertos: "0",
+    custoEscolhidas: "0",
+    margemExtra: "0",
+    precoCalculado: null,
+    precoCliente,
+  });
+  const nova = (extra: Partial<VersaoNova> = {}): VersaoNova => ({
+    id: "ver2",
+    numero: 2,
+    snapshot: DEPOIS,
+    preco: 880000n,
+    forma: boleto4,
+    resultado: resultado("900000"),
+    ...extra,
+  });
+  const ctx = (passageirosNovos: string[] | null = null) => ({ modalidades: MOD, passageirosNovos });
+  const plano = (r: ReturnType<typeof planejarAplicacao>): PlanoAplicacao => {
+    if ("recusas" in r) throw new Error("recusas inesperadas " + r.recusas.map((x) => x.codigo).join(","));
+    return r;
+  };
+  const recusas = (r: ReturnType<typeof planejarAplicacao>): Recusa[] => {
+    if (!("recusas" in r)) throw new Error("plano inesperado");
+    return r.recusas;
+  };
+
+  it("V2 com valores novos: plano com a venda, parcelas, contas e resumo", () => {
+    const p = plano(planejarAplicacao(estado(), nova(), ctx()));
+    expect(p.venda).toEqual({ versaoId: "ver2", total: 900000n, forma: boleto4, parcelas: 4 });
+    expect(p.parcelas.mudou).toBe(true);
+    expect(p.parcelas.alterar.map((x) => x.valor)).toEqual([216666n, 216666n, 216668n]);
+    expect(p.contas.map((c) => c.acao)).toEqual(["ajustar", "manter"]);
+    expect(p.passageiros).toEqual({ entram: [], saem: [] });
+    expect(p.resumo).toEqual({
+      totalAntes: "1000000",
+      totalDepois: "900000",
+      parcelasAntes: [
+        { id: "r2", numero: 2, valor: "250000", vencimento: "2027-01-10" },
+        { id: "r3", numero: 3, valor: "250000", vencimento: "2027-02-10" },
+        { id: "r4", numero: 4, valor: "250000", vencimento: "2027-03-10" },
+      ],
+      parcelasDepois: [
+        { id: "r2", numero: 2, valor: "216666", vencimento: "2027-01-10" },
+        { id: "r3", numero: 3, valor: "216666", vencimento: "2027-02-10" },
+        { id: "r4", numero: 4, valor: "216668", vencimento: "2027-03-10" },
+      ],
+      contasCriadas: [],
+      contasAjustadas: ["Palazzo Hotels"],
+      contasCanceladas: [],
+      contasRetiradas: [],
+      pagoAcima: [],
+      comissoesCanceladas: [],
+      passageirosEntram: [],
+      passageirosSaem: [],
+      faturaEmitida: false,
+    });
+    expect(() => JSON.stringify(p.resumo)).not.toThrow();
+  });
+
+  it("resumo.totalDepois é o precoCliente (não o preço)", () => {
+    const p = plano(planejarAplicacao(estado(), nova({ preco: 1n, resultado: resultado("950000") }), ctx()));
+    expect(p.resumo.totalDepois).toBe("950000");
+    expect(p.venda.total).toBe(950000n);
+  });
+
+  it("parcelas criadas aparecem no resumo sem id", () => {
+    const p = plano(planejarAplicacao(estado(), nova({ forma: { tipo: "boleto", parcelas: 5 }, resultado: resultado("1000000") }), ctx()));
+    expect(p.venda.parcelas).toBe(5);
+    expect(p.resumo.parcelasDepois.map((x) => [x.id, x.numero, x.valor])).toEqual([
+      ["r2", 2, "187500"],
+      ["r3", 3, "187500"],
+      ["r4", 4, "187500"],
+      [null, 5, "187500"],
+    ]);
+  });
+
+  it("resumo: retirada com pago, comissão cancelada, conta cancelada, passageiros e fatura", () => {
+    const e = estado({
+      contas: [
+        contaHotel({ pagamentos: [pag("pH1", { status: "pago", valorBrlPago: 100000n }), pag("pH2", { valorBrlPrevisto: 210600n })] }),
+        contaTraslado(),
+      ],
+      faturaEmitida: true,
+    });
+    const v = nova({ snapshot: snap([], ["p1"]), resultado: resultado("1000000") });
+    const p = plano(planejarAplicacao(e, v, ctx(["p2"])));
+    expect(p.contas.map((c) => c.acao)).toEqual(["retirar", "cancelar"]);
+    expect(p.resumo).toMatchObject({
+      contasCriadas: [],
+      contasAjustadas: [],
+      contasCanceladas: ["Transfer"],
+      contasRetiradas: [{ fornecedor: "Palazzo Hotels", pago: "100000", noCartao: false }],
+      comissoesCanceladas: ["Palazzo Hotels"],
+      passageirosEntram: ["p2"],
+      passageirosSaem: ["p1"],
+      faturaEmitida: true,
+    });
+    expect(p.passageiros).toEqual({ entram: ["p2"], saem: ["p1"] });
+  });
+
+  it("resumo: pago acima do novo valor e conta criada", () => {
+    const e = estado({ contas: [contaHotel({ pagamentos: [pag("pH", { status: "pago", valorBrlPago: 300000n })] }), contaTraslado()] });
+    const passeio = { ...item("IP", [cot("Q1", "40000", { fornecedorId: "fN", fornecedor: "Passeios", comissaoPct: "0.000" })]), tipo: "Passeio" as const };
+    const v = nova({ snapshot: snap([hotel(hotelCot("280000")), traslado(), passeio]) });
+    const p = plano(planejarAplicacao(e, v, ctx()));
+    expect(p.resumo.pagoAcima).toEqual([{ fornecedor: "Palazzo Hotels", valor: "20000" }]);
+    expect(p.resumo.contasCriadas).toEqual(["Passeios"]);
+  });
+
+  describe("cada recusa sozinha", () => {
+    it("R1: viagem conciliada", () => {
+      expect(recusas(planejarAplicacao(estado({ conciliada: true }), nova(), ctx()))).toEqual([{ codigo: "R1" }]);
+    });
+    it("R2: venda de cartão direto", () => {
+      expect(recusas(planejarAplicacao(estado({ cartaoDireto: true }), nova(), ctx()))).toEqual([{ codigo: "R2" }]);
+    });
+    it("R2: nova forma no cartão do fornecedor", () => {
+      expect(recusas(planejarAplicacao(estado(), nova({ forma: { tipo: "cartao_fornecedor", parcelas: 1 } }), ctx()))).toEqual([{ codigo: "R2" }]);
+    });
+    it("R3: novo total abaixo do recebido + cancelado", () => {
+      expect(recusas(planejarAplicacao(estado(), nova({ resultado: resultado("200000") }), ctx()))).toEqual([
+        { codigo: "R3", total: 200000n, minimo: 250000n },
+      ]);
+    });
+    it("R4: parcela que seria apagada tem anexo", () => {
+      const e = estado({ parcelas: parcelas([{}, {}, { temAnexo: true }]) });
+      expect(recusas(planejarAplicacao(e, nova({ forma: { tipo: "boleto", parcelas: 2 } }), ctx()))).toEqual([
+        { codigo: "R4", numero: 3, totalParcelas: 4 },
+      ]);
+    });
+    it("R5: pagamento que seria apagado tem anexo", () => {
+      const e = estado({
+        contas: [contaHotel({ pagamentos: [pag("pH1", { status: "pago", valorBrlPago: 100000n }), pag("pH2", { temAnexo: true })] }), contaTraslado()],
+      });
+      expect(recusas(planejarAplicacao(e, nova({ snapshot: snap([traslado()]) }), ctx()))).toEqual([{ codigo: "R5", fornecedor: "Palazzo Hotels" }]);
+    });
+    it("R7: complemento numa fatura do cartão já paga", () => {
+      const e = estado({
+        contas: [contaHotel({ pagamentos: [pag("pH", { status: "pago", valorBrlPago: 310600n })], cicloDeHojePago: true }), contaTraslado()],
+      });
+      const v = nova({ snapshot: snap([hotel(hotelCot("350000")), traslado()]) });
+      expect(recusas(planejarAplicacao(e, v, ctx()))).toEqual([{ codigo: "R7", fornecedor: "Palazzo Hotels" }]);
+    });
+    it("R10: nada mudou (sem passageiros novos ou com a mesma lista)", () => {
+      const igual = nova({ snapshot: ANTES, preco: 980000n, resultado: resultado("1000000") });
+      expect(recusas(planejarAplicacao(estado(), igual, ctx()))).toEqual([{ codigo: "R10" }]);
+      expect(recusas(planejarAplicacao(estado(), igual, ctx(["p1"])))).toEqual([{ codigo: "R10" }]);
+    });
+    it("R13: lista de passageiros vazia", () => {
+      expect(recusas(planejarAplicacao(estado(), nova(), ctx([])))).toEqual([{ codigo: "R13" }]);
+    });
+  });
+
+  it("recusas acumuladas: R3 e R5 juntas", () => {
+    const e = estado({
+      contas: [contaHotel({ pagamentos: [pag("pH1", { status: "pago", valorBrlPago: 100000n }), pag("pH2", { temAnexo: true })] }), contaTraslado()],
+    });
+    const v = nova({ snapshot: snap([traslado()]), resultado: resultado("200000") });
+    expect(recusas(planejarAplicacao(e, v, ctx())).map((r) => r.codigo)).toEqual(["R3", "R5"]);
+  });
+
+  it("recusas na ordem R1, R2, R10, R13", () => {
+    const e = estado({ conciliada: true, cartaoDireto: true });
+    const igual = nova({ snapshot: ANTES, preco: 980000n, resultado: resultado("1000000") });
+    expect(recusas(planejarAplicacao(e, igual, ctx([]))).map((r) => r.codigo)).toEqual(["R1", "R2", "R13"]);
+    expect(recusas(planejarAplicacao(e, igual, ctx())).map((r) => r.codigo)).toEqual(["R1", "R2", "R10"]);
+  });
+
+  it("V2 só de passageiros não é R10: parcelas sem mudança, contas mantidas, p3 entra", () => {
+    const igual = nova({ snapshot: ANTES, preco: 980000n, resultado: resultado("1000000") });
+    const p = plano(planejarAplicacao(estado(), igual, ctx(["p1", "p3"])));
+    expect(p.parcelas.mudou).toBe(false);
+    expect(p.contas.every((c) => c.acao === "manter")).toBe(true);
+    expect(p.passageiros).toEqual({ entram: ["p3"], saem: [] });
+    expect(p.resumo.parcelasDepois).toEqual(p.resumo.parcelasAntes);
+  });
+
+  it("V2 igual com o ajuste herdado do Diretor → R10", () => {
+    const base = snap([hotel(hotelCot("310600")), traslado()]);
+    const vigente = snap([hotel(marcada(hotelCot("290000"))), traslado()]);
+    const herdados = herdarAjustes(vigente, [base], base.itens);
+    const e = estado({ versao: { id: "ver1", numero: 1, snapshot: vigente, preco: 980000n } });
+    const v = nova({ snapshot: { ...base, itens: herdados }, preco: 980000n, resultado: resultado("1000000") });
+    expect(recusas(planejarAplicacao(e, v, ctx()))).toEqual([{ codigo: "R10" }]);
+  });
+});
+
+describe("mensagemDaRecusa (§6.7, N12)", () => {
+  const R4_CONSULTOR = "Há um documento anexado a uma cobrança desta venda. Fale com o financeiro.";
+  const todas: Recusa[] = [
+    { codigo: "R1" },
+    { codigo: "R2" },
+    { codigo: "R3", total: 900000n, minimo: 950000n },
+    { codigo: "R4", numero: 4, totalParcelas: 4 },
+    { codigo: "R5", fornecedor: "Palazzo Hotels" },
+    { codigo: "R7", fornecedor: "Palazzo Hotels" },
+    { codigo: "R10" },
+    { codigo: "R13" },
+  ];
+
+  it("R3: sem valores para o consultor; detalhada com formatarReais", () => {
+    const r: Recusa = { codigo: "R3", total: 900000n, minimo: 950000n };
+    expect(mensagemDaRecusa(r, false)).toBe("O novo valor não cabe na venda como está. Fale com o financeiro.");
+    expect(mensagemDaRecusa(r, true)).toBe(
+      "O novo total (R$ 9.000,00) é menor que o já recebido e cancelado (R$ 9.500,00). Envie a negociação com total de pelo menos R$ 9.500,00 e registre a devolução da diferença ao cliente em Reembolsos (Pix, transferência ou crédito).",
+    );
+  });
+
+  it("R4: documento anexado; detalhada com a parcela", () => {
+    const r: Recusa = { codigo: "R4", numero: 4, totalParcelas: 4 };
+    expect(mensagemDaRecusa(r, false)).toBe(R4_CONSULTOR);
+    expect(mensagemDaRecusa(r, true)).toBe("Remova o anexo da parcela 4 de 4 antes de aplicar a negociação.");
+  });
+
+  it("R5 e R7: iguais à R4 para o consultor; detalhadas com o fornecedor e o cartão", () => {
+    expect(mensagemDaRecusa({ codigo: "R5", fornecedor: "Palazzo Hotels" }, false)).toBe(R4_CONSULTOR);
+    expect(mensagemDaRecusa({ codigo: "R5", fornecedor: "Palazzo Hotels" }, true)).toBe(
+      "Remova os anexos dos pagamentos de Palazzo Hotels antes de aplicar a negociação.",
+    );
+    expect(mensagemDaRecusa({ codigo: "R7", fornecedor: "Palazzo Hotels" }, false, { cartao: "Itaú Black" })).toBe(R4_CONSULTOR);
+    expect(mensagemDaRecusa({ codigo: "R7", fornecedor: "Palazzo Hotels" }, true, { cartao: "Itaú Black" })).toBe(
+      "A fatura do cartão Itaú Black deste ciclo já foi paga: desfaça a baixa da fatura ou acerte o pagamento antes.",
+    );
+    expect(mensagemDaRecusa({ codigo: "R7", fornecedor: "Palazzo Hotels" }, true)).toBe(
+      "A fatura do cartão deste ciclo já foi paga: desfaça a baixa da fatura ou acerte o pagamento antes.",
+    );
+  });
+
+  it("R1, R2, R10 e R13: os textos do §6.7", () => {
+    const conciliada = "Viagem conciliada: a negociação depende do Diretor desfazer a conciliação.";
+    expect(mensagemDaRecusa({ codigo: "R1" }, false)).toBe(conciliada);
+    expect(mensagemDaRecusa({ codigo: "R1" }, true)).toBe(conciliada);
+    expect(mensagemDaRecusa({ codigo: "R2" }, false)).toBe(
+      "Venda paga no cartão do fornecedor: a negociação depois da venda é feita com o financeiro, fora do sistema.",
+    );
+    expect(mensagemDaRecusa({ codigo: "R2" }, true)).toBe(
+      "Cartão direto: o repasse liga a parcela às contas do fornecedor (`vendaCartaoDireto`, `pagoNoCartao`); refazer quebraria o repasse esperado.",
+    );
+    expect(mensagemDaRecusa({ codigo: "R10" }, false)).toBe("Nada mudou em relação à versão vendida.");
+    expect(mensagemDaRecusa({ codigo: "R10" }, true)).toBe("Nada mudou em relação à versão vendida.");
+    expect(mensagemDaRecusa({ codigo: "R13" }, false)).toBe("Escolha ao menos um passageiro");
+    expect(mensagemDaRecusa({ codigo: "R13" }, true)).toBe("Escolha ao menos um passageiro");
+  });
+
+  it("nenhuma mensagem ao consultor e ao operacional cita valor (R$ ou número)", () => {
+    for (const r of todas) {
+      const m = mensagemDaRecusa(r, false, { cartao: "Itaú Black" });
+      expect(m, r.codigo).not.toMatch(/R\$|\d/);
+      expect(m.length, r.codigo).toBeGreaterThan(0);
+    }
   });
 });
