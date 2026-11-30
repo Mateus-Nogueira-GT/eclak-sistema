@@ -202,8 +202,11 @@ const ultimaAuditoria = async (tabela: string) =>
   (await db.select({ id: auditoria.id }).from(auditoria).where(eq(auditoria.tabela, tabela)).orderBy(asc(auditoria.id))).at(-1)?.id ?? null;
 /** Espera até alguma conexão estar parada no `pg_sleep` do trigger (a primeira transação já tem as travas). */
 async function quandoDormir(): Promise<void> {
-  for (let i = 0; i < 200; i++) {
-    const r = await db.execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where wait_event = 'PgSleep'`);
+  const prazo = Date.now() + 45_000;
+  while (Date.now() < prazo) {
+    const r = await db.execute<{ n: number }>(
+      sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event = 'PgSleep'`,
+    );
     if (r[0].n > 0) return;
     await new Promise((ok) => setTimeout(ok, 25));
   }

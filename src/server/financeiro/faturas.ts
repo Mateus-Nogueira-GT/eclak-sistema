@@ -20,10 +20,12 @@ import { travarViagem } from "@/server/trava-viagem";
 import { falha, type Falha } from "./baixas-viagem";
 
 // Fora dos arquivos "use server" de propósito: nada aqui vira endpoint. Núcleo da emissão e da reemissão de
-// faturas, na transação de quem chama. Ordem das travas: viagem (`travarViagem`, a mesma das baixas e do
-// cancelamento de parcela) → fatura `for update` → pessoas `for share` (etapa 3, em `motivosDasVendas`) → contador
-// `for update`. O número vem da linha única `faturas_contador`, lida
-// com `for update` e avançada na mesma transação: rollback não consome número (nunca uma `sequence`).
+// faturas, na transação de quem chama. Ordem das travas (spec da etapa 3, §7), com `travarViagem` (a mesma das
+// baixas e do cancelamento de parcela) e as pessoas `for share` em `motivosDasVendas`:
+// - emissão: viagem → (fatura repetida, só leitura) → pessoas `for share` → contador `for update`;
+// - reemissão: viagem → fatura `for update` → pessoas `for share`.
+// O número vem da linha única `faturas_contador`, lida com `for update` e avançada na mesma transação: rollback não
+// consome número (nunca uma `sequence`).
 
 export const VENDA_NAO_ENCONTRADA = falha("Venda não encontrada");
 export const FATURA_NAO_ENCONTRADA = falha("Fatura não encontrada");

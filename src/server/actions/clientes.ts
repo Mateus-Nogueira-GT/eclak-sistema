@@ -149,7 +149,7 @@ async function salvar(
         if (!atualizadoEmEsperado || new Date(atualizadoEmEsperado).getTime() !== atual.atualizadoEm.getTime()) {
           return CONCORRENCIA;
         }
-        psAntes = await tx.select().from(pessoas).where(ativasDe(id)).orderBy(pessoas.ordem).for("update");
+        psAntes = await tx.select().from(pessoas).where(ativasDe(id)).orderBy(pessoas.ordem, pessoas.id).for("update");
         const doCliente = new Set(psAntes.map((x) => x.id));
         if (idsInformados.some((x) => !doCliente.has(x))) return PESSOA_ALHEIA;
         antes = agregado(atual, psAntes);
