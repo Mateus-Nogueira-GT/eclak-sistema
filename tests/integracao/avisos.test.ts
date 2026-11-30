@@ -256,7 +256,7 @@ describe("avisos novos da central", () => {
     expect(await doTipo(us.consultor.id, "aniversario")).toEqual([]);
   }, 60_000);
 
-  it("pre_cadastro e dados_para_faturar: Comercial (consultor e diretor), somem ao completar; conciliada não gera o segundo", async () => {
+  it("pre_cadastro e dados_para_faturar: Comercial (consultor, diretor e operacional), somem ao completar; conciliada não gera o segundo", async () => {
     const inicio = somarDias(HOJE, 20);
     await moverViagem(x.viagemId, inicio, somarDias(inicio, 6));
     const [v] = await db.select({ clienteId: viagens.clienteId }).from(viagens).where(eq(viagens.id, x.viagemId));
@@ -293,8 +293,8 @@ describe("avisos novos da central", () => {
     expect(await tipos(us.diretor.id)).toEqual(esperados);
     expect(await tipos(us.fin_operacional.id)).toEqual([]);
     expect(await tipos(us.fin_estrategico.id)).toEqual([]);
-    // Task 10: o operacional passa a ver o setor Comercial; esta asserção muda
-    expect(await tipos(us.operacional.id)).toEqual([]);
+    // C12 (etapa 2): o operacional recebe o setor Comercial, e com ele os dois avisos.
+    expect(await tipos(us.operacional.id)).toEqual(esperados);
 
     // Completar: tipo escolhido e passaportes cadastrados.
     const ps = await db.select().from(pessoas).where(eq(pessoas.clienteId, v.clienteId)).orderBy(asc(pessoas.ordem));
@@ -318,6 +318,7 @@ describe("avisos novos da central", () => {
     );
     expect(await tipos(us.consultor.id)).toEqual([]);
     expect(await tipos(us.diretor.id)).toEqual([]);
+    expect(await tipos(us.operacional.id)).toEqual([]);
 
     // Conciliada não gera "dados_para_faturar"; o pré-cadastro continua.
     await db.update(clientes).set({ preCadastro: true }).where(eq(clientes.id, v.clienteId));

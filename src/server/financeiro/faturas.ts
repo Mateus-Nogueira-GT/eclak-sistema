@@ -13,6 +13,7 @@ import {
 import type { FormaPagamento } from "@/domain/precificacao";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { registrarAuditoria } from "@/server/auditoria";
+import { faltasDasViagens } from "@/server/clientes/faltas";
 import { db, type Transacao } from "@/server/db/client";
 import { clientes, faturas, faturasContador, faturasVersoes, parcelasReceber, vendas, viagens, type DadosFatura } from "@/server/db/schema";
 import { travarViagem } from "@/server/trava-viagem";
@@ -20,7 +21,8 @@ import { falha, type Falha } from "./baixas-viagem";
 
 // Fora dos arquivos "use server" de propósito: nada aqui vira endpoint. Núcleo da emissão e da reemissão de
 // faturas, na transação de quem chama. Ordem das travas: viagem (`travarViagem`, a mesma das baixas e do
-// cancelamento de parcela) → fatura/contador `for update`. O número vem da linha única `faturas_contador`, lida
+// cancelamento de parcela) → fatura `for update` → pessoas `for share` (etapa 3, em `motivosDasVendas`) → contador
+// `for update`. O número vem da linha única `faturas_contador`, lida
 // com `for update` e avançada na mesma transação: rollback não consome número (nunca uma `sequence`).
 
 export const VENDA_NAO_ENCONTRADA = falha("Venda não encontrada");
@@ -43,20 +45,33 @@ export async function parcelasAtuais(leitor: Leitor, vendaIds: string[]): Promis
 
 /**
  * Bloqueios da fatura de cada venda (spec §6.8): o único caminho de leitura da regra `motivosParaNaoFaturar`, usado
- * pela fila (`vendasParaFaturar`) e pelos dois núcleos abaixo, que passam a `tx` depois de `travarViagem`. Esta etapa
- * lê `vendas`; a etapa 3 acrescenta aqui o titular e os passageiros (`for share` na transação) e a etapa 4 a
+ * pela fila (`vendasParaFaturar`) e pelos dois núcleos abaixo, que passam a `tx` depois de `travarViagem`. Lê
+ * `vendas` e, pela etapa 3, o titular e os passageiros da viagem (`faltasDasViagens`); a etapa 4 acrescenta a
  * negociação a conferir. Venda que não existe não volta no mapa: quem chama trata a ausência como recusa.
- * O `leitor` não diz se há transação: a etapa 3 pode ler as pessoas `for share` sempre, porque fora da transação
- * (a fila, em autocommit) a trava acaba com a própria consulta e não prende nada.
+ * Na transação da fatura (`leitor !== db`) as pessoas são lidas `for share`: um `salvarCliente` concorrente (que as
+ * trava `for update`) termina antes ou espera a fatura. A fila (`db`, autocommit) lê sem trava.
  */
 export async function motivosDasVendas(leitor: Leitor, vendaIds: string[]): Promise<Map<string, BloqueioFatura[]>> {
   const mapa = new Map<string, BloqueioFatura[]>();
   if (vendaIds.length === 0) return mapa;
   const linhas = await leitor
-    .select({ id: vendas.id, conferidaEm: vendas.conferidaEm, faturaNome: vendas.faturaNome, faturaDocumento: vendas.faturaDocumento })
+    .select({
+      id: vendas.id,
+      viagemId: vendas.viagemId,
+      conferidaEm: vendas.conferidaEm,
+      faturaNome: vendas.faturaNome,
+      faturaDocumento: vendas.faturaDocumento,
+    })
     .from(vendas)
     .where(inArray(vendas.id, vendaIds));
-  for (const { id, ...situacao } of linhas) mapa.set(id, motivosParaNaoFaturar(situacao));
+  if (linhas.length === 0) return mapa;
+  const faltas = await faltasDasViagens(leitor, [...new Set(linhas.map((l) => l.viagemId))], { travar: leitor !== db });
+  for (const { id, viagemId, ...situacao } of linhas) {
+    const f = faltas.get(viagemId);
+    // Toda venda tem viagem (FK); sem a entrada, nunca liberar por ausência: a venda fica fora do mapa (recusa).
+    if (!f) continue;
+    mapa.set(id, motivosParaNaoFaturar({ ...situacao, faltas: f }));
+  }
   return mapa;
 }
 

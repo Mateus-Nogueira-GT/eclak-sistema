@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
 import { faltasComNomes, faltasParaFaturar, textoDasFaltas, type FaltasParaFaturar, type PessoaParaFaturar } from "@/domain/clientes";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { db, type Transacao } from "@/server/db/client";
@@ -16,8 +16,16 @@ const colunas = {
 
 /**
  * Faltas de cada viagem: titular não removido do cliente da viagem e passageiros não removidos (ordem da pessoa).
- * Com `travar`, lê as pessoas `for share of pessoas` (transação da fatura, depois de `travarViagem`); nunca trava
- * clientes nem viagens. Toda viagem encontrada tem entrada no mapa, com ou sem faltas.
+ * Toda viagem encontrada tem entrada no mapa, com ou sem faltas.
+ *
+ * Com `travar` (transação da fatura, depois de `travarViagem`): primeiro trava `for share` todas as pessoas dos
+ * clientes e todas as passageiras das viagens (removidas inclusive), e só depois lê o titular e os passageiros.
+ * Ler já travando, em duas consultas ou numa só, não basta em READ COMMITTED: um `salvarCliente` concorrente que
+ * troca o titular (tira `titular` da antiga, põe na nova) faz a consulta que esperou a trava rechecar a linha antiga
+ * (não é mais titular) sem enxergar a nova no seu retrato, e a leitura acusaria "Falta o CPF do titular" sem faltar.
+ * Travando antes, a espera acontece numa consulta própria e as leituras seguintes, com retrato novo, veem o
+ * `salvarCliente` inteiro (ou nada dele: ele espera a fatura no `for update` das pessoas). Nunca trava clientes nem
+ * viagens. Ordem: viagem → fatura → pessoas → contador.
  */
 export async function faltasDasViagens(
   leitor: Leitor,
@@ -28,21 +36,33 @@ export async function faltasDasViagens(
   if (viagemIds.length === 0) return mapa;
   const vs = await leitor.select({ id: viagens.id, clienteId: viagens.clienteId }).from(viagens).where(inArray(viagens.id, viagemIds));
   if (vs.length === 0) return mapa;
+  const clienteIds = [...new Set(vs.map((v) => v.clienteId))];
+  const vIds = vs.map((v) => v.id);
 
-  const titularesQ = leitor
+  if (opcoes.travar) {
+    const passageiras = leitor.select({ id: viagemPassageiros.pessoaId }).from(viagemPassageiros).where(inArray(viagemPassageiros.viagemId, vIds));
+    await leitor
+      .select({ id: pessoas.id })
+      .from(pessoas)
+      .where(or(inArray(pessoas.clienteId, clienteIds), inArray(pessoas.id, passageiras)))
+      // A mesma ordem do `for update` de `salvarCliente` (cliente, depois `ordem`): ordens diferentes nas duas
+      // transações podem dar deadlock.
+      .orderBy(asc(pessoas.clienteId), asc(pessoas.ordem), asc(pessoas.id))
+      .for("share");
+  }
+
+  const titulares = await leitor
     .select({ clienteId: pessoas.clienteId, ...colunas })
     .from(pessoas)
-    .where(and(inArray(pessoas.clienteId, [...new Set(vs.map((v) => v.clienteId))]), eq(pessoas.titular, true), isNull(pessoas.removidoEm)))
+    .where(and(inArray(pessoas.clienteId, clienteIds), eq(pessoas.titular, true), isNull(pessoas.removidoEm)))
     .orderBy(asc(pessoas.clienteId), asc(pessoas.ordem));
-  const titulares = opcoes.travar ? await titularesQ.for("share") : await titularesQ;
 
-  const paxQ = leitor
+  const pax = await leitor
     .select({ viagemId: viagemPassageiros.viagemId, ...colunas })
     .from(viagemPassageiros)
     .innerJoin(pessoas, eq(pessoas.id, viagemPassageiros.pessoaId))
-    .where(and(inArray(viagemPassageiros.viagemId, vs.map((v) => v.id)), isNull(pessoas.removidoEm)))
+    .where(and(inArray(viagemPassageiros.viagemId, vIds), isNull(pessoas.removidoEm)))
     .orderBy(asc(pessoas.clienteId), asc(pessoas.ordem));
-  const pax = opcoes.travar ? await paxQ.for("share", { of: pessoas }) : await paxQ;
 
   for (const v of vs) {
     const titular: PessoaParaFaturar | null = titulares.find((t) => t.clienteId === v.clienteId) ?? null;

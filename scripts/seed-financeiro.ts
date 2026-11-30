@@ -1,7 +1,7 @@
 /**
  * Financeiro do seed local: duas contas bancárias, os lançamentos "lançados à mão" do protótipo (contasIniciais, sem
- * origem) com datas relativas a hoje (America/Cuiabá), alguns baixados, e a fatura da venda da Família Ribeiro
- * emitida pelo mesmo núcleo do app (`emitirFaturaNa`, numeração sem buracos a partir do contador), um cartão
+ * origem) com datas relativas a hoje (America/Cuiabá), alguns baixados, e a fatura da venda do Casal Vasconcelos
+ * (a conciliada) emitida pelo mesmo núcleo do app (`emitirFaturaNa`, numeração sem buracos a partir do contador), um cartão
  * corporativo com três compras no ciclo atual (a fatura vem do `cicloDoCartao`, a regra do app) e uma nota fiscal sem anexo.
  * Idempotente: conta por nome, lançamento (ou série) pela descrição, fatura por venda, cartão por nome, compra
  * por descrição + cartão e nota pelo número.
@@ -116,11 +116,15 @@ async function semearLancamentos(sql: Sql, contas: Map<string, string>): Promise
   return criados;
 }
 
-/** Emite a fatura da venda da Família Ribeiro pelo núcleo do app (uma vez; a numeração vem do contador). */
+/**
+ * Emite a fatura da venda do Casal Vasconcelos (a conciliada) pelo núcleo do app (uma vez; a numeração vem do
+ * contador). Não é a da Família Ribeiro: Marina Ribeiro fica sem passaporte de propósito (seed-vendas), a regra da
+ * fatura recusa a emissão, e a venda da Ribeiro fica na fila com "Faltam dados para faturar" (etapa 3 dos ajustes).
+ */
 async function emitirFaturas(sql: Sql): Promise<number> {
   const [v] = await sql`
     select v.id from vendas v join viagens vi on vi.id = v.viagem_id join clientes c on c.id = vi.cliente_id
-    where c.grupo = 'Família Ribeiro' and not exists (select 1 from faturas f where f.venda_id = v.id)
+    where c.grupo = 'Casal Vasconcelos' and not exists (select 1 from faturas f where f.venda_id = v.id)
     order by v.criado_em limit 1`;
   if (!v) return 0;
   const [dir] = await sql`select id from usuarios where email = 'diretor@eclak.local'`;

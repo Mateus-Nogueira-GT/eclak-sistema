@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { temFaltas, textoDasFaltas, type FaltasParaFaturar } from "./clientes";
 import type { StatusParcela } from "./venda";
 
 // Faturas (spec §6.4): uma por venda, numeradas na emissão pelo financeiro; reemissão mantém o número com um novo
@@ -76,8 +77,8 @@ export function situacaoDaParcela(p: { status: StatusParcela; vencimento: string
 // em `motivosParaNaoFaturar`) e o campo que ele lê em `SituacaoParaFaturar`. Os mapas são `Record` para o compilador
 // cobrar o rótulo e a mensagem de cada motivo novo.
 
-/** Etapa 3 acrescenta "dados_para_faturar"; etapa 4, "negociacao_a_conferir". */
-export type MotivoBloqueioFatura = "venda_a_completar";
+/** Etapa 3: "dados_para_faturar" (CPF do titular e passaporte de quem viaja); etapa 4 acrescenta "negociacao_a_conferir". */
+export type MotivoBloqueioFatura = "venda_a_completar" | "dados_para_faturar";
 
 /** Um motivo e, quando houver, o que falta. */
 export type BloqueioFatura = { motivo: MotivoBloqueioFatura; detalhe: string | null };
@@ -85,29 +86,35 @@ export type BloqueioFatura = { motivo: MotivoBloqueioFatura; detalhe: string | n
 /** Rótulo do selo na fila. Mapa único: nenhuma outra etapa escreve outro texto para o mesmo motivo. */
 export const ROTULO_BLOQUEIO_FATURA: Record<MotivoBloqueioFatura, string> = {
   venda_a_completar: "Venda a completar",
+  dados_para_faturar: "Faltam dados para faturar",
 };
 
 /** Começo da mensagem da recusa em `emitirFaturaNa` e `reemitirFaturaNa`. */
 export const MSG_BLOQUEIO_FATURA: Record<MotivoBloqueioFatura, string> = {
   venda_a_completar: "Venda a completar: confira vencimentos e dados da fatura antes de emitir",
+  /** Só sem detalhe; com detalhe, a mensagem é o próprio detalhe (`textoDasFaltas`). */
+  dados_para_faturar: "Faltam dados para faturar",
 };
 
 /**
- * Mensagem completa: o começo e, quando houver, o detalhe depois de dois-pontos. A etapa 3 abre aqui a exceção de
- * `dados_para_faturar`, em que o detalhe já é a frase inteira ("Falta o passaporte de 2 passageiros").
+ * Mensagem completa: o começo e, quando houver, o detalhe depois de dois-pontos. Exceção (etapa 3):
+ * em `dados_para_faturar` o detalhe já é a frase inteira ("Falta o passaporte de 2 passageiros").
  */
 export function mensagemDoBloqueio(b: BloqueioFatura): string {
+  if (b.motivo === "dados_para_faturar" && b.detalhe) return b.detalhe;
   return b.detalhe ? `${MSG_BLOQUEIO_FATURA[b.motivo]}: ${b.detalhe}` : MSG_BLOQUEIO_FATURA[b.motivo];
 }
 
 /**
- * O que a regra lê de cada venda (montado só por `motivosDasVendas`, no servidor). A etapa 3 acrescenta
- * `faltas: FaltasParaFaturar` e a etapa 4 `negociacaoAConferir: number | null`.
+ * O que a regra lê de cada venda (montado só por `motivosDasVendas`, no servidor). A etapa 4 acrescenta
+ * `negociacaoAConferir: number | null`.
  */
 export type SituacaoParaFaturar = {
   conferidaEm: Date | null;
   faturaNome: string | null;
   faturaDocumento: string | null;
+  /** Etapa 3: CPF do titular e passaporte de quem viaja (`faltasDasViagens`). */
+  faltas: FaltasParaFaturar;
 };
 
 /** Bloqueios na ordem de exibição (venda, dados, negociação); vazio = pode faturar. */
@@ -115,6 +122,8 @@ export function motivosParaNaoFaturar(s: SituacaoParaFaturar): BloqueioFatura[] 
   const bloqueios: BloqueioFatura[] = [];
   // O CHECK `vendas_conferida_completa` já garante nome e documento na conferida; a regra confere de novo por defesa.
   if (!s.conferidaEm || !s.faturaNome || !s.faturaDocumento) bloqueios.push({ motivo: "venda_a_completar", detalhe: null });
+  if (temFaltas(s.faltas)) bloqueios.push({ motivo: "dados_para_faturar", detalhe: textoDasFaltas(s.faltas) });
+  // Etapa 4: "negociacao_a_conferir" entra aqui, depois dos dados.
   return bloqueios;
 }
 
