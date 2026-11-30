@@ -28,7 +28,7 @@ function Situacao({ p, hoje }: { p: ParcelaDaFatura; hoje: string }) {
 
 export default async function Pagina({ searchParams }: { searchParams: Promise<Params> }) {
   const sp = await searchParams;
-  const [vendas, faturas, contador] = await Promise.all([vendasParaFaturar(), listarFaturas(), proximoNumeroFatura()]);
+  const [vendas, { linhas: faturas }, contador] = await Promise.all([vendasParaFaturar(), listarFaturas(), proximoNumeroFatura()]);
   const selecionada = primeiro(sp.id) ?? faturas[0]?.id;
   const f = selecionada ? await obterFatura(selecionada) : null;
   const hoje = hojeEmCuiaba();
