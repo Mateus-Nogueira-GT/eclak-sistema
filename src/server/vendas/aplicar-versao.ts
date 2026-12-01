@@ -324,7 +324,9 @@ async function aplicarContasNa(
 
     if (p.acao === "ajustar") {
       // O previsto atual primeiro, com a linha da conta antes do update (o câmbio antigo converte o previsto antigo).
-      const r = await atualizarPrevistoNa(tx, usuarioId, viagem, conta, p.previstoBrl, `Negociação com o cliente: V${a.versao.numero}`, {
+      // O motivo só muda com o previsto: um ajuste só de descrição ou comissão não apaga o motivo do financeiro.
+      const motivo = p.previstoBrl !== conta.previstoBrl ? `Negociação com o cliente: V${a.versao.numero}` : null;
+      const r = await atualizarPrevistoNa(tx, usuarioId, viagem, conta, p.previstoBrl, motivo, {
         antes: estado.versao.snapshot,
         depois: a.snapshot,
       });

@@ -467,7 +467,7 @@ export function Painel({ pedido: p, nomes }: { pedido: Pedido; nomes: Record<str
             </div>
             {bloqueada && (
               <p role="status" className="mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13px] text-texto">
-                Aprovar fica desabilitado até resolver: {recusas.join("; ")}. Um ajuste de preço, forma ou itens pode resolver; o servidor confere de novo.
+                Aprovar fica desabilitado até resolver as recusas acima. Um ajuste de preço, forma ou itens pode resolver; o servidor confere de novo.
               </p>
             )}
             {a.erro && <p role="alert" className="mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13px] text-texto">{a.erro}</p>}

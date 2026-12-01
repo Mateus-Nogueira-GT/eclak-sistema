@@ -36,11 +36,14 @@ export function Envio({
   onFechar,
   onEnviado,
   depoisDaVenda = false,
+  bloqueioExtra = null,
 }: {
   ficha: FichaPrecificacao;
   onFechar: () => void;
   onEnviado?: (texto: string | null) => void;
   depoisDaVenda?: boolean;
+  /** Outro motivo que impede o envio (na negociação: passageiros marcados e ainda não salvos). */
+  bloqueioExtra?: string | null;
 }) {
   const est = estrategicoOk(ficha);
   const a = useAcao();
@@ -60,7 +63,7 @@ export function Envio({
   const negociacao = tipo === "negociacao_cliente";
   const cotados = ficha.itens.filter((i) => !i.automatico && i.cotacoes.length > 0).length;
   const bloqueio =
-    cotados === 0 ? MSG_SEM_ITEM_COTADO : ficha.itensSemCotacao.length > 0 ? msgSemCotacao(ficha.itensSemCotacao[0].servico) : null;
+    cotados === 0 ? MSG_SEM_ITEM_COTADO : ficha.itensSemCotacao.length > 0 ? msgSemCotacao(ficha.itensSemCotacao[0].servico) : bloqueioExtra;
 
   const boleto = forma === "boleto";
   const manter = forma === MANTER && vigente !== null;
@@ -159,18 +162,20 @@ export function Envio({
           </Campo>
         )}
         <Campo label="Forma de pagamento proposta" className="lg:col-span-2">
-          <Select value={forma} onChange={(v) => { setForma(v); a.limparCampo("forma"); }} className="w-full">
+          <Select value={forma} onChange={(v) => { setForma(v); a.limparCampo("forma"); a.limparCampo("forma.parcelas"); }} className="w-full">
             {vigente && <option value={MANTER}>{depoisDaVenda ? "Manter a forma da venda" : "Manter a forma aprovada"}: {rotuloVigente}</option>}
             {INDICES_FORMAS_PROPOSTA.map((i) => <option key={FORMAS_SIMULADOR[i].rotulo} value={String(i)}>{FORMAS_SIMULADOR[i].rotulo}</option>)}
             <option value="boleto">Boleto</option>
           </Select>
           {vigente && !manter && <span className="mt-1 block text-[12px] text-texto">A forma muda: {depoisDaVenda ? "a da venda" : "a aprovada"} é {rotuloVigente}.</span>}
           {msgCampo("forma")}
+          {!boleto && msgCampo("forma.parcelas")}
         </Campo>
         {boleto && (
           <Campo label="Parcelas do boleto">
-            <input inputMode="numeric" className={inputCls} value={parcelas} onChange={(e) => setParcelas(e.target.value)} />
+            <input inputMode="numeric" className={inputCls} value={parcelas} onChange={(e) => { setParcelas(e.target.value); a.limparCampo("forma.parcelas"); }} />
             {msgCampo("parcelas")}
+            {msgCampo("forma.parcelas")}
           </Campo>
         )}
         {est && !negociacao && (
@@ -196,7 +201,11 @@ export function Envio({
           {msgCampo("alteracao")}
         </Campo>
       </div>
-      {!est && <p className="mt-3 px-6 text-[13px] text-cinza">O preço é calculado pelo sistema com as regras vigentes e conferido pelo Diretor.</p>}
+      {!est && (
+        <p className="mt-3 px-6 text-[13px] text-cinza">
+          {depoisDaVenda ? "O preço é calculado pelo sistema com as regras da venda." : "O preço é calculado pelo sistema com as regras vigentes e conferido pelo Diretor."}
+        </p>
+      )}
       {erroGeral && <p role="alert" className="mx-6 mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13px] text-texto">{erroGeral}</p>}
       <div className="mt-4 flex gap-2 px-6">
         <Botao onClick={enviar} disabled={a.pendente || bloqueio !== null}><Send size={15} /> {depoisDaVenda ? "Enviar negociação" : "Enviar para aprovação"}</Botao>

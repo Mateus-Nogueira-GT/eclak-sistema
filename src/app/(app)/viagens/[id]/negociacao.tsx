@@ -62,23 +62,32 @@ export function RegistrarNegociacao({ viagemId, variante = "secundario" }: { via
   );
 }
 
-/** Passageiros propostos pela negociação (a lista de marcar do orçamento), gravados só na negociação. */
+export const MSG_SALVE_PASSAGEIROS = "Salve os passageiros antes de enviar";
+
+const mesmosPassageiros = (a: string[], b: string[]) => a.length === b.length && a.every((m) => b.includes(m));
+
+/**
+ * Passageiros propostos pela negociação (a lista de marcar do orçamento), gravados só na negociação. As marcas
+ * vivem no `BlocoNegociacao`: o envio lê os passageiros gravados, então ele fica bloqueado com marca não salva.
+ */
 function PassageirosDaNegociacao({
   viagemId,
   pessoas,
   removidos,
-  inicial,
+  marcados,
+  mudou,
+  alternarMarca,
 }: {
   viagemId: string;
   pessoas: PessoaOpcao[];
   removidos: { id: string; nome: string }[];
-  inicial: string[];
+  marcados: string[];
+  mudou: boolean;
+  alternarMarca: (id: string) => void;
 }) {
   const a = useAcao();
-  const [marcados, setMarcados] = useState(inicial);
-  const mudou = marcados.length !== inicial.length || marcados.some((m) => !inicial.includes(m));
   const alternar = (id: string) => {
-    setMarcados((x) => (x.includes(id) ? x.filter((p) => p !== id) : [...x, id]));
+    alternarMarca(id);
     a.limparCampo("passageiros");
   };
   return (
@@ -147,6 +156,15 @@ export function BlocoNegociacao({
   const [enviando, setEnviando] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
   const n = ficha.negociacao;
+  // Marcas de passageiro ainda não salvas, presas aos passageiros gravados: salvas (ou trocadas por outra
+  // negociação), a chave muda e as marcas voltam ao que está no banco.
+  const gravados = n?.passageiros ?? ficha.passageiros.map((p) => p.id);
+  const chave = `${n?.abertaEm ?? ""}|${gravados.join(",")}`;
+  const [edicao, setEdicao] = useState<{ chave: string; ids: string[] } | null>(null);
+  const marcados = edicao && edicao.chave === chave ? edicao.ids : gravados;
+  const passageirosNaoSalvos = !mesmosPassageiros(marcados, gravados);
+  const alternarMarca = (id: string) =>
+    setEdicao({ chave, ids: marcados.includes(id) ? marcados.filter((p) => p !== id) : [...marcados, id] });
   const avisoEl = aviso && (
     <p role="status" className="mb-4 rounded-[5px] border border-linha bg-fundo px-4 py-3 text-[14px] font-semibold text-texto">{aviso}</p>
   );
@@ -183,7 +201,6 @@ export function BlocoNegociacao({
     );
   }
 
-  const passageiros = n.passageiros ?? ficha.passageiros.map((p) => p.id);
   return (
     <div className="mb-6">
       {avisoEl}
@@ -195,9 +212,10 @@ export function BlocoNegociacao({
           </span>
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <Botao onClick={() => setEnviando((x) => !x)} aria-expanded={enviando}><Send size={15} /> Enviar negociação</Botao>
+          <Botao onClick={() => setEnviando((x) => !x)} aria-expanded={enviando} disabled={passageirosNaoSalvos && !enviando}><Send size={15} /> Enviar negociação</Botao>
           <Desistir viagemId={ficha.id} />
         </div>
+        {passageirosNaoSalvos && <p role="status" className="mt-2 text-[13px] font-semibold text-texto">{MSG_SALVE_PASSAGEIROS}</p>}
       </div>
       {enviando && (
         <div className="mt-4">
@@ -207,10 +225,18 @@ export function BlocoNegociacao({
             depoisDaVenda
             onFechar={() => setEnviando(false)}
             onEnviado={setAviso}
+            bloqueioExtra={passageirosNaoSalvos ? MSG_SALVE_PASSAGEIROS : null}
           />
         </div>
       )}
-      <PassageirosDaNegociacao key={passageiros.join(",")} viagemId={ficha.id} pessoas={pessoas} removidos={removidos} inicial={passageiros} />
+      <PassageirosDaNegociacao
+        viagemId={ficha.id}
+        pessoas={pessoas}
+        removidos={removidos}
+        marcados={marcados}
+        mudou={passageirosNaoSalvos}
+        alternarMarca={alternarMarca}
+      />
       {previa}
       {editor && <div className="mt-6">{editor}</div>}
     </div>
@@ -227,11 +253,14 @@ export function PreviaEfeito({
   recusas,
   estimativa,
   nomes,
+  falhou = false,
 }: {
   plano: ResumoAplicacao | null;
   recusas: string[];
   estimativa: boolean;
   nomes: Record<string, string>;
+  /** A página não conseguiu montar a prévia (erro inesperado, já logado). */
+  falhou?: boolean;
 }) {
   return (
     <Card className="mt-4">
@@ -241,6 +270,7 @@ export function PreviaEfeito({
         right={<SoGestao>Gestão</SoGestao>}
       />
       <div className="px-6 pb-6 pt-3">
+        {falhou && <p className="text-[14px] text-cinza">Não foi possível montar a prévia</p>}
         <RecusasDaAplicacao recusas={recusas} />
         {plano && <ResumoDaAplicacao plano={plano} nomes={nomes} />}
       </div>
@@ -300,7 +330,10 @@ export function ResumoDaAplicacao({ plano, nomes, feita = false }: { plano: Resu
       {lista("Contas canceladas", plano.contasCanceladas)}
       {lista(
         "Contas retiradas (já pagas)",
-        plano.contasRetiradas.map((c) => `${c.fornecedor}: pago ${formatarReais(BigInt(c.pago))}${c.noCartao ? ", no cartão" : ""}`),
+        plano.contasRetiradas.map(
+          (c) =>
+            `${c.fornecedor}: pago ${formatarReais(BigInt(c.pago))}${c.noCartaoValor && BigInt(c.noCartaoValor) > 0n ? `; ${formatarReais(BigInt(c.noCartaoValor))} no cartão` : c.noCartao ? ", no cartão" : ""}`,
+        ),
       )}
       {lista("Pago acima do novo valor", plano.pagoAcima.map((p) => `${p.fornecedor}: ${formatarReais(BigInt(p.valor))}`))}
       {lista("Comissões canceladas", plano.comissoesCanceladas)}

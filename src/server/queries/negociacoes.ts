@@ -267,7 +267,13 @@ async function pendenciasDe(ver: VersaoLinha, v: typeof viagens.$inferSelect): P
   const out: PendenciaConferencia[] = [];
 
   // Contas retiradas nesta versão (para o link do reembolso com a conta pré-escolhida).
-  const retiradas = ap.contasRetiradas.some((c) => BigInt(c.pago) > 0n && !c.noCartao)
+  // Resumos gravados antes de `noCartaoValor`/`pagoNoBanco`: todo o pago fica no cartão (com linha no cartão) ou no banco.
+  const partes = ap.contasRetiradas.map((c) => ({
+    fornecedor: c.fornecedor,
+    noCartao: BigInt(c.noCartaoValor ?? (c.noCartao ? c.pago : "0")),
+    noBanco: BigInt(c.pagoNoBanco ?? (c.noCartao ? "0" : c.pago)),
+  }));
+  const retiradas = partes.some((c) => c.noBanco > 0n)
     ? await db
         .select({ id: contasPagar.id, descricao: contasPagar.descricao, fornecedorId: contasPagar.fornecedorId })
         .from(contasPagar)
@@ -285,15 +291,15 @@ async function pendenciasDe(ver: VersaoLinha, v: typeof viagens.$inferSelect): P
   );
   const contaDe = (rotulo: string) => retiradas.find((r) => (r.fornecedorId ? nomes.get(r.fornecedorId) : r.descricao) === rotulo)?.id ?? null;
 
-  for (const c of ap.contasRetiradas) {
-    const pago = BigInt(c.pago);
-    if (pago <= 0n) continue;
-    if (c.noCartao) {
-      out.push({ tipo: "estorno_cartao", fornecedor: c.fornecedor, valor: c.pago, texto: `${c.fornecedor}: linha no cartão de item retirado (${formatarReais(pago)}): peça o estorno` });
-    } else {
+  // Uma conta retirada pode ter as duas: o pago no banco pede reembolso; a linha no cartão (paga ou não), o estorno.
+  for (const c of partes) {
+    if (c.noBanco > 0n) {
       const contaId = contaDe(c.fornecedor);
       const href = `/financeiro/reembolsos?nova=1&viagem=${v.id}${contaId ? `&conta=${contaId}` : ""}`;
-      out.push({ tipo: "reembolso", fornecedor: c.fornecedor, valor: c.pago, contaId, href, texto: `${c.fornecedor}: ${formatarReais(pago)} já pagos a item retirado. Registrar reembolso` });
+      out.push({ tipo: "reembolso", fornecedor: c.fornecedor, valor: c.noBanco.toString(), contaId, href, texto: `${c.fornecedor}: ${formatarReais(c.noBanco)} já pagos a item retirado. Registrar reembolso` });
+    }
+    if (c.noCartao > 0n) {
+      out.push({ tipo: "estorno_cartao", fornecedor: c.fornecedor, valor: c.noCartao.toString(), texto: `${c.fornecedor}: linha no cartão de item retirado (${formatarReais(c.noCartao)}): peça o estorno` });
     }
   }
   for (const p of ap.pagoAcima) {

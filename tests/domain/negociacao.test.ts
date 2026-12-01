@@ -626,7 +626,7 @@ describe("contas a pagar na V2", () => {
         pagamentos: [pag("p1", { status: "pago", valorBrlPrevisto: 100000n, valorBrlPago: 100000n }), pag("p2", { numero: 2, valorBrlPrevisto: 210600n })],
       });
       expect(doHotel(planejar([c], snap([traslado()])))).toEqual([
-        { acao: "retirar", contaId: "cH", apagarPagamentos: ["p2"], previstoBrl: 100000n, status: "paga", pago: 100000n, cancelarComissaoId: "k1", zerarComissaoId: null, noCartao: false },
+        { acao: "retirar", contaId: "cH", apagarPagamentos: ["p2"], previstoBrl: 100000n, status: "paga", pago: 100000n, cancelarComissaoId: "k1", zerarComissaoId: null, noCartao: false, noCartaoValor: 0n, pagoNoBanco: 100000n },
       ]);
     });
 
@@ -638,14 +638,27 @@ describe("contas a pagar na V2", () => {
         ],
       });
       expect(doHotel(planejar([c], snap([traslado()])))).toEqual([
-        { acao: "retirar", contaId: "cH", apagarPagamentos: [], previstoBrl: 310600n, status: "a_pagar", pago: 100000n, cancelarComissaoId: "k1", zerarComissaoId: null, noCartao: true },
+        { acao: "retirar", contaId: "cH", apagarPagamentos: [], previstoBrl: 310600n, status: "a_pagar", pago: 100000n, cancelarComissaoId: "k1", zerarComissaoId: null, noCartao: true, noCartaoValor: 210600n, pagoNoBanco: 100000n },
+      ]);
+    });
+
+    it("sai com uma linha do cartão já paga pela fatura → o pago no cartão não entra no pago no banco", () => {
+      const c = contaHotel({
+        pagamentos: [
+          pag("p1", { status: "pago", valorBrlPrevisto: 100000n, valorBrlPago: 100000n, faturaCartaoId: "fat" }),
+          pag("p2", { numero: 2, status: "pago", valorBrlPrevisto: 50000n, valorBrlPago: 50000n }),
+          pag("p3", { numero: 3, valorBrlPrevisto: 160600n }),
+        ],
+      });
+      expect(doHotel(planejar([c], snap([traslado()])))).toEqual([
+        { acao: "retirar", contaId: "cH", apagarPagamentos: ["p3"], previstoBrl: 150000n, status: "paga", pago: 150000n, cancelarComissaoId: "k1", zerarComissaoId: null, noCartao: true, noCartaoValor: 100000n, pagoNoBanco: 50000n },
       ]);
     });
 
     it("sai com a comissão recebida e nada pago → retirar (comprometida), zera a comissão; sem linhas fica paga", () => {
       const c = contaHotel({ comissao: { id: "k1", status: "recebida", valorPrevisto: 12424n } });
       expect(doHotel(planejar([c], snap([traslado()])))).toEqual([
-        { acao: "retirar", contaId: "cH", apagarPagamentos: ["p1"], previstoBrl: 0n, status: "paga", pago: 0n, cancelarComissaoId: null, zerarComissaoId: "k1", noCartao: false },
+        { acao: "retirar", contaId: "cH", apagarPagamentos: ["p1"], previstoBrl: 0n, status: "paga", pago: 0n, cancelarComissaoId: null, zerarComissaoId: "k1", noCartao: false, noCartaoValor: 0n, pagoNoBanco: 0n },
       ]);
     });
 
@@ -916,7 +929,7 @@ describe("planejarAplicacao (§6.5, §6.7)", () => {
       contasCriadas: [],
       contasAjustadas: [],
       contasCanceladas: ["Transfer"],
-      contasRetiradas: [{ fornecedor: "Palazzo Hotels", pago: "100000", noCartao: false }],
+      contasRetiradas: [{ fornecedor: "Palazzo Hotels", pago: "100000", noCartao: false, noCartaoValor: "0", pagoNoBanco: "100000" }],
       comissoesCanceladas: ["Palazzo Hotels"],
       passageirosEntram: ["p2"],
       passageirosSaem: ["p1"],

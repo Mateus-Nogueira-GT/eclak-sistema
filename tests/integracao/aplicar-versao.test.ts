@@ -416,6 +416,26 @@ const tirarItem = (itemId: string) => async (f: Fixture) => {
 describe.each([false, true])("aplicar a V2: contas, pagamentos e comissões (comissão do hotel recebida: %s)", (recebida) => {
   beforeEach(limparBanco);
 
+  it("só a comissão do hotel muda (4% → 5%), o previsto não: o motivo do previsto gravado pelo financeiro fica", async () => {
+    const { f } = await vendidaCom(recebida);
+    await db.update(contasPagar).set({ motivoPrevisto: "Fornecedor reajustou" }).where(eq(contasPagar.id, f.hotel.id));
+    const contaAntes = await lerConta(f.hotel.id);
+    const { versaoId } = await negociada(f, async (x) => {
+      const cot = await escolhida(x.hotel.itemId);
+      const r = await comSessao(x.u.id, () =>
+        salvarCotacao(x.hotel.itemId, { moeda: "BRL", valor: "3.106,00", comissao: "5", descontoAVista: "4", fornecedorId: x.fornecedores.palazzo }, cot.id),
+      );
+      if (!r.ok) throw new Error(r.erro);
+    });
+    const r = await aplicar(f, versaoId);
+    expect(r.ok).toBe(true);
+    expect((r as { resumo: ResumoAplicacao }).resumo.contasAjustadas).toEqual(["Palazzo Hotels"]);
+    const conta = await lerConta(f.hotel.id);
+    expect(conta.previstoBrl).toBe(contaAntes.previstoBrl);
+    expect(conta.motivoPrevisto).toBe("Fornecedor reajustou");
+    expect(conta.comissaoPct).toBe("5.000");
+  });
+
   it("valores mudam (hotel 2.900,00): previsto na venda da V2, linha em aberto reescalada, comissão com o plano novo", async () => {
     const { f } = await vendidaCom(recebida);
     const comAntes = await lerComissao(f.comissao.id);
@@ -476,7 +496,9 @@ describe.each([false, true])("aplicar a V2: contas, pagamentos e comissões (com
     expect(r.ok).toBe(true);
     expect(await lerConta(f.passeio.id)).toMatchObject({ status: "paga", retiradaVersaoId: versaoId, previstoVendaBrl: 0n, previstoBrl: paga.valorBrlPago });
     expect(await linhasDa(f.passeio.id)).toEqual([paga]);
-    expect((r as { resumo: ResumoAplicacao }).resumo.contasRetiradas).toEqual([{ fornecedor: "Roma Tours", pago: paga.valorBrlPago!.toString(), noCartao: false }]);
+    expect((r as { resumo: ResumoAplicacao }).resumo.contasRetiradas).toEqual([
+      { fornecedor: "Roma Tours", pago: paga.valorBrlPago!.toString(), noCartao: false, noCartaoValor: "0", pagoNoBanco: paga.valorBrlPago!.toString() },
+    ]);
     const ponte = await ponteFecha(f);
     expect(ponte.some((l) => l.rotulo.startsWith("Retirado na negociação: Roma Tours"))).toBe(true);
     const v = await comSessao(f.d.id, () => obterViagemVendida(f.viagemId));
@@ -540,7 +562,9 @@ describe.each([false, true])("aplicar a V2: contas, pagamentos e comissões (com
       previstoVendaBrl: 0n,
       previstoBrl: soma(linhasAntes.map((l) => l.valorBrlPrevisto)),
     });
-    expect((r as { resumo: ResumoAplicacao }).resumo.contasRetiradas).toEqual([{ fornecedor: "Palazzo Hotels", pago: "0", noCartao: true }]);
+    expect((r as { resumo: ResumoAplicacao }).resumo.contasRetiradas).toEqual([
+      { fornecedor: "Palazzo Hotels", pago: "0", noCartao: true, noCartaoValor: soma(linhasAntes.map((l) => l.valorBrlPrevisto)).toString(), pagoNoBanco: "0" },
+    ]);
     const com = await lerComissao(f.comissao.id);
     if (recebida) expect(com).toMatchObject({ status: "recebida", valorPrevisto: 0n, valorRecebido: f.comissao.valorPrevisto });
     else expect(com.status).toBe("cancelada");

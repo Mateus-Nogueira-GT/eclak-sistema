@@ -1017,6 +1017,17 @@ describe("conta retirada na negociação e conta cancelada (etapa 4)", () => {
     expect(await comSessao(x.fin.id, () => contestar(x.hotel.id, "Cobrança depois da retirada"))).toEqual({ ok: true });
   });
 
+  it("conta cancelada na negociação: previsto, forma e tipo de comissão recusados com o texto próprio, nada gravado", async () => {
+    const x = await vendida();
+    await retirarNaV2(x, x.passeio.id, true);
+    const antes = await estadoFinanceiro(x.viagemId);
+    const CANCELADA = { ok: false, erro: "Conta cancelada na negociação V2" };
+    expect(await comSessao(x.fin.id, () => atualizarPrevisto(x.passeio.id, "600,00", "Fornecedor reajustou"))).toEqual(CANCELADA);
+    expect(await comSessao(x.fin.id, () => definirFormaFornecedor(x.passeio.id, { tipo: "a_vista", vencimento: "2027-07-01" }))).toEqual(CANCELADA);
+    expect(await comSessao(x.fin.id, () => definirComissaoTipo(x.passeio.id, { tipo: "descontada" }))).toEqual(CANCELADA);
+    expect(await estadoFinanceiro(x.viagemId)).toBe(antes);
+  });
+
   it("baixa de pagamento de conta cancelada: recusada, nada gravado", async () => {
     const x = await vendida();
     await db.update(contasPagar).set({ status: "cancelada" }).where(eq(contasPagar.id, x.passeio.id));

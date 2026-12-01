@@ -14,10 +14,12 @@ import { somarDias } from "@/domain/venda";
 import {
   MSG_DATAS_DEPOIS_DA_VENDA,
   MSG_DESISTIR_ENVIADA,
+  MSG_DIFERENCA_RECEBIDA,
   MSG_NEGOCIACAO_CONFERIDA,
   MSG_NEGOCIACAO_ENVIADA,
   MSG_NOTA_CONFERENCIA,
   MSG_ORDEM_VENCIMENTOS,
+  MSG_PARCELA_CANCELADA,
   MSG_PARCELAS_MUDARAM,
   MSG_VENCIMENTO_ANTES_DO_ACEITE,
   MSG_VENCIMENTOS_NA_VENDA_A_COMPLETAR,
@@ -37,6 +39,7 @@ import {
   negociacoes,
   pagamentosFornecedor,
   parcelasReceber,
+  pessoas,
   vendas,
   versoesPrecificacao,
   viagemPassageiros,
@@ -44,8 +47,8 @@ import {
 } from "@/server/db/schema";
 import { aprovar, aprovarComAjuste, devolver, enviarParaAprovacao } from "@/server/actions/aprovacoes";
 import { avisosDaCentral, avisosDeNegociacoes } from "@/server/avisos";
-import { MSG_CONTA_CANCELADA, PAGAMENTO_NAO_ENCONTRADO } from "@/server/financeiro/baixas-viagem";
-import { baixarPagamento, baixarParcela } from "@/server/actions/financeiro-viagem";
+import { MSG_CONTA_CANCELADA, PAGAMENTO_NAO_ENCONTRADO, PARCELA_NAO_ENCONTRADA } from "@/server/financeiro/baixas-viagem";
+import { baixarPagamento, baixarParcela, definirFormaFornecedor } from "@/server/actions/financeiro-viagem";
 import { obterViagemVendida } from "@/server/queries/vendas";
 import { salvarCliente } from "@/server/actions/clientes";
 import { conferirNegociacao, definirPassageirosDaNegociacao, desistirNegociacao } from "@/server/actions/negociacoes";
@@ -64,7 +67,7 @@ import { lerItens } from "@/server/viagens/itens";
 import { versaoVigenteNa } from "@/server/viagens/versoes";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { negociada } from "../helpers/negociacao";
-import { contaBancaria, cotacao, cpfDeTeste, fornecedor, item, souza, vendida, type Fixture } from "../helpers/venda";
+import { cartaoCorporativo, contaBancaria, cotacao, cpfDeTeste, fornecedor, item, souza, vendida, type Fixture } from "../helpers/venda";
 
 const MOTIVO = "Cliente quer trocar o passeio do Coliseu";
 const VENDIDA = { ok: false, erro: MSG_VIAGEM_VENDIDA };
@@ -729,7 +732,6 @@ describe("envio e decisão da negociação depois da venda", () => {
       Promise.all([baixarParcela(p2.id, { contaBancariaId: cb, recebidaEm: hojeEmCuiaba(), valorRecebido: formatarReais(p2.valor) }), aprovar(id)]),
     );
     expect(aprovacao).toEqual({ ok: true });
-    expect(baixa.ok === true || ("erro" in baixa && typeof baixa.erro === "string")).toBe(true);
     const ps = await lerParcelas(f.vendaId);
     expect(soma(ps.map((p) => p.valor))).toBe((await lerVenda(f.vendaId)).total);
     expect(ps.find((p) => p.id === p1.id)).toEqual(recebida);
@@ -737,8 +739,16 @@ describe("envio e decisão da negociação depois da venda", () => {
     // Ou a baixa venceu (a 2 recebida pelo valor antigo e o novo total numa parcela nova), ou a aprovação venceu
     // (a 2 alterada em aberto antes da baixa).
     const baixaVenceu = p2depois.status === "recebida" && p2depois.valor === p2.valor;
-    if (baixaVenceu) expect(ps.length).toBeGreaterThan(2);
-    else expect(p2depois.valor).not.toBe(p2.valor);
+    if (baixaVenceu) {
+      expect(baixa).toEqual({ ok: true });
+      expect(ps.length).toBeGreaterThan(2);
+    } else {
+      expect(p2depois.valor).not.toBe(p2.valor);
+      // A baixa perdedora acha a linha nova (o valor antigo agora difere: pede a observação), ou não acha a parcela.
+      // A cancelada fica coberta por segurança: a aplicação pode cancelar a parcela em aberto.
+      expect(baixa.ok).toBe(false);
+      expect([PARCELA_NAO_ENCONTRADA.erro, MSG_DIFERENCA_RECEBIDA, MSG_PARCELA_CANCELADA]).toContain((baixa as { erro: string }).erro);
+    }
     expect(await aplicadas(f)).toHaveLength(1);
   }, 60_000);
 
@@ -1100,9 +1110,93 @@ describe("leituras: comparação, versões, lista a conferir e prévia (Task 17)
       contaId: f.passeio.id,
       href: `/financeiro/reembolsos?nova=1&viagem=${f.viagemId}&conta=${f.passeio.id}`,
     });
+    // Só no banco: nenhum estorno do cartão.
+    expect(det.pendencias.filter((p) => p.tipo === "estorno_cartao")).toEqual([]);
     const linha = (await comSessao(f.fin.id, () => negociacoesAConferir("a_conferir")))[0];
     expect(linha.pendencias).toBe(det.pendencias.length);
     expect(linha.pendencias).toBeGreaterThan(0);
+  }, 90_000);
+
+  /** Abre a negociação, aplica `mexer` e envia com o total da venda − 500,00 (dentro da Margem mínima de 0%). */
+  async function enviarRetirando(f: Fixture, mexer: () => Promise<void>, forma: FormaPagamento = BOLETO2) {
+    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
+    await mexer();
+    const total = (await lerVenda(f.vendaId)).total;
+    const r = await comSessao(f.u.id, () => enviarParaAprovacao(f.viagemId, { forma, alteracao: "x", valorNegociado: formatarReais(total - 50000n) }));
+    expect(r).toMatchObject({ ok: true, situacao: "aprovada" });
+    return (await comSessao(f.fin.id, () => detalheDaConferencia((r as { id: string }).id)))!;
+  }
+  const hotelNoCartao = async (f: Fixture) => {
+    const cb = await contaBancaria(f.fin.id);
+    const k = await cartaoCorporativo(f.fin.id, cb);
+    expect(await comSessao(f.fin.id, () => definirFormaFornecedor(f.hotel.id, { tipo: "cartao_corporativo", vencimento: "2027-07-10", cartaoId: k }))).toEqual({ ok: true });
+    const linhas = await db.select().from(pagamentosFornecedor).where(eq(pagamentosFornecedor.contaId, f.hotel.id));
+    expect(linhas.every((l) => l.faturaCartaoId !== null && l.status === "a_pagar")).toBe(true);
+    return { cb, noCartao: linhas.reduce((t, l) => t + l.valorBrlPrevisto, 0n) };
+  };
+
+  it("pendência da conferência: hotel retirado com a linha no cartão (fatura aberta, nada pago) → 'peça o estorno', sem reembolso", async () => {
+    const f = await vendidaComMargem("0.000");
+    const { noCartao } = await hotelNoCartao(f);
+    const det = await enviarRetirando(f, async () => {
+      expect(await comSessao(f.u.id, () => removerItem(f.hotel.itemId!))).toEqual({ ok: true });
+    });
+    expect(det.aplicacao!.contasRetiradas).toEqual([{ fornecedor: "Palazzo Hotels", pago: "0", noCartao: true, noCartaoValor: noCartao.toString(), pagoNoBanco: "0" }]);
+    expect(det.pendencias.filter((p) => p.tipo === "estorno_cartao" || p.tipo === "reembolso")).toEqual([
+      {
+        tipo: "estorno_cartao",
+        fornecedor: "Palazzo Hotels",
+        valor: noCartao.toString(),
+        texto: `Palazzo Hotels: linha no cartão de item retirado (${formatarReais(noCartao)}): peça o estorno`,
+      },
+    ]);
+  }, 90_000);
+
+  it("pendência da conferência: passeio pago no banco e hotel no cartão, os dois retirados → reembolso com a conta e estorno", async () => {
+    const f = await vendidaComMargem("0.000");
+    const { cb, noCartao } = await hotelNoCartao(f);
+    expect(await comSessao(f.fin.id, () => baixarPagamento(f.pagPasseio.id, { pagoEm: "2026-11-21", valorOriginalPago: "500,00", contaBancariaId: cb }))).toEqual({ ok: true });
+    const det = await enviarRetirando(f, async () => {
+      expect(await comSessao(f.u.id, () => removerItem(f.hotel.itemId!))).toEqual({ ok: true });
+      expect(await comSessao(f.u.id, () => removerItem(f.passeio.itemId!))).toEqual({ ok: true });
+    });
+    const tipos = det.pendencias.filter((p) => p.tipo === "estorno_cartao" || p.tipo === "reembolso");
+    expect(tipos).toHaveLength(2);
+    expect(tipos).toContainEqual(expect.objectContaining({ tipo: "estorno_cartao", fornecedor: "Palazzo Hotels", valor: noCartao.toString() }));
+    expect(tipos).toContainEqual(
+      expect.objectContaining({
+        tipo: "reembolso",
+        fornecedor: "Roma Tours",
+        valor: "50000",
+        contaId: f.passeio.id,
+        href: `/financeiro/reembolsos?nova=1&viagem=${f.viagemId}&conta=${f.passeio.id}`,
+      }),
+    );
+  }, 90_000);
+
+  it("pendência da conferência: passageiro novo sem passaporte (link do cliente) e parcela nova com vencimento provisório", async () => {
+    const f = await vendidaComMargem("0.000");
+    const v = await viagem(f.viagemId);
+    const atuais = (await db.select().from(viagemPassageiros).where(eq(viagemPassageiros.viagemId, f.viagemId))).map((p) => p.pessoaId);
+    const [nova] = await db.insert(pessoas).values({ clienteId: v.clienteId, ordem: 99, nome: "Ana Souza Nova" }).returning();
+    const det = await enviarRetirando(
+      f,
+      async () => {
+        expect(await comSessao(f.u.id, () => definirPassageirosDaNegociacao(f.viagemId, [...atuais, nova.id]))).toEqual({ ok: true });
+      },
+      { tipo: "boleto", parcelas: 3 },
+    );
+    expect(det.pendencias).toContainEqual({
+      tipo: "passageiro_sem_documento",
+      nome: "Ana Souza Nova",
+      href: `/clientes/${v.clienteId}`,
+      texto: "Ana Souza Nova: falta o documento (a fatura espera)",
+    });
+    const novas = det.aplicacao!.parcelasDepois.filter((p) => p.id === null);
+    expect(novas.length).toBeGreaterThan(0);
+    expect(det.pendencias.filter((p) => p.tipo === "vencimento_provisorio")).toEqual(
+      novas.map((p) => ({ tipo: "vencimento_provisorio", numero: p.numero, vencimento: p.vencimento, texto: `Parcela ${p.numero}: vencimento provisório` })),
+    );
   }, 90_000);
 
   it("prévia: consultor e operacional recusados; pedido ao Diretor com o efeito na venda, a Margem mínima e a R4 detalhada; nada gravado", async () => {

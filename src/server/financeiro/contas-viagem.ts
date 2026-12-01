@@ -34,6 +34,8 @@ import { travarFaturasNa } from "@/server/financeiro/cartoes";
 export { MSG_CONTA_CANCELADA } from "@/server/financeiro/baixas-viagem";
 
 export const msgContaRetirada = (n: number) => `Conta retirada na negociação V${n}: use Reembolsos ou a contestação`;
+/** Conta cancelada na negociação (sem dinheiro comprometido): não há reembolso a pedir. */
+export const msgContaCanceladaNaNegociacao = (n: number) => `Conta cancelada na negociação V${n}`;
 
 export type ComissaoLinha = typeof comissoes.$inferSelect;
 
@@ -43,14 +45,17 @@ const semId = (x: Record<string, unknown>) => Object.fromEntries(Object.entries(
 
 const minimo = (a: bigint, b: bigint) => (a < b ? a : b);
 
-/** Conta retirada numa negociação: a recusa com o número da versão; `null` se a conta é vigente. */
+/**
+ * Conta retirada numa negociação: a recusa com o número da versão (a cancelada, sem nada pago, com o texto próprio);
+ * `null` se a conta é vigente.
+ */
 export async function recusaContaRetirada(tx: Transacao, conta: ContaLinha): Promise<Falha | null> {
   if (!conta.retiradaVersaoId) return null;
   const [ver] = await tx
     .select({ numero: versoesPrecificacao.numero })
     .from(versoesPrecificacao)
     .where(eq(versoesPrecificacao.id, conta.retiradaVersaoId));
-  return falha(msgContaRetirada(ver.numero));
+  return falha(conta.status === "cancelada" ? msgContaCanceladaNaNegociacao(ver.numero) : msgContaRetirada(ver.numero));
 }
 
 /**
@@ -178,6 +183,7 @@ export async function criarContaDaVendaNa(
  * volta a `a_pagar`; na conta paga no cartão corporativo, essa linha é compra nova no mesmo cartão, na fatura do
  * ciclo de hoje (fatura já paga: `Desfazer`, a R7). O previsto na moeda de "antes" sai de `bases.antes` e o de
  * "depois" de `bases.depois` (na action, o mesmo snapshot da venda; na aplicação, o da versão antiga e o da nova).
+ * `motivo` nulo: o motivo gravado fica (a aplicação da negociação que não mexeu no previsto).
  */
 export async function atualizarPrevistoNa(
   tx: Transacao,
@@ -185,7 +191,7 @@ export async function atualizarPrevistoNa(
   v: ViagemLinha,
   conta: ContaLinha,
   novo: bigint,
-  motivo: string,
+  motivo: string | null,
   bases: { antes: Snapshot; depois: Snapshot },
 ): Promise<Ok | Falha> {
   const linhas = await linhasDaConta(tx, conta.id);
@@ -236,7 +242,7 @@ export async function atualizarPrevistoNa(
   }
   const depois = {
     previstoBrl: novo,
-    motivoPrevisto: motivo,
+    ...(motivo !== null ? { motivoPrevisto: motivo } : {}),
     ...(complemento > 0n && conta.status === "paga" ? { status: "a_pagar" as const } : {}),
   };
   await tx.update(contasPagar).set(depois).where(eq(contasPagar.id, conta.id));

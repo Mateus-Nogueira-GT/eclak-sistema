@@ -944,7 +944,14 @@ export async function obterPedido(versaoId: string): Promise<Pedido | null> {
       .select({ passageiros: negociacoes.passageiros })
       .from(negociacoes)
       .where(and(eq(negociacoes.viagemId, l.v.id), eq(negociacoes.versaoId, l.ver.id), eq(negociacoes.situacao, "enviada")));
-    previa = await previaDaVersaoGravada(l.ver, n?.passageiros ?? null);
+    try {
+      previa = await previaDaVersaoGravada(l.ver, n?.passageiros ?? null);
+    } catch (e) {
+      // Erro inesperado (de banco, ou uma conta que a regra pura não sabe planejar): o pedido abre sem a prévia
+      // ("Não foi possível montar a prévia desta versão"); o servidor confere de novo ao aprovar.
+      const x = e as { code?: string; cause?: { code?: string } } | null;
+      console.error("Erro ao montar a prévia do pedido", { code: x?.cause?.code ?? x?.code });
+    }
   }
   return {
     versaoId: l.ver.id,

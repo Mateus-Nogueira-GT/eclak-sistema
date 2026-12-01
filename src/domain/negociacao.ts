@@ -378,6 +378,10 @@ export type PlanoConta =
       zerarComissaoId: string | null;
       /** Alguma linha que fica está numa fatura do cartão (pendência "peça o estorno no cartão"). */
       noCartao: boolean;
+      /** Valor das linhas que ficam no cartão (pagas pelo pago, em aberto pelo previsto): o estorno a pedir. */
+      noCartaoValor: bigint;
+      /** Parte de `pago` paga fora do cartão (no banco): o reembolso a registrar. */
+      pagoNoBanco: bigint;
     }
   | { acao: "criar"; gerada: ContaGerada };
 
@@ -464,6 +468,8 @@ function tirar(c: ContaEstado): PlanoConta | RecusaContas {
     cancelarComissaoId: prevista,
     zerarComissaoId: baixada,
     noCartao: ficam.some((p) => p.faturaCartaoId !== null),
+    noCartaoValor: somaBig(ficam.filter((p) => p.faturaCartaoId !== null).map((p) => (p.status === "pago" ? (p.valorBrlPago ?? 0n) : p.valorBrlPrevisto))),
+    pagoNoBanco: somaBig(ficam.filter((p) => p.status === "pago" && p.faturaCartaoId === null).map((p) => p.valorBrlPago ?? 0n)),
   };
 }
 
@@ -550,7 +556,11 @@ export type ResumoAplicacao = {
   contasCriadas: string[];
   contasAjustadas: string[];
   contasCanceladas: string[];
-  contasRetiradas: { fornecedor: string; pago: string; noCartao: boolean }[];
+  /**
+   * `pago`: todo o já pago; `noCartaoValor`: as linhas que ficam no cartão (estorno a pedir); `pagoNoBanco`: o pago
+   * fora do cartão (reembolso a registrar). Os dois últimos faltam nos resumos gravados antes deles.
+   */
+  contasRetiradas: { fornecedor: string; pago: string; noCartao: boolean; noCartaoValor?: string; pagoNoBanco?: string }[];
   pagoAcima: { fornecedor: string; valor: string }[];
   comissoesCanceladas: string[];
   passageirosEntram: string[];
@@ -629,7 +639,13 @@ function resumir(
       r.contasCanceladas.push(rotulo(p.contaId));
       if (p.cancelarComissaoId) r.comissoesCanceladas.push(rotulo(p.contaId));
     } else if (p.acao === "retirar") {
-      r.contasRetiradas.push({ fornecedor: rotulo(p.contaId), pago: p.pago.toString(), noCartao: p.noCartao });
+      r.contasRetiradas.push({
+        fornecedor: rotulo(p.contaId),
+        pago: p.pago.toString(),
+        noCartao: p.noCartao,
+        noCartaoValor: p.noCartaoValor.toString(),
+        pagoNoBanco: p.pagoNoBanco.toString(),
+      });
       if (p.cancelarComissaoId) r.comissoesCanceladas.push(rotulo(p.contaId));
     }
   }

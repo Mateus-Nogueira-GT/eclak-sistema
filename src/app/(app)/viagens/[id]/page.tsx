@@ -1,13 +1,13 @@
-import { notFound } from "next/navigation";
+import { notFound, unstable_rethrow } from "next/navigation";
 import { ShieldAlert } from "lucide-react";
 import { alertasDoCliente, hojeEmCuiaba } from "@/domain/clientes";
 import { margemDaAprovacao, FORMA_REFERENCIA, FORMAS_SIMULADOR, resultadoDoPreco } from "@/domain/precificacao";
 import { podeAcessar, veCamadaEstrategica } from "@/domain/perfis";
 import type { Centro } from "@/domain/financeiro";
 import { margemAlteradaDepoisDaConciliacao } from "@/domain/reembolsos";
-import { exigirPerfil } from "@/server/auth";
+import { ErroAcesso, exigirPerfil } from "@/server/auth";
 import { caixaDaViagem, produtosParaCaixa } from "@/server/queries/caixa-experiencia";
-import { obterCliente } from "@/server/queries/clientes";
+import { nomesDePessoasDoCliente, obterCliente } from "@/server/queries/clientes";
 import { listarCartoesAtivos } from "@/server/queries/cartoes";
 import { listarContasBancarias } from "@/server/queries/financeiro";
 import { listarFornecedores } from "@/server/queries/fornecedores";
@@ -42,6 +42,10 @@ async function dadosDoEditor(ficha: Ficha) {
     detalhe: p.titular ? (cliente?.tipo === "grupo" ? "Contato do grupo" : "Titular") : p.parentesco || "Acompanhante",
   }));
   const removidos = ficha.passageiros.filter((p) => !idsAtivos.has(p.id));
+  // Na negociação, também os propostos que saíram do cadastro depois de marcados (senão ficam marcados sem caixa).
+  const idsRemovidos = new Set(removidos.map((p) => p.id));
+  const faltam = (ficha.negociacao?.passageiros ?? []).filter((id) => !idsAtivos.has(id) && !idsRemovidos.has(id));
+  const removidosNegociacao = [...removidos, ...(faltam.length > 0 ? await nomesDePessoasDoCliente(ficha.clienteId, faltam) : [])];
 
   // Só com a camada estratégica devolvida pelo servidor: conta auxiliar dos cartões e limite de diária.
   let extras: Extras | null = null;
@@ -68,6 +72,7 @@ async function dadosDoEditor(ficha: Ficha) {
   return {
     pessoas,
     removidos,
+    removidosNegociacao,
     fornecedores: fornecedores.map((f) => ({ id: f.id, nome: f.nome, comissaoPct: f.comissaoPct, tarifaFixa: f.tarifaFixa, tipos: f.tipos, cidade: f.cidade })),
     extras,
   };
@@ -99,6 +104,22 @@ function BlocoEmbarque({ avisos }: { avisos: { texto: string }[] }) {
   );
 }
 
+/**
+ * A prévia "Efeito na venda" sem derrubar a página: um erro inesperado (de banco, ou uma conta que a regra pura não
+ * sabe planejar) vira "falhou", logado só com o código. Os erros de controle do Next e o de acesso seguem.
+ */
+async function previaProtegida(viagemId: string): Promise<Awaited<ReturnType<typeof previaDaNegociacao>> | "falhou"> {
+  try {
+    return await previaDaNegociacao(viagemId);
+  } catch (e) {
+    unstable_rethrow(e);
+    if (e instanceof ErroAcesso) throw e;
+    const x = e as { code?: string; cause?: { code?: string } } | null;
+    console.error("Erro ao montar a prévia da negociação", { code: x?.cause?.code ?? x?.code });
+    return "falhou";
+  }
+}
+
 export default async function Pagina({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ criada?: string | string[] }> }) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   const usuario = await exigirPerfil();
@@ -117,7 +138,7 @@ export default async function Pagina({ params, searchParams }: { params: Promise
       // Com a negociação em andamento: as pessoas do cliente (passageiros e nomes da prévia) e, aberta, o editor.
       negociacao ? dadosDoEditor(ficha) : null,
       // Prévia "Efeito na venda": só para a camada estratégica (a query exige o perfil).
-      negociacao && estrategico ? previaDaNegociacao(id) : null,
+      negociacao && estrategico ? previaProtegida(id) : null,
     ]);
     const cab = <>{selos}<BlocoEmbarque avisos={avisos} />{cabecalho && <Trilha viagem={cabecalho} ativa="viagem" />}</>;
     async function blocoCaixa(filial: Centro, somenteLeitura: boolean) {
@@ -127,14 +148,20 @@ export default async function Pagina({ params, searchParams }: { params: Promise
     const f = ficha;
     function blocoNegociacao(somenteLeitura: boolean) {
       const ficha = f;
-      const nomes = Object.fromEntries([...(editor?.pessoas ?? []), ...ficha.passageiros].map((p) => [p.id, p.nome]));
+      const nomes = Object.fromEntries([...(editor?.pessoas ?? []), ...(editor?.removidosNegociacao ?? []), ...ficha.passageiros].map((p) => [p.id, p.nome]));
       return (
         <BlocoNegociacao
           ficha={ficha}
           pessoas={editor?.pessoas ?? []}
-          removidos={editor?.removidos ?? []}
+          removidos={editor?.removidosNegociacao ?? []}
           somenteLeitura={somenteLeitura}
-          previa={previa ? <PreviaEfeito plano={previa.plano} recusas={previa.recusas} estimativa={negociacao?.situacao === "aberta"} nomes={nomes} /> : null}
+          previa={
+            previa === "falhou" ? (
+              <PreviaEfeito plano={null} recusas={[]} estimativa={negociacao?.situacao === "aberta"} nomes={nomes} falhou />
+            ) : previa ? (
+              <PreviaEfeito plano={previa.plano} recusas={previa.recusas} estimativa={negociacao?.situacao === "aberta"} nomes={nomes} />
+            ) : null
+          }
           editor={
             negociacao?.situacao === "aberta" && editor ? (
               <Painel
