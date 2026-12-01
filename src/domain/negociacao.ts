@@ -18,6 +18,7 @@ import {
   somarMeses,
   type ComissaoTipo,
   type ContaGerada,
+  type FormaPagamentoFornecedorTipo,
   type MeioRecebimento,
   type StatusComissao,
   type StatusConta,
@@ -292,6 +293,10 @@ export type ContaEstado = {
   moeda: Moeda;
   /** Câmbio gravado na conta (o da versão da venda); nulo em reais. */
   cambioAplicado: string | null;
+  /** Forma de pagamento ao fornecedor (só a `a_vista` leva o desconto à vista nas linhas; nula nas contas antigas). */
+  forma: FormaPagamentoFornecedorTipo | null;
+  /** Desconto à vista gravado na conta (o da versão da venda, antes da aplicação). */
+  descontoAVistaPct: string | null;
   status: StatusConta;
   previstoBrl: bigint;
   /**
@@ -424,33 +429,48 @@ function noTipo(s: Snapshot, c: ContaEstado, tipo: ComissaoTipo, fim: string): C
 const pagoNaMoedaDe = (c: { pagamentos: Pick<PagamentoEstado, "status" | "valorOriginalPago" | "valorOriginal">[] }): bigint =>
   somaBig(c.pagamentos.filter((p) => p.status === "pago").map((p) => p.valorOriginalPago ?? p.valorOriginal));
 
+const MILIONESIMOS = 1_000_000n;
+
 /**
- * O piso e o pago acima na base do previsto (Ruling D1). As linhas de pagamento são o previsto na razão
- * `Σ linhas ÷ previsto` (à vista com desconto: o líquido; a mesma razão que `reprevisarLinhas` mantém), e o pago sai
- * das linhas. Então:
- * - `piso` = o previsto (bruto) que o pago cobre = pago × previsto ÷ Σ linhas;
- * - `acima(alvo)` = o pago acima do alvo, em dinheiro (líquido) = pago − alvo × Σ linhas ÷ previsto.
- * Sem linhas ou sem previsto, a razão é 1.
+ * Fator das linhas sobre o previsto (em milionésimos), pela regra que gera as linhas (`aplicarFormaFornecedor`): a
+ * forma `a_vista` (e a conta antiga sem forma, nascida à vista) leva o desconto à vista da cotação; parcelado e
+ * cartão corporativo não. Ruling D5: o fator sai do desconto, não da razão das linhas de hoje (pago diferente da linha
+ * ou previsto regravado pelo financeiro não são desconto).
  */
-function naBaseDoPrevisto(pago: bigint, linhas: bigint, previsto: bigint) {
-  const razao = linhas > 0n && previsto > 0n;
+function fatorAVista(forma: FormaPagamentoFornecedorTipo | null, desconto: string | null): bigint {
+  if ((forma !== "a_vista" && forma !== null) || !desconto) return MILIONESIMOS;
+  const f = MILIONESIMOS - lerDecimal(desconto, 4);
+  return f > 0n ? f : MILIONESIMOS;
+}
+
+/**
+ * O piso e o pago acima com o desconto da versão nova (fator `f`): o pago à vista com desconto quita o bruto.
+ * - `piso` = o previsto bruto que o pago cobre = pago ÷ f (nunca abaixo do pago);
+ * - `acima(alvo)` = o dinheiro pago acima da dívida do alvo = pago − alvo × f.
+ */
+function naBaseDoPrevisto(pago: bigint, f: bigint) {
   return {
-    piso: razao ? arredondar(pago * previsto, linhas) : pago,
-    acima: (alvo: bigint): bigint => maxBig(0n, pago - (razao ? arredondar(alvo * linhas, previsto) : alvo)),
+    piso: arredondar(pago * MILIONESIMOS, f),
+    acima: (alvo: bigint): bigint => maxBig(0n, pago - arredondar(alvo * f, MILIONESIMOS)),
   };
 }
+
+/** O previsto atual (no desconto antigo) reescrito no desconto novo: a base do "só o aumento" do complemento. */
+const noDescontoNovo = (previsto: bigint, fAntigo: bigint, fNovo: bigint): bigint =>
+  fAntigo === fNovo ? previsto : arredondar(previsto * fAntigo, fNovo);
 
 /**
  * Previsto novo da conta que continua com valores mudados (spec §6.5.3, com os Rulings C1, C2 e D1):
  * - alvo em reais = novo + (previsto atual − excesso do piso − previsto antigo no tipo atual): a diferença do
  *   financeiro se mantém, o piso de uma aplicação anterior não (C1);
- * - previsto = max(alvo, piso), com o piso = o previsto bruto que o pago cobre (D1: o pago à vista com desconto quita
- *   o bruto); `excesso` = previsto − alvo (bruto, gravado na conta); `pagoAcima` = o pago acima da dívida líquida do
- *   alvo (o dinheiro a mais, a pendência);
+ * - previsto = max(alvo, piso), com o piso = o previsto bruto que o pago cobre pelo desconto à vista da versão nova
+ *   (D1, D5: o pago à vista com desconto quita o bruto; nunca abaixo do pago); `excesso` = previsto − alvo (bruto,
+ *   gravado na conta); `pagoAcima` = o pago acima da dívida do alvo no desconto novo (o dinheiro a mais, a pendência);
  * - em moeda estrangeira (C2): o mesmo na moeda (o pago em reais carrega o câmbio da baixa, que não é dívida com o
  *   fornecedor); os reais pelo câmbio novo; previsto em reais = alvo + excesso;
  * - complemento (sem linha em aberto): min(previsto novo − previsto atual, previsto novo − piso), bruto, como em
- *   `atualizarPrevisto` (só o aumento); na moeda, e em reais pelo câmbio novo.
+ *   `atualizarPrevisto` (só o aumento), com o previsto atual reescrito no desconto novo (o desconto que sai vira
+ *   dívida); na moeda, e em reais pelo câmbio novo.
  */
 function previstoAjustado(
   c: ContaEstado,
@@ -466,10 +486,13 @@ function previstoAjustado(
   const alvo = depois.previstoBrl + (c.previstoBrl - c.excessoPagoBrl - antes.previstoBrl);
   const semAberta = !c.pagamentos.some((p) => p.status !== "pago");
   const cambio = depois.cambioAplicado;
+  const fAntigo = fatorAVista(c.forma, c.descontoAVistaPct);
+  const fNovo = fatorAVista(c.forma, depois.descontoAVistaPct);
   if (c.moeda === "BRL" || !cambio) {
-    const b = naBaseDoPrevisto(pagoDe(c), somaBig(c.pagamentos.map((p) => p.valorBrlPrevisto)), c.previstoBrl);
+    const b = naBaseDoPrevisto(pagoDe(c), fNovo);
     const previstoBrl = maxBig(b.piso, alvo);
-    const comp = semAberta ? minBig(previstoBrl - c.previstoBrl, previstoBrl - b.piso) : 0n;
+    const atual = noDescontoNovo(c.previstoBrl, fAntigo, fNovo);
+    const comp = semAberta ? minBig(previstoBrl - atual, previstoBrl - b.piso) : 0n;
     return {
       previstoBrl,
       previstoOriginal: previstoNaMoeda(depois, c, previstoBrl),
@@ -479,8 +502,8 @@ function previstoAjustado(
     };
   }
   const alvoMoeda = previstoNaMoeda(depois, { moeda: c.moeda, cambioAplicado: cambio }, alvo);
-  const atualMoeda = previstoNaMoeda(antes, c, c.previstoBrl);
-  const b = naBaseDoPrevisto(pagoNaMoedaDe(c), somaBig(c.pagamentos.map((p) => p.valorOriginal)), atualMoeda);
+  const atualMoeda = noDescontoNovo(previstoNaMoeda(antes, c, c.previstoBrl), fAntigo, fNovo);
+  const b = naBaseDoPrevisto(pagoNaMoedaDe(c), fNovo);
   const previstoMoeda = maxBig(b.piso, alvoMoeda);
   const excesso = converter(previstoMoeda - alvoMoeda, cambio);
   const comp = semAberta ? minBig(previstoMoeda - atualMoeda, previstoMoeda - b.piso) : 0n;
@@ -496,25 +519,29 @@ function previstoAjustado(
 /**
  * O pago acima que uma conta ainda tem hoje, pelo excesso do piso gravado (`excesso_pago_brl`) e pelo pago de hoje:
  * a conferência o mostra para versões anteriores. Sem excesso, ou com a baixa desfeita (nada pago acima do alvo), 0.
- * O alvo é `previsto − excesso`; em moeda estrangeira, convertido pelo câmbio da conta (o da última aplicação).
+ * O alvo é `previsto − excesso`, a dívida é o alvo no desconto à vista da conta; em moeda estrangeira, convertido pelo
+ * câmbio da conta (o da última aplicação).
  */
 export function pagoAcimaHoje(c: {
   moeda: Moeda;
   cambioAplicado: string | null;
+  forma: FormaPagamentoFornecedorTipo | null;
+  descontoAVistaPct: string | null;
   previstoBrl: bigint;
   excessoPagoBrl: bigint;
   pagamentos: Pick<PagamentoEstado, "status" | "valorOriginal" | "valorBrlPrevisto" | "valorBrlPago" | "valorOriginalPago">[];
 }): bigint {
   if (c.excessoPagoBrl <= 0n) return 0n;
   const alvo = c.previstoBrl - c.excessoPagoBrl;
+  // Depois da aplicação, a conta já tem o desconto da versão vigente.
+  const f = fatorAVista(c.forma, c.descontoAVistaPct);
   if (c.moeda === "BRL" || !c.cambioAplicado) {
     const pago = somaBig(c.pagamentos.filter((p) => p.status === "pago").map((p) => p.valorBrlPago ?? 0n));
-    return naBaseDoPrevisto(pago, somaBig(c.pagamentos.map((p) => p.valorBrlPrevisto)), c.previstoBrl).acima(alvo);
+    return naBaseDoPrevisto(pago, f).acima(alvo);
   }
   const cambio = lerDecimal(c.cambioAplicado, 4);
   const naMoeda = (brl: bigint) => arredondar(brl * 10_000n, cambio);
-  const b = naBaseDoPrevisto(pagoNaMoedaDe(c), somaBig(c.pagamentos.map((p) => p.valorOriginal)), naMoeda(c.previstoBrl));
-  return converter(b.acima(naMoeda(alvo)), c.cambioAplicado);
+  return converter(naBaseDoPrevisto(pagoNaMoedaDe(c), f).acima(naMoeda(alvo)), c.cambioAplicado);
 }
 
 /** Conta que continua com valores mudados: campos novos, previsto com a diferença do financeiro, plano da comissão. */

@@ -179,6 +179,8 @@ async function lerNa(tx: Transacao, viagemId: string, travar: boolean): Promise<
       descricao: c.descricao,
       moeda: c.moeda,
       cambioAplicado: c.cambioAplicado,
+      forma: c.forma,
+      descontoAVistaPct: c.descontoAVistaPct,
       status: c.status,
       previstoBrl: c.previstoBrl,
       excessoPagoBrl: c.excessoPagoBrl,
