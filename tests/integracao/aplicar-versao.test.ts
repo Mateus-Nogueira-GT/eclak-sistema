@@ -882,6 +882,21 @@ describe("aplicar a V2: o piso do pago não vira diferença do financeiro (C1)",
     await ponteFecha(f);
   });
 
+  it("com linha em aberto: passeio 300 pago + 200 em aberto → V2 250 (piso, aberta a 0) → V3 350: a aberta vai a 50", async () => {
+    const { f, cb } = await vendidaCom(false);
+    const forma = { tipo: "parcelado" as const, parcelas: [{ vencimento: "2027-06-01", valor: "300,00" }, { vencimento: "2027-07-01", valor: "200,00" }] };
+    expect(await comSessao(f.fin.id, () => definirFormaFornecedor(f.passeio.id, forma))).toEqual({ ok: true });
+    const [l1] = await linhasDa(f.passeio.id);
+    expect(await comSessao(f.fin.id, () => baixarPagamento(l1.id, { pagoEm: "2026-11-21", valorOriginalPago: "300,00", contaBancariaId: cb }))).toEqual({ ok: true });
+    expect((await aplicar(f, (await negociada(f, novaCotacaoPasseio("250,00"))).versaoId)).ok).toBe(true);
+    expect(await lerConta(f.passeio.id)).toMatchObject({ previstoBrl: 30000n, excessoPagoBrl: 5000n });
+    expect((await linhasDa(f.passeio.id)).map((l) => [l.status, l.valorBrlPrevisto])).toEqual([["pago", 30000n], ["a_pagar", 0n]]);
+    expect((await aplicar(f, (await negociada(f, novaCotacaoPasseio("350,00"))).versaoId)).ok).toBe(true);
+    expect(await lerConta(f.passeio.id)).toMatchObject({ previstoBrl: 35000n, excessoPagoBrl: 0n });
+    expect((await linhasDa(f.passeio.id)).map((l) => [l.status, l.valorBrlPrevisto])).toEqual([["pago", 30000n], ["a_pagar", 5000n]]);
+    await ponteFecha(f);
+  });
+
   it("o financeiro atualiza o previsto depois do piso: o valor dele passa a ser a diferença lançada", async () => {
     const { f, cb } = await vendidaCom(false);
     expect(await pagarPasseio(f, cb)).toEqual({ ok: true });
@@ -903,11 +918,11 @@ describe("aplicar a V2: conta em moeda estrangeira com câmbio novo (C2)", () =>
   const virgula = (c: string) => c.replace(".", ",");
 
   /** Câmbio EUR novo nos Parâmetros e uma cotação nova do mesmo fornecedor, escolhida (a mesma cotação guarda o câmbio). */
-  const transferComCambioNovo = (valor: string) => async (f: Fixture) => {
+  const transferComCambioNovo = (valor: string, delta = 0.5) => async (f: Fixture) => {
     const vig = await comSessao(f.d.id, () => regrasVigentes());
     const comercial = vig.valores.cambio.EUR.comercial;
     const g = await comSessao(f.d.id, () =>
-      salvarRegras({ ...vig.valores, cambio: { ...vig.valores.cambio, EUR: { ...vig.valores.cambio.EUR, comercial: (Number(comercial) + 0.5).toFixed(4) } } }),
+      salvarRegras({ ...vig.valores, cambio: { ...vig.valores.cambio, EUR: { ...vig.valores.cambio.EUR, comercial: (Number(comercial) + delta).toFixed(4) } } }),
     );
     if (!g.ok) throw new Error("regras");
     const c = await comSessao(f.u.id, () => salvarCotacao(f.transfer.itemId, { moeda: "EUR", valor, fornecedorId: f.fornecedores.euro }));
@@ -934,6 +949,20 @@ describe("aplicar a V2: conta em moeda estrangeira com câmbio novo (C2)", () =>
     const ponte = await ponteFecha(f);
     expect(ponte.filter((l) => l.rotulo.startsWith("Euro Transfer"))).toEqual([]);
     expect(ponte.some((l) => l.rotulo === "Diferença de câmbio")).toBe(true);
+  });
+
+  it("câmbio cai com 1.000 EUR pagos: aplica sem recusa, nenhuma linha nova, nada pago acima e o previsto pelo câmbio novo", async () => {
+    const { f, cb } = await vendidaCom(false);
+    expect(await pagarTransfer(f, cb, f.pagTransfer.id, "1.000,00")).toEqual({ ok: true });
+    const { versaoId } = await negociada(f, transferComCambioNovo("1.000,00", -0.5));
+    const r = await aplicar(f, versaoId);
+    expect(r.ok).toBe(true);
+    const conta = await lerConta(f.transfer.id);
+    expect(BigInt(conta.cambioAplicado!.replace(".", ""))).toBeLessThan(BigInt(f.transfer.cambioAplicado!.replace(".", "")));
+    expect(conta).toMatchObject({ status: "paga", previstoBrl: converter(100000n, conta.cambioAplicado!), excessoPagoBrl: 0n });
+    expect(await linhasDa(f.transfer.id)).toHaveLength(1);
+    expect(resumoDe(r).pagoAcima).toEqual([]);
+    await ponteFecha(f);
   });
 
   it("(b) 1.000 → 1.200 EUR com o câmbio novo: uma linha de 200 EUR pelo câmbio novo e a ponte fecha", async () => {
