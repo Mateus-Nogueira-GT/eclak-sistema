@@ -8,7 +8,7 @@ import { registrarAuditoria } from "@/server/auditoria";
 import type { Transacao } from "@/server/db/client";
 import { cotacoes, itensViagem, negociacoes, usuarios, vendas, versoesPrecificacao, viagens, type NegociacaoLinha } from "@/server/db/schema";
 import { vendaCartaoDireto } from "@/server/financeiro/baixas-viagem";
-import { regrasDaVersao } from "@/server/queries/regras";
+import { lerRegrasDaVersao } from "@/server/queries/regras";
 import { sincronizarTaxaRoteiro } from "@/server/taxa-roteiro";
 import { lerItens } from "@/server/viagens/itens";
 import { versaoVigenteNa } from "@/server/viagens/versoes";
@@ -199,7 +199,7 @@ export async function desistirNegociacaoNa(
   }
 
   // A taxa de roteiro acompanha as regras da venda (as mesmas do snapshot vendido).
-  if (vigente) await sincronizarTaxaRoteiro(tx, v.id, await regrasDaVersao(vigente.regrasVersaoId, tx), usuarioId, agora);
+  if (vigente) await sincronizarTaxaRoteiro(tx, v.id, await lerRegrasDaVersao(vigente.regrasVersaoId, tx), usuarioId, agora);
 
   const depoisN = { situacao: "desistida" as const, encerradaPor: usuarioId, encerradaEm: agora };
   await tx.update(negociacoes).set(depoisN).where(eq(negociacoes.id, n.id));

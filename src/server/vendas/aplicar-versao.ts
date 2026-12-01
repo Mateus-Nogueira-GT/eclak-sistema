@@ -39,7 +39,7 @@ import {
 } from "@/server/db/schema";
 import { auditarAlteracao, Desfazer, ehFalha, vendaCartaoDireto } from "@/server/financeiro/baixas-viagem";
 import { atualizarPrevistoNa, cancelarComissaoNa, criarContaDaVendaNa } from "@/server/financeiro/contas-viagem";
-import { regrasDaVersao } from "@/server/queries/regras";
+import { lerRegrasDaVersao } from "@/server/queries/regras";
 import { negociacaoEmAndamentoNa } from "@/server/vendas/negociacao";
 import { conferirPassageiros } from "@/server/viagens/criar";
 
@@ -290,7 +290,7 @@ async function modalidadesNa(tx: Transacao, snapshots: Snapshot[]): Promise<Reco
 async function precoClienteDa(tx: Transacao, ver: Pick<VersaoLinha, "resultado" | "regrasVersaoId" | "preco" | "dias">): Promise<string> {
   const res = ver.resultado as ResultadoVersao;
   if (res.precoCliente !== undefined) return res.precoCliente;
-  const regras = await regrasDaVersao(ver.regrasVersaoId, tx);
+  const regras = await lerRegrasDaVersao(ver.regrasVersaoId, tx);
   return (ver.preco + BigInt(ver.dias) * BigInt(regras.taxaServicoPorDia)).toString();
 }
 

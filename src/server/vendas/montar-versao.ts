@@ -17,7 +17,7 @@ import type { FormaPagamento, Rateio } from "@/domain/precificacao";
 import { diasDaViagem } from "@/domain/viagens";
 import type { Transacao } from "@/server/db/client";
 import { pessoas, viagemPassageiros, viagens, versoesPrecificacao, type NegociacaoLinha } from "@/server/db/schema";
-import { regrasDaVersao, regrasVigentes } from "@/server/queries/regras";
+import { lerRegrasDaVersao, lerRegrasVigentes } from "@/server/queries/regras";
 import { sincronizarTaxaRoteiro } from "@/server/taxa-roteiro";
 import { lerItens } from "@/server/viagens/itens";
 import { substituidasNa } from "@/server/viagens/versoes";
@@ -60,9 +60,9 @@ export async function montarVersaoNa(
   ctx: { vigente: VersaoLinha | null; negociacao: NegociacaoLinha | null; usuarioId: string },
 ): Promise<VersaoMontada | Falha> {
   const { vigente, negociacao } = ctx;
-  const vig = await regrasVigentes();
+  const vig = await lerRegrasVigentes();
   const depoisDaVenda = v.status === "vendida" && vigente !== null;
-  const regras = depoisDaVenda ? await regrasDaVersao(vigente.regrasVersaoId, tx) : vig.valores;
+  const regras = depoisDaVenda ? await lerRegrasDaVersao(vigente.regrasVersaoId, tx) : vig.valores;
   const regrasVersaoId = depoisDaVenda ? vigente.regrasVersaoId : vig.versaoId;
   const dias = diasDaViagem(v.inicio, v.fim);
   const ehNegociacao = entrada.tipo === "negociacao_cliente";

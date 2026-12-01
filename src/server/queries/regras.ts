@@ -82,6 +82,11 @@ export async function historicoRegras(): Promise<LinhaHistorico[]> {
 /** Valores de uma versão de regras pelo id (as versões não mudam depois de criadas). Exige login. */
 export async function regrasDaVersao(versaoId: string, executor: typeof db | Transacao = db): Promise<Regras> {
   await exigirPerfil();
+  return lerRegrasDaVersao(versaoId, executor);
+}
+
+/** Núcleo de `regrasDaVersao`. Uso interno, sem checagem de acesso: os núcleos da venda (já sob a action) e o seed local (sem sessão). */
+export async function lerRegrasDaVersao(versaoId: string, executor: typeof db | Transacao = db): Promise<Regras> {
   const [v] = await executor.select({ valores: regrasVersoes.valores }).from(regrasVersoes).where(eq(regrasVersoes.id, versaoId));
   if (!v) throw new Error("Versão de regras não encontrada");
   return normalizarRegras(v.valores);
