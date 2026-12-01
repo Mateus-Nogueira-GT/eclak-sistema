@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useState, useTransition, type ReactNode } from "react";
 import { Botao, Campo, Card, CardHeader, inputCls } from "@/components/ui";
 import { alterarOrcamento, criarOrcamento } from "@/server/actions/viagens";
 
@@ -122,30 +122,7 @@ export function FormularioOrcamento({
         Viagem internacional (exige passaporte)
       </label>
 
-      <fieldset className="mx-6 mt-5">
-        <legend className="mb-2 text-[11px] font-bold uppercase tracking-[0.06em] text-cinza">Passageiros</legend>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {removidos.map((r) => (
-            <label key={r.id} className={`flex cursor-pointer items-start gap-2.5 rounded-[5px] border px-3 py-2.5 text-[14px] ${v.passageiros.includes(r.id) ? "border-ouro bg-ouro/15" : "border-linha"}`}>
-              <input type="checkbox" className="mt-1" checked={v.passageiros.includes(r.id)} onChange={() => alternar(r.id)} />
-              <span>
-                <span className="block font-semibold">{r.nome}</span>
-                <span className="block text-[12px] text-cinza">Removido do cadastro. Desmarque para tirar do orçamento.</span>
-              </span>
-            </label>
-          ))}
-          {pessoas.map((p) => (
-            <label key={p.id} className="flex cursor-pointer items-start gap-2.5 rounded-[5px] border border-linha px-3 py-2.5 text-[14px] hover:bg-fundo">
-              <input type="checkbox" className="mt-1" checked={v.passageiros.includes(p.id)} onChange={() => alternar(p.id)} />
-              <span>
-                <span className="block font-semibold">{p.nome}</span>
-                <span className="block text-[12px] text-cinza">{p.detalhe}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-        {erro("passageiros")}
-      </fieldset>
+      <ListaPassageiros className="mx-6 mt-5" pessoas={pessoas} removidos={removidos} marcados={v.passageiros} alternar={alternar} erro={erro("passageiros")} />
 
       <div className="mt-5 px-6">
         <Campo label="Observações">
@@ -165,5 +142,55 @@ export function FormularioOrcamento({
         )}
       </div>
     </Card>
+  );
+}
+
+/**
+ * Lista de marcar dos passageiros (pessoas ativas do cliente e, antes delas, as que saíram do cadastro mas seguem
+ * marcadas). Usada no cabeçalho do orçamento e nos passageiros da negociação depois da venda.
+ */
+export function ListaPassageiros({
+  pessoas,
+  removidos = [],
+  marcados,
+  alternar,
+  erro,
+  className,
+  dicaRemovido = "Removido do cadastro. Desmarque para tirar do orçamento.",
+}: {
+  pessoas: PessoaOpcao[];
+  removidos?: { id: string; nome: string }[];
+  marcados: string[];
+  alternar: (pessoaId: string) => void;
+  erro?: ReactNode;
+  className?: string;
+  /** Texto sob a pessoa que saiu do cadastro. */
+  dicaRemovido?: string;
+}) {
+  return (
+    <fieldset className={className}>
+      <legend className="mb-2 text-[11px] font-bold uppercase tracking-[0.06em] text-cinza">Passageiros</legend>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {removidos.map((r) => (
+          <label key={r.id} className={`flex cursor-pointer items-start gap-2.5 rounded-[5px] border px-3 py-2.5 text-[14px] ${marcados.includes(r.id) ? "border-ouro bg-ouro/15" : "border-linha"}`}>
+            <input type="checkbox" className="mt-1" checked={marcados.includes(r.id)} onChange={() => alternar(r.id)} />
+            <span>
+              <span className="block font-semibold">{r.nome}</span>
+              <span className="block text-[12px] text-cinza">{dicaRemovido}</span>
+            </span>
+          </label>
+        ))}
+        {pessoas.map((p) => (
+          <label key={p.id} className="flex cursor-pointer items-start gap-2.5 rounded-[5px] border border-linha px-3 py-2.5 text-[14px] hover:bg-fundo">
+            <input type="checkbox" className="mt-1" checked={marcados.includes(p.id)} onChange={() => alternar(p.id)} />
+            <span>
+              <span className="block font-semibold">{p.nome}</span>
+              <span className="block text-[12px] text-cinza">{p.detalhe}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {erro}
+    </fieldset>
   );
 }

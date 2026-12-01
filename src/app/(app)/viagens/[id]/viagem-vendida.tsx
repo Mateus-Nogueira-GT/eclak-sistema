@@ -28,12 +28,14 @@ import {
   registrarComissao,
 } from "@/server/actions/financeiro-viagem";
 import { baixarRepasse, definirFornecedorCartao, desfazerRepasse } from "@/server/actions/financeiro";
-import type { ComissaoVendida, ContaVendida, PagamentoVendido, ParcelaVendida, ViagemVendida } from "@/server/queries/vendas";
+import type { ComissaoVendida, ContaVendida, MargensVendida, PagamentoVendido, ParcelaVendida, ViagemVendida } from "@/server/queries/vendas";
 import type { FichaPrecificacao } from "@/server/queries/viagens";
 import { dataBr, dataCurta, formatarMoeda, pct1, reaisParaCampo } from "../formatos";
 import { useAcao } from "./acao";
 import { FormCorrigirDados } from "../../financeiro/faturas/acoes";
 import { Vendas } from "./vendas";
+import { VencimentosDasParcelas } from "./vencimentos";
+import { Versoes } from "./versoes";
 
 type Aba = "entradas" | "saidas" | "conciliacao" | "precificacao";
 
@@ -338,19 +340,7 @@ function FormConferencia({ v }: { v: ViagemVendida }) {
         }));
       }}>
         {venda.observacao && <p className="whitespace-pre-wrap border-l-2 border-ouro pl-3"><b>Observação do comercial</b><br />{venda.observacao}</p>}
-        {v.parcelas.map((p) => (
-          <div key={p.id} className={`grid gap-2 border-b border-linha pb-3 sm:grid-cols-2 sm:items-center ${p.status === "a_receber" ? "" : "text-cinza"}`}>
-            <p>Parcela {p.numero}/{p.totalParcelas} · {formatarReais(p.valor)} · {p.rotuloMeio}</p>
-            {p.status === "a_receber" ? (
-              <Campo label={`Vencimento da parcela ${p.numero}`}>
-                <input className={`${inputCls} ${marca(acao, "parcelas")}`} type="date" required min={venda.aceiteEm} value={datas[p.id] ?? p.vencimento}
-                  onChange={(e) => setDatas({ ...datas, [p.id]: e.target.value })} />
-              </Campo>
-            ) : p.status === "recebida" ? (
-              <p>Recebida em {dataBr(p.recebidaEm ?? p.vencimento)}: o vencimento na fatura passa a ser essa data</p>
-            ) : <p>{dataBr(p.vencimento)} · Cancelada</p>}
-          </div>
-        ))}
+        <VencimentosDasParcelas parcelas={v.parcelas} aceiteEm={venda.aceiteEm} datas={datas} aoMudar={setDatas} marcaErro={marca(acao, "parcelas")} />
         <div className="grid gap-4 sm:grid-cols-2">
           <Campo label="Fatura em nome de"><input className={`${inputCls} ${marca(acao, "faturaNome")}`} required maxLength={200} value={nome} onChange={(e) => setNome(e.target.value)} /></Campo>
           <Campo label="CPF ou CNPJ da fatura"><input className={`${inputCls} ${marca(acao, "faturaDocumento")}`} required inputMode="numeric" value={documento} onChange={(e) => setDocumento(e.target.value)} /></Campo>
@@ -658,6 +648,7 @@ export function ViagemVendidaView({
   caixa,
   reembolsos,
   margemAlteradaPorReembolso = false,
+  negociacao,
 }: {
   v: ViagemVendida;
   ficha: FichaPrecificacao | null;
@@ -678,6 +669,8 @@ export function ViagemVendidaView({
   reembolsos?: ReactNode;
   /** Conciliada com caso de reembolso registrado depois da conciliação: a margem real mudou. */
   margemAlteradaPorReembolso?: boolean;
+  /** Bloco "Negociação" (montado pela página), logo abaixo do bilhete. */
+  negociacao?: ReactNode;
 }) {
   const [aba, setAba] = useState<Aba>("entradas");
   const [painel, setPainel] = useState<Painel | null>(null);
@@ -710,6 +703,7 @@ export function ViagemVendidaView({
   return (
     <div>
       <BilheteVenda v={v} tom={TOM_STATUS[v.status]} />
+      {negociacao}
 
       <div className={`mb-6 grid grid-cols-2 gap-5 ${est ? "lg:grid-cols-6" : "lg:grid-cols-5"}`}>
         {(
@@ -790,7 +784,8 @@ export function ViagemVendidaView({
       {aba === "conciliacao" && <Conciliacao v={v} agir={agir} abrir={abrir} margemAlteradaPorReembolso={margemAlteradaPorReembolso} />}
       {aba === "precificacao" && (
         <div>
-          <p className="mb-4 text-[13.5px] text-cinza">Somente leitura: viagem vendida não aceita mudança de itens ou cotações. Ajustes de valor vão em Saídas, na conta do fornecedor.</p>
+          <p className="mb-4 text-[13.5px] text-cinza">Somente leitura. Itens, fornecedores, preço, forma de pagamento e passageiros mudam por uma negociação; ajustes de valor do fornecedor vão em Saídas.</p>
+          {ficha && <Versoes versoes={ficha.versoes} viagemId={ficha.id} />}
           {ficha ? <Vendas ficha={ficha} fornecedores={[]} limiteDiaria={null} editavel={false} /> : <Card className="p-6 text-[14px] text-cinza">Precificação indisponível.</Card>}
         </div>
       )}
@@ -872,6 +867,10 @@ function Entradas({ v, agir, abrir }: { v: ViagemVendida; agir: boolean; abrir: 
 // ---------------------------------------------------------------------------
 // Saídas
 // ---------------------------------------------------------------------------
+
+/** Divergência de valor que pede atenção: a conta retirada numa negociação caiu ao pago de propósito, não diverge. */
+const divergeDeVerdade = (c: ContaVendida) => c.divergente && c.retirada === null;
+const rotuloRetirada = (c: ContaVendida) => (c.retirada ? `Retirado na negociação V${c.retirada.numero}` : "");
 
 function statusConta(c: ContaVendida): ReactNode {
   if (c.status === "cancelada") return <Badge tom="cinza">Cancelada</Badge>;
@@ -955,7 +954,7 @@ function ContaLinhas({
 }) {
   return (
     <>
-      <tr className={`border-t border-linha ${c.divergente || c.contestada ? "bg-ouro/10" : ""}`}>
+      <tr className={`border-t border-linha ${divergeDeVerdade(c) || c.contestada ? "bg-ouro/10" : ""}`}>
         <td className="px-4 py-3 text-[14px]">
           <p className="font-semibold">{c.fornecedor ?? c.descricao}</p>
           {c.aereo && <p className="text-[12px] text-cinza">Aéreo, fora da margem</p>}
@@ -966,7 +965,11 @@ function ContaLinhas({
         </td>
         <td className="num px-4 py-3 text-right text-[14px] font-semibold">
           {formatarReais(c.previstoBrl)}
-          {c.divergente && <p className="text-[12px] font-semibold text-texto">orçado {formatarReais(c.previstoVendaBrl)}</p>}
+          {c.retirada ? (
+            <p className="text-[12px] font-semibold text-texto">{rotuloRetirada(c)}</p>
+          ) : (
+            c.divergente && <p className="text-[12px] font-semibold text-texto">orçado {formatarReais(c.previstoVendaBrl)}</p>
+          )}
           {c.moeda !== "BRL" && c.cambioAplicado && (
             <p className="text-[12px] font-normal text-cinza">{formatarMoeda(c.valorOriginal, c.moeda)} × {formatarCambio(c.cambioAplicado)}</p>
           )}
@@ -975,7 +978,7 @@ function ContaLinhas({
         <td className="px-4 py-3 text-[13px] text-cinza">{c.forma ? ROTULO_FORMA_FORNECEDOR[c.forma] : "À vista"}</td>
         <td className="px-4 py-3 text-[14px]">{statusConta(c)}</td>
       </tr>
-      {c.motivoPrevisto && c.divergente && (
+      {c.motivoPrevisto && divergeDeVerdade(c) && (
         <tr><td colSpan={6} className="px-4 pb-2 text-[12.5px] text-cinza">Valor atualizado: {c.motivoPrevisto}</td></tr>
       )}
       {c.contestacao && (
@@ -1017,9 +1020,10 @@ function ContaLinhas({
         <tr>
           <td colSpan={6} className="px-4 pb-3 pl-10">
             <span className="flex flex-wrap gap-2">
-              {semPagamento && <BotaoMini onClick={() => abrir({ tipo: "forma", conta: c })}>Forma de pagamento</BotaoMini>}
-              {semPagamento && c.fornecedorId && <BotaoMini onClick={() => abrir({ tipo: "comissaoTipo", conta: c })}>Tipo de comissão</BotaoMini>}
-              <BotaoMini onClick={() => abrir({ tipo: "previsto", conta: c })}>Atualizar previsto</BotaoMini>
+              {/* A conta retirada recusa forma, tipo de comissão e previsto ("use Reembolsos ou a contestação"). */}
+              {!c.retirada && semPagamento && <BotaoMini onClick={() => abrir({ tipo: "forma", conta: c })}>Forma de pagamento</BotaoMini>}
+              {!c.retirada && semPagamento && c.fornecedorId && <BotaoMini onClick={() => abrir({ tipo: "comissaoTipo", conta: c })}>Tipo de comissão</BotaoMini>}
+              {!c.retirada && <BotaoMini onClick={() => abrir({ tipo: "previsto", conta: c })}>Atualizar previsto</BotaoMini>}
               <BotaoMini onClick={() => abrir({ tipo: "contestar", conta: c })}>Contestar</BotaoMini>
             </span>
           </td>
@@ -1037,8 +1041,35 @@ function realizadoDaConta(c: ContaVendida): bigint {
   return c.pagamentos.length === 0 ? c.previstoBrl : c.pagamentos.reduce((t, p) => t + (p.status === "pago" ? (p.valorBrlPago ?? 0n) : p.valorBrlPrevisto), 0n);
 }
 
-/** Linhas da ponte: a primeira é a margem planejada e a última a real; as do meio levam o sinal. */
-function Ponte({ linhas }: { linhas: LinhaPonte[] }) {
+/**
+ * Negociações depois da venda acima da ponte, fora da soma conferida (spec §6.8): a margem planejada na venda e a
+ * diferença de cada negociação aplicada (entre as margens planejadas), separadas da ponte por um fio. Nada sem
+ * negociação aplicada.
+ */
+function NegociacoesAcimaDaPonte({ negociacoes }: { negociacoes: MargensVendida["negociacoes"] }) {
+  if (negociacoes.length < 2) return null;
+  const [inicial, ...aplicadas] = negociacoes;
+  return (
+    <ol className="mb-3 max-w-[640px] border-b-2 border-linha pb-2">
+      <li className="flex items-baseline justify-between gap-4 border-b border-linha/70 py-2 text-[14px] text-texto">
+        <span>Margem planejada na venda (V{inicial.numero})</span>
+        <span className="num whitespace-nowrap">{formatarReais(BigInt(inicial.final))} ({pct1(inicial.finalPct)})</span>
+      </li>
+      {aplicadas.map((n, i) => (
+        <li key={n.numero} className="flex items-baseline justify-between gap-4 border-b border-linha/70 py-2 text-[14px] last:border-0">
+          <span className="text-texto">Negociação V{n.numero}</span>
+          <span className="num whitespace-nowrap font-semibold text-texto">{comSinal(BigInt(n.final) - BigInt(negociacoes[i].final))}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/**
+ * Linhas da ponte: a primeira é a margem planejada e a última a real; as do meio levam o sinal. `vigente`: número da
+ * versão aplicada por último numa negociação (a ponte começa nela, "Margem planejada (V3)").
+ */
+function Ponte({ linhas, vigente = null }: { linhas: LinhaPonte[]; vigente?: number | null }) {
   return (
     <ol className="max-w-[640px]">
       {linhas.map((l, i) => {
@@ -1048,7 +1079,7 @@ function Ponte({ linhas }: { linhas: LinhaPonte[] }) {
             key={i}
             className={`flex items-baseline justify-between gap-4 py-2 text-[14px] ${ponta ? `font-bold text-verde ${i === 0 ? "border-b border-linha" : "border-t-2 border-verde"}` : "border-b border-linha/70"}`}
           >
-            <span className={ponta ? "" : "text-texto"}>{l.rotulo}</span>
+            <span className={ponta ? "" : "text-texto"}>{i === 0 && vigente !== null ? `${l.rotulo} (V${vigente})` : l.rotulo}</span>
             <span className={`num whitespace-nowrap ${ponta ? "" : l.valor < 0n ? "font-semibold text-texto" : "text-cinza"}`}>{ponta ? formatarReais(l.valor) : comSinal(l.valor)}</span>
           </li>
         );
@@ -1070,7 +1101,7 @@ function Conciliacao({ v, agir, abrir, margemAlteradaPorReembolso }: { v: Viagem
     (p) => p.status === "cancelada" || (p.status === "recebida" && p.valorRecebido !== null && p.valorRecebido !== p.valor),
   );
   const situacao = (c: ContaVendida) =>
-    c.contestada ? "Contestada com o fornecedor" : c.divergente ? `Valor atualizado${c.motivoPrevisto ? `: ${c.motivoPrevisto}` : ""}` : realizadoDaConta(c) !== c.previstoBrl ? "Pago diferente do previsto" : "Conforme";
+    c.contestada ? "Contestada com o fornecedor" : c.retirada ? rotuloRetirada(c) : c.divergente ? `Valor atualizado${c.motivoPrevisto ? `: ${c.motivoPrevisto}` : ""}` : realizadoDaConta(c) !== c.previstoBrl ? "Pago diferente do previsto" : "Conforme";
 
   return (
     <div className="space-y-5">
@@ -1088,10 +1119,11 @@ function Conciliacao({ v, agir, abrir, margemAlteradaPorReembolso }: { v: Viagem
             {margemAlteradaPorReembolso && <AvisoMargemAlterada className="mt-2 inline-block" />}
             <div className="mt-4">
               <Eyebrow className="mb-2">Ponte da margem</Eyebrow>
+              <NegociacoesAcimaDaPonte negociacoes={est.negociacoes} />
               {"erro" in est.ponte ? (
                 <p className="text-[14px] text-texto">{msgErroCalculo}</p>
               ) : (
-                <Ponte linhas={est.ponte} />
+                <Ponte linhas={est.ponte} vigente={est.negociacoes.length > 1 ? est.negociacoes[est.negociacoes.length - 1].numero : null} />
               )}
             </div>
           </div>
@@ -1099,12 +1131,12 @@ function Conciliacao({ v, agir, abrir, margemAlteradaPorReembolso }: { v: Viagem
       )}
 
       <Card>
-        <CardHeader title="Orçado × realizado" eyebrow="Contas a pagar da viagem. Linhas em ouro têm divergência." />
+        <CardHeader title="Orçado × realizado" eyebrow="Contas a pagar da viagem. Linhas em ouro têm divergência; a conta retirada numa negociação não conta como divergência." />
         <div className="mt-3">
           <Grade
             head={["Fornecedor", "Orçado", "Realizado", "Situação"]}
             right={[1, 2]}
-            destaque={(i) => contas[i].divergente || contas[i].contestada}
+            destaque={(i) => divergeDeVerdade(contas[i]) || contas[i].contestada}
             rows={contas.map((c) => [c.fornecedor ?? c.descricao, formatarReais(c.previstoVendaBrl), formatarReais(realizadoDaConta(c)), situacao(c)])}
             foot={["Total", formatarReais(contas.reduce((t, c) => t + c.previstoVendaBrl, 0n)), formatarReais(contas.reduce((t, c) => t + realizadoDaConta(c), 0n)), ""]}
           />

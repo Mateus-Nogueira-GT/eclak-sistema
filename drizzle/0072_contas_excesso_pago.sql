@@ -1,0 +1,2 @@
+ALTER TABLE "contas_pagar" ADD COLUMN "excesso_pago_brl" bigint DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "contas_pagar" ADD CONSTRAINT "contas_pagar_excesso_pago" CHECK ("contas_pagar"."excesso_pago_brl" >= 0);

@@ -11,6 +11,7 @@ import {
   type Rateio,
   type TipoItem,
 } from "./precificacao";
+import type { TipoVersao } from "./negociacao";
 import type { Regras } from "./regras";
 
 // Versões de precificação (sem I/O): snapshot, resultado, forma de pagamento e entradas do envio/decisão.
@@ -25,6 +26,8 @@ export const MSG_PROPOSTA_INDISPONIVEL = "Proposta disponível só depois da apr
 export const MSG_NAO_CALCULA = "Não foi possível calcular o preço com os Parâmetros vigentes";
 export const MSG_ITEM_NAO_ENCONTRADO = "Item não encontrado";
 export const MSG_COTACAO_NAO_ENCONTRADA = "Cotação não encontrada";
+/** Valor negociado com o cliente abaixo de `dias × taxaServicoPorDia` (spec §6.2; igual é aceito, N7). */
+export const MSG_VALOR_MENOR_TAXA = "Valor menor que a taxa de serviço";
 export const VALIDADE_PROPOSTA =
   "Orçamento sem caráter de reserva; os valores podem variar conforme as datas. Não inclui aéreo.";
 
@@ -194,7 +197,7 @@ export function itensComCotacaoSemFornecedor(itens: ItemLido[]): string[] {
 }
 
 /** Maior custo líquido (com o ajuste do item); empate fica com a primeira (a mais antiga). */
-function piorCotacao(i: Pick<ItemSnapshot, "id" | "tipo" | "servico" | "diarias" | "ajuste">, cs: CotacaoSnapshot[]): CotacaoSnapshot {
+export function piorCotacao(i: Pick<ItemSnapshot, "id" | "tipo" | "servico" | "diarias" | "ajuste">, cs: CotacaoSnapshot[]): CotacaoSnapshot {
   let pior = cs[0];
   let piorCusto = custoLiquido(calcDe(i, pior));
   for (const c of cs.slice(1)) {
@@ -330,6 +333,17 @@ export function rotuloForma(f: FormaPagamento): string {
   }
 }
 
+/** Inverso de `rotuloForma`: a forma exata de um rótulo ("Cartão em 3x com antecipação"); `null` se não é um rótulo. */
+export function formaDoRotulo(rotulo: string): FormaPagamento | null {
+  if (rotulo === "Pix") return { tipo: "pix", parcelas: 1 };
+  if (rotulo === "Cartão direto no fornecedor") return { tipo: "cartao_fornecedor", parcelas: 1 };
+  const boleto = /^Boleto em ([1-9]\d?)x$/.exec(rotulo);
+  if (boleto) return { tipo: "boleto", parcelas: Number(boleto[1]) };
+  const credito = /^Cartão em ([1-9]\d?)x( com antecipação)?$/.exec(rotulo);
+  if (credito) return { tipo: "credito", parcelas: Number(credito[1]), ...(credito[2] ? { antecipado: true } : {}) };
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Entradas
 // ---------------------------------------------------------------------------
@@ -399,14 +413,25 @@ const percentual = z.string({ error: "Percentual inválido" }).transform((v, ctx
   return p;
 });
 
-/** Envio: preço opcional (padrão: o calculado), forma e "o que mudou". */
+/** Reais opcionais: vazio ou só espaços → `null`. */
+const reaisOpcionais = (r: typeof reais) =>
+  z
+    .string({ error: "Valor inválido" })
+    .nullish()
+    .transform((v) => (v && v.trim() ? v : null))
+    .pipe(r.nullable());
+
+/** `TIPOS_VERSAO` de `negociacao.ts` (importar o valor criaria um ciclo de módulos com ela). */
+const TIPOS_ENVIO = ["revisao_interna", "negociacao_cliente"] as const satisfies readonly TipoVersao[];
+
+/**
+ * Envio: preço opcional (padrão: o calculado), forma, "o que mudou" e, na etapa 4 (N6), tipo (padrão revisão
+ * interna), motivo e valor negociado (preço ao cliente, em reais; zero é aceito aqui, N7). O motivo só é
+ * conferido (`motivoNegociacaoSchema`, de 10 a 1.000) pela action, e só na negociação.
+ */
 export function envioSchema(parcelamentoMaximo: number) {
   return z.strictObject({
-    preco: z
-      .string({ error: "Valor inválido" })
-      .nullish()
-      .transform((v) => (v && v.trim() ? v : null))
-      .pipe(reais.nullable()),
+    preco: reaisOpcionais(reais),
     forma: formaSchema(parcelamentoMaximo),
     alteracao: z
       .string({ error: "Texto inválido" })
@@ -414,6 +439,12 @@ export function envioSchema(parcelamentoMaximo: number) {
       .max(2000, "Texto muito longo")
       .nullish()
       .transform((v) => (v ? v : null)),
+    tipo: z.enum(TIPOS_ENVIO, { error: "Tipo de versão inválido" }).default("revisao_interna"),
+    motivo: z
+      .string({ error: "Texto inválido" })
+      .nullish()
+      .transform((v) => (v && v.trim() ? v.trim() : null)),
+    valorNegociado: reaisOpcionais(dinheiro(false)),
   });
 }
 

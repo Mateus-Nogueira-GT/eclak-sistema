@@ -81,6 +81,7 @@ describe("RLS: anon não lê nada", () => {
       .values({
         viagemId: v.id,
         versaoId: ver.id,
+        versaoInicialId: ver.id,
         aceiteEm: "2027-01-10",
         forma: {},
         parcelas: 1,
@@ -181,6 +182,9 @@ describe("RLS: anon não lê nada", () => {
               values (${u.id}, 'trello_criar_cartao', null, '{}', '{}', now() + interval '15 minutes')`;
     await sql`insert into chat_anexos (usuario_id, nome, mime, tamanho, caminho, expira_em)
               values (${u.id}, 'rls.pdf', 'application/pdf', 10, ${`chat/${u.id}/rls`}, now() + interval '60 minutes')`;
+    // Negociação (etapa 4).
+    await sql`insert into negociacoes (viagem_id, venda_id, motivo, foto, aberta_por)
+              values (${v.id}, ${venda.id}, 'Cliente pediu desconto', '{"itens":[]}', ${u.id})`;
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from lancamentos_financeiros`;
     expect(n).toBeGreaterThan(0);
   });
@@ -228,6 +232,7 @@ describe("RLS: anon não lê nada", () => {
     "avisos_comunicados",
     "chat_acoes",
     "chat_anexos",
+    "negociacoes",
   ]) {
     it(`anon não enxerga linhas de ${tabela}`, async () => {
       const { data, error } = await anon().from(tabela).select("*");
@@ -240,6 +245,12 @@ describe("RLS: anon não lê nada", () => {
     const rs = await sql<{ relname: string; relrowsecurity: boolean }[]>`
       select relname, relrowsecurity from pg_class where relnamespace = 'public'::regnamespace and relname in ${sql(tabelas)}`;
     expect(rs.map((r) => [r.relname, r.relrowsecurity]).sort()).toEqual(tabelas.map((t) => [t, true]).sort());
+  });
+
+  it("tabela da negociação com RLS ligado", async () => {
+    const [r] = await sql<{ relrowsecurity: boolean }[]>`
+      select relrowsecurity from pg_class where relnamespace = 'public'::regnamespace and relname = 'negociacoes'`;
+    expect(r?.relrowsecurity).toBe(true);
   });
 
   it("tabelas da operação com RLS ligado", async () => {

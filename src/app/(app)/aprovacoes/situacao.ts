@@ -23,3 +23,17 @@ export function rotuloSituacao(p: Parte): string {
 export function tomSituacao(p: Parte): "ouro" | "agua" | "cinza" {
   return p.status === "aguardando" ? "ouro" : p.status === "aprovada" || p.status === "aprovada_com_ajuste" ? "agua" : "cinza";
 }
+
+/** "15.000" → "15,0%" (ao menos uma casa, sem zeros à direita além dela; só texto, sem ponto flutuante). */
+export function pctMinima(p: string): string {
+  const [inteiro, dec = ""] = p.split(".");
+  const d = dec.replace(/0+$/, "").padEnd(1, "0");
+  return `${inteiro},${d}%`;
+}
+
+/** Decididos (§7.3): a negociação aprovada sem o Diretor, com a Margem mínima gravada na versão. */
+export function textoAprovadaSemDiretor(margemMinimaPct: string | null): string {
+  return margemMinimaPct === null
+    ? "Aprovada sem o Diretor"
+    : `Aprovada sem o Diretor (margem final igual ou acima da mínima de ${pctMinima(margemMinimaPct)})`;
+}

@@ -29,7 +29,8 @@ import { aprovar, aprovarComAjuste, devolver } from "@/server/actions/aprovacoes
 import type { MargemAprovacao, Pedido } from "@/server/queries/viagens";
 import { dataBr, dataHora, doisDigitos, pctParaCampo, reaisParaCampo } from "../viagens/formatos";
 import { useAcao } from "../viagens/[id]/acao";
-import { rotuloSituacao, tomSituacao } from "./situacao";
+import { RecusasDaAplicacao, ResumoDaAplicacao } from "../viagens/[id]/negociacao";
+import { rotuloSituacao, textoAprovadaSemDiretor, tomSituacao } from "./situacao";
 
 const RATEIOS: Rateio[] = ["por_dia", "por_faturamento", "por_viagem"];
 const COR_FORNECEDORES = "bg-[#A7A9AC]";
@@ -71,10 +72,14 @@ const baseDoItem = (i: ItemSnapshot) => ({
 
 type Campos = Record<string, { valor: string; com: string }>;
 
-export function Painel({ pedido: p }: { pedido: Pedido }) {
+/** `nomes`: pessoa → nome dos passageiros que entram e saem no "Efeito na venda", resolvido pela página. */
+export function Painel({ pedido: p, nomes }: { pedido: Pedido; nomes: Record<string, string> }) {
   const a = useAcao();
   const regras = p.regras;
   const aguardando = p.status === "aguardando";
+  // Recusas pendentes da aplicação (§7.3): "Aprovar" desabilitado (o servidor recusa também).
+  const recusas = aguardando && p.depoisDaVenda ? (p.previa?.recusas ?? []) : [];
+  const bloqueada = recusas.length > 0;
   const itens = useMemo(() => p.snapshot.itens.filter((i) => i.tipo !== "Aéreo"), [p.snapshot]);
 
   const camposIniciais = (): Campos =>
@@ -168,7 +173,8 @@ export function Painel({ pedido: p }: { pedido: Pedido }) {
 
   const resp = `Responsável: ${p.consultor}.`;
   function decidirAprovar() {
-    a.executar(() => aprovar(p.versaoId), () => setFeito(`Versão ${p.numero} aprovada. Próximo passo: gerar o PDF e enviar ao cliente. ${resp}`));
+    const proximo = p.depoisDaVenda ? "Aplicada à venda; o financeiro confere em Negociações." : "Próximo passo: gerar o PDF e enviar ao cliente.";
+    a.executar(() => aprovar(p.versaoId), () => setFeito(`Versão ${p.numero} aprovada. ${proximo} ${resp}`));
   }
   function decidirAjuste() {
     const itensAjuste = linhas
@@ -186,7 +192,7 @@ export function Painel({ pedido: p }: { pedido: Pedido }) {
         rateio,
         ...(itensAjuste.length > 0 ? { itens: itensAjuste } : {}),
       });
-      if (r.ok) setFeito(`Versão ${r.numero} criada com os valores simulados e aprovada. Próximo passo: gerar o PDF e enviar ao cliente. ${resp}`);
+      if (r.ok) setFeito(`Versão ${r.numero} criada com os valores simulados e aprovada. ${p.depoisDaVenda ? "Aplicada à venda; o financeiro confere em Negociações." : "Próximo passo: gerar o PDF e enviar ao cliente."} ${resp}`);
       return r;
     });
   }
@@ -251,7 +257,12 @@ export function Painel({ pedido: p }: { pedido: Pedido }) {
             {dataBr(p.inicio)} a {dataBr(p.fim)}, {p.dias} dias, {doisDigitos(p.passageiros.length)} {p.passageiros.length === 1 ? "pessoa" : "pessoas"}. Enviado por {p.enviadoPor} em {dataHora(p.enviadoEm)}.
             {p.alteracao ? ` ${p.alteracao}.` : ""}
           </p>
-          <p className="mt-2"><Badge tom={tomSituacao(p)}>{rotuloSituacao(p)}</Badge></p>
+          <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+            <Badge tom={tomSituacao(p)}>{rotuloSituacao(p)}</Badge>
+            {p.tipo === "negociacao_cliente" && <Badge tom="terracota">Negociação com o cliente</Badge>}
+            {p.depoisDaVenda && <Badge tom="cinza">Depois da venda</Badge>}
+          </p>
+          {p.motivo && <p className="mt-2 max-w-[72ch] text-[14px] text-texto"><b className="font-semibold">Motivo:</b> {p.motivo}</p>}
         </div>
         <Link href={`/viagens/${p.viagemId}`} className="inline-flex items-center gap-1.5 whitespace-nowrap text-[14px] font-semibold text-verde underline decoration-verde/30 underline-offset-[3px]">
           Abrir a precificação <ArrowRight size={15} />
@@ -311,6 +322,22 @@ export function Painel({ pedido: p }: { pedido: Pedido }) {
           <p className="num mt-1 text-[13px] text-cinza">Antes do rateio, esta viagem paga {m.diasCobertos.replace(".", ",")} dias de custo fixo da ECLAK.</p>
         </div>
       </section>
+
+      {p.depoisDaVenda && aguardando && (
+        <Card>
+          <CardHeader title="Efeito na venda" eyebrow="O que a aplicação desta versão faria agora na venda: parcelas, contas, comissões, passageiros e fatura." />
+          <div className="px-6 pb-6 pt-3">
+            {p.previa ? (
+              <>
+                <RecusasDaAplicacao recusas={p.previa.recusas} />
+                {p.previa.plano && <ResumoDaAplicacao plano={p.previa.plano} nomes={nomes} />}
+              </>
+            ) : (
+              <p className="text-[14px] text-cinza">Não foi possível montar a prévia desta versão.</p>
+            )}
+          </div>
+        </Card>
+      )}
 
       {aguardando && !feito && (
         <Card>
@@ -406,7 +433,8 @@ export function Painel({ pedido: p }: { pedido: Pedido }) {
           </p>
         ) : !aguardando ? (
           <p className="text-[14px] text-texto">
-            {rotuloSituacao(p)}{p.decididoPor ? ` por ${p.decididoPor}` : ""}{p.decididoEm ? ` em ${dataHora(p.decididoEm)}` : ""}.
+            {p.aprovadaAutomaticamente ? textoAprovadaSemDiretor(p.margemMinimaPct) : `${rotuloSituacao(p)}${p.decididoPor ? ` por ${p.decididoPor}` : ""}`}
+            {p.decididoEm ? ` em ${dataHora(p.decididoEm)}` : ""}.
             {p.comentario ? ` Comentário: ${p.comentario}.` : ""}
           </p>
         ) : devolvendo ? (
@@ -434,9 +462,14 @@ export function Painel({ pedido: p }: { pedido: Pedido }) {
               <div className="flex flex-wrap gap-2">
                 <Botao variante="secundario" disabled={a.pendente} onClick={() => setDevolvendo(true)}><Undo2 size={15} /> Devolver com comentário</Botao>
                 <Botao variante="secundario" disabled={a.pendente || !mudou || !entradasOk || calc.erro} onClick={decidirAjuste}>Aprovar com ajuste</Botao>
-                <Botao disabled={a.pendente} onClick={decidirAprovar}><Check size={16} /> Aprovar versão {p.numero}</Botao>
+                <Botao disabled={a.pendente || bloqueada} onClick={decidirAprovar}><Check size={16} /> Aprovar versão {p.numero}</Botao>
               </div>
             </div>
+            {bloqueada && (
+              <p role="status" className="mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13px] text-texto">
+                Aprovar fica desabilitado até resolver as recusas acima. Um ajuste de preço, forma ou itens pode resolver; o servidor confere de novo.
+              </p>
+            )}
             {a.erro && <p role="alert" className="mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13px] text-texto">{a.erro}</p>}
           </div>
         )}

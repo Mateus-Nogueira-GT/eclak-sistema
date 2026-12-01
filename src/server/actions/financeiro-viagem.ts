@@ -1,12 +1,9 @@
 "use server";
 
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import type { Snapshot } from "@/domain/aprovacoes";
-import { hojeEmCuiaba } from "@/domain/clientes";
-import { arredondar, lerDecimal } from "@/domain/decimal";
-import { formatarReais } from "@/domain/dinheiro";
-import { aplicarFormaFornecedor, contasDoSnapshot, reprevisarLinhas, type ComissaoTipo, type ContaGerada } from "@/domain/venda";
+import { aplicarFormaFornecedor, type ComissaoTipo } from "@/domain/venda";
 import {
   baixaPagamentoSchema,
   baixaParcelaSchema,
@@ -17,10 +14,11 @@ import {
   motivoPrevistoSchema,
   motivoSchema,
   msgEmAberto,
-  msgPrevistoAbaixoDoPago,
   MSG_COMISSAO_REGISTRADA,
   MSG_JA_BAIXADO_NA_CONTA,
   MSG_NAO_CONCILIADA,
+  MSG_NEGOCIACAO_A_CONFERIR,
+  MSG_NEGOCIACAO_EM_ANDAMENTO,
   MSG_DESFACA_FATURA_CARTAO,
   MSG_NAO_USE_CARTAO_CORPORATIVO,
   MSG_SEM_FORNECEDOR,
@@ -39,6 +37,7 @@ import {
   contasPagar,
   fornecedores,
   itensViagem,
+  negociacoes,
   pagamentosFornecedor,
   parcelasReceber,
   vendas,
@@ -67,14 +66,20 @@ import {
   PARCELA_NAO_ENCONTRADA,
   registrarComissaoNa,
   vendaCartaoDireto,
-  type ContaLinha,
   type Falha,
   type Feito,
   type Ok,
-  type PagamentoLinha,
   type ViagemLinha,
 } from "@/server/financeiro/baixas-viagem";
 import { travarFaturasNa } from "@/server/financeiro/cartoes";
+import {
+  atualizarPrevistoNa,
+  cancelarComissaoNa,
+  contaBase,
+  previstoNaMoeda,
+  recusaContaRetirada,
+  reprevisar,
+} from "@/server/financeiro/contas-viagem";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
 //
@@ -106,8 +111,6 @@ function texto(schema: import("zod").ZodType<string>, valor: unknown, campo: str
   const p = schema.safeParse(valor);
   return p.success ? p.data : falha(p.error.issues[0].message, campo);
 }
-
-const minimo = (a: bigint, b: bigint) => (a < b ? a : b);
 
 const semId = (x: Record<string, unknown>) => Object.fromEntries(Object.entries(x).filter(([k]) => k !== "id"));
 
@@ -177,53 +180,6 @@ async function snapshotDaVenda(tx: Transacao, viagemId: string): Promise<Snapsho
   return (l?.snapshot as Snapshot | undefined) ?? null;
 }
 
-/** A conta como nasceria na venda com o tipo de comissão `tipo` (previsto na moeda e em reais, comissão). */
-function contaBase(snapshot: Snapshot, conta: ContaLinha, tipo: ComissaoTipo, fim: string): ContaGerada {
-  const modalidade: Record<string, "net" | "comissionado"> = conta.fornecedorId
-    ? { [conta.fornecedorId]: tipo === "a_receber" ? "comissionado" : "net" }
-    : {};
-  let gerada: ContaGerada | undefined;
-  try {
-    gerada = contasDoSnapshot(snapshot, modalidade, fim).find((c) => c.itemId === conta.itemId);
-  } catch {
-    throw new Desfazer(NAO_CALCULA);
-  }
-  if (!gerada) throw new Desfazer(NAO_CALCULA);
-  return gerada;
-}
-
-/**
- * Previsto na moeda da conta para `previstoBrl` em reais: o da venda se não mudou; senão, na proporção do da
- * venda (sem base em reais, volta pelo câmbio aplicado).
- */
-function previstoNaMoeda(base: ContaGerada, conta: ContaLinha, previstoBrl: bigint): bigint {
-  if (previstoBrl === base.previstoBrl) return base.previstoOriginal;
-  if (conta.moeda === "BRL") return previstoBrl;
-  if (base.previstoBrl !== 0n) return arredondar(base.previstoOriginal * previstoBrl, base.previstoBrl);
-  return conta.cambioAplicado ? arredondar(previstoBrl * 10_000n, lerDecimal(conta.cambioAplicado, 4)) : previstoBrl;
-}
-
-/** Linhas em aberto reescaladas para o novo previsto (`reprevisarLinhas`), com auditoria. */
-async function reprevisar(
-  tx: Transacao,
-  usuarioId: string,
-  linhas: PagamentoLinha[],
-  antes: { original: bigint; brl: bigint },
-  depois: { original: bigint; brl: bigint },
-): Promise<void> {
-  const novos = reprevisarLinhas(
-    linhas.map((l) => ({ valorOriginal: l.valorOriginal, valorBrlPrevisto: l.valorBrlPrevisto, pago: l.status === "pago" })),
-    antes,
-    depois,
-  );
-  for (const [i, l] of linhas.entries()) {
-    const n = novos[i];
-    if (l.status === "pago" || (n.valorOriginal === l.valorOriginal && n.valorBrlPrevisto === l.valorBrlPrevisto)) continue;
-    await tx.update(pagamentosFornecedor).set(n).where(eq(pagamentosFornecedor.id, l.id));
-    await auditarAlteracao(tx, usuarioId, "pagamentos_fornecedor", l, n);
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Contas a pagar
 // ---------------------------------------------------------------------------
@@ -253,6 +209,8 @@ export async function definirFormaFornecedor(contaId: string, forma: FormaFornec
       async (tx, v) => {
         const conta = await contaTravada(tx, contaId, v.id);
         if (!conta) return CONTA_NAO_ENCONTRADA;
+        const retirada = await recusaContaRetirada(tx, conta);
+        if (retirada) return retirada;
         const linhas = await linhasDaConta(tx, conta.id);
         // Antes do "já baixado": o pagamento quitado pela fatura do cartão pede desfazer a baixa da fatura (ruling 12).
         // Leitura sem trava (a baixa da fatura trava as compras antes da fatura, e as linhas já estão travadas); a
@@ -357,6 +315,8 @@ export async function definirComissaoTipo(contaId: string, dados: ComissaoTipoEn
       async (tx, v) => {
         const conta = await contaTravada(tx, contaId, v.id);
         if (!conta) return CONTA_NAO_ENCONTRADA;
+        const retirada = await recusaContaRetirada(tx, conta);
+        if (retirada) return retirada;
         const linhas = await linhasDaConta(tx, conta.id);
         if (linhas.some((l) => l.status === "pago")) return JA_BAIXADO;
         if (tipo === "a_receber" && !conta.fornecedorId) return falha(MSG_SEM_FORNECEDOR);
@@ -382,11 +342,7 @@ export async function definirComissaoTipo(contaId: string, dados: ComissaoTipoEn
           await auditarAlteracao(tx, usuario.id, "contas_pagar", conta, depois);
 
           // Registro financeiro nunca é apagado: a comissão fica `cancelada` e volta a `prevista` se a conta voltar a `a_receber`.
-          if (tipo === "descontada" && existente && existente.status === "prevista") {
-            const cancelada = { status: "cancelada" as const };
-            await tx.update(comissoes).set(cancelada).where(eq(comissoes.id, existente.id));
-            await auditarAlteracao(tx, usuario.id, "comissoes", existente, cancelada);
-          }
+          if (tipo === "descontada" && existente && existente.status === "prevista") await cancelarComissaoNa(tx, usuario.id, existente);
           if (tipo === "a_receber" && existente?.status === "cancelada" && nova.comissao) {
             const reativada = {
               status: "prevista" as const,
@@ -446,61 +402,11 @@ export async function atualizarPrevisto(contaId: string, valorBrl: string, motiv
       async (tx, v) => {
         const conta = await contaTravada(tx, contaId, v.id);
         if (!conta) return CONTA_NAO_ENCONTRADA;
-        const linhas = await linhasDaConta(tx, conta.id);
-        const jaPago = linhas.reduce((t, l) => t + (l.status === "pago" ? (l.valorBrlPago ?? 0n) : 0n), 0n);
-        if (novo < jaPago) return falha(msgPrevistoAbaixoDoPago(formatarReais(jaPago)), "valorBrl");
+        const retirada = await recusaContaRetirada(tx, conta);
+        if (retirada) return retirada;
         const snapshot = await snapshotDaVenda(tx, v.id);
         if (!snapshot) return NAO_CALCULA;
-        const base = contaBase(snapshot, conta, conta.comissaoTipo, v.fim);
-        await reprevisar(
-          tx,
-          usuario.id,
-          linhas,
-          { original: previstoNaMoeda(base, conta, conta.previstoBrl), brl: conta.previstoBrl },
-          { original: previstoNaMoeda(base, conta, novo), brl: novo },
-        );
-        // Sem linha em aberto e o previsto subiu acima do já pago: o aumento vira uma linha nova em aberto
-        // (vence hoje), sem passar do novo previsto; a conta volta a `a_pagar`.
-        const complemento = linhas.some((l) => l.status !== "pago") ? 0n : minimo(novo - conta.previstoBrl, novo - jaPago);
-        if (complemento > 0n && linhas.some((l) => l.repasseParcelaId !== null)) {
-          return falha("Conta quitada pelo repasse do cartão: desfaça o repasse antes de aumentar o previsto");
-        }
-        if (complemento > 0n) {
-          const hoje = hojeEmCuiaba();
-          // Conta paga no cartão corporativo: o complemento é compra nova no mesmo cartão, na fatura do ciclo de hoje
-          // (fatura já paga: recusa). Ordem das travas de `cartoes.ts`: viagem → conta e linhas (acima) → cartão e fatura.
-          const cartaoId = conta.forma === "cartao_corporativo" ? ([...linhas].reverse().find((l) => l.cartaoId)?.cartaoId ?? null) : null;
-          let vinculo: { cartaoId: string | null; faturaCartaoId: string | null } = { cartaoId: null, faturaCartaoId: null };
-          if (cartaoId) {
-            const travadas = await travarFaturasNa(tx, usuario.id, [], [{ cartaoId, dataCompra: hoje, exigeAtivo: false }]);
-            if (ehFalha(travadas)) throw new Desfazer(travadas);
-            vinculo = travadas[0];
-          }
-          const valorOriginal =
-            conta.moeda === "BRL" || !conta.cambioAplicado
-              ? complemento
-              : arredondar(complemento * 10_000n, lerDecimal(conta.cambioAplicado, 4));
-          const [linha] = await tx
-            .insert(pagamentosFornecedor)
-            .values({
-              contaId: conta.id,
-              numero: linhas.reduce((n, l) => Math.max(n, l.numero), 0) + 1,
-              vencimento: hoje,
-              valorOriginal,
-              valorBrlPrevisto: complemento,
-              ...vinculo,
-            })
-            .returning();
-          await registrarAuditoria(tx, { usuarioId: usuario.id, tabela: "pagamentos_fornecedor", registroId: linha.id, acao: "criar", depois: semId(linha) });
-        }
-        const depois = {
-          previstoBrl: novo,
-          motivoPrevisto: m,
-          ...(complemento > 0n && conta.status === "paga" ? { status: "a_pagar" as const } : {}),
-        };
-        await tx.update(contasPagar).set(depois).where(eq(contasPagar.id, conta.id));
-        await auditarAlteracao(tx, usuario.id, "contas_pagar", conta, depois);
-        return OK;
+        return atualizarPrevistoNa(tx, usuario.id, v, conta, novo, m, { antes: snapshot, depois: snapshot });
       },
     );
   });
@@ -670,7 +576,8 @@ async function emAberto(tx: Transacao, viagemId: string): Promise<string[]> {
 /**
  * Concilia a viagem: só com tudo baixado (parcelas recebidas ou canceladas, pagamentos pagos, comissões recebidas
  * ou marcadas "não será recebida"); grava `conciliada_em`. Senão, "Ainda há valores em aberto: …". Recusada com a
- * caixa de experiência em rascunho (a caixa trava a mesma viagem: a leitura com a viagem travada vale).
+ * caixa de experiência em rascunho (a caixa trava a mesma viagem: a leitura com a viagem travada vale), com
+ * negociação em andamento ou com negociação aplicada e ainda não conferida pelo financeiro (C8, §6.9).
  */
 export async function conciliar(viagemId: string): Promise<Ok | Falha> {
   return comPerfil([...PERFIS_FINANCEIRO], async (usuario) => {
@@ -688,6 +595,13 @@ export async function conciliar(viagemId: string): Promise<Ok | Falha> {
         const [aCompletar] = await tx.select({ id: vendas.id }).from(vendas)
           .where(and(eq(vendas.viagemId, v.id), isNull(vendas.conferidaEm)));
         if (aCompletar) return falha("Complete a venda antes de conciliar");
+        // C8 (§6.9): a negociação em andamento e a pós-venda aplicada e não conferida esperam (leitura sob a trava da viagem).
+        const [andamento] = await tx.select({ id: negociacoes.id }).from(negociacoes)
+          .where(and(eq(negociacoes.viagemId, v.id), inArray(negociacoes.situacao, ["aberta", "enviada"])));
+        if (andamento) return falha(MSG_NEGOCIACAO_EM_ANDAMENTO);
+        const [aConferir] = await tx.select({ id: versoesPrecificacao.id }).from(versoesPrecificacao)
+          .where(and(eq(versoesPrecificacao.viagemId, v.id), isNotNull(versoesPrecificacao.aplicadaEm), isNull(versoesPrecificacao.conferidaEm)));
+        if (aConferir) return falha(MSG_NEGOCIACAO_A_CONFERIR);
         const abertos = await emAberto(tx, v.id);
         if (abertos.length > 0) return falha(msgEmAberto(abertos));
         const depois = { conciliadaEm: new Date() };

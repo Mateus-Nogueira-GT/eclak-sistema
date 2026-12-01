@@ -16,7 +16,7 @@ import {
   motivoPrevistoSchema,
   motivoSchema,
   novaFormaSchema,
-  pedidoClienteSchema,
+  motivoNegociacaoSchema,
 } from "@/domain/venda-entrada";
 
 const HOJE = "2026-11-22";
@@ -100,16 +100,21 @@ describe("completarVendaSchema", () => {
 });
 
 describe("nova forma e pedido do cliente", () => {
-  it("forma pelos Parâmetros; nota opcional; pedido obrigatório", () => {
-    expect(novaFormaSchema(6).safeParse({ forma: { tipo: "credito", parcelas: 8 } }).success).toBe(false);
-    expect(novaFormaSchema(10).parse({ forma: { tipo: "credito", parcelas: 8 }, nota: " Cartão em 8x " })).toEqual({
+  it("forma pelos Parâmetros; motivo obrigatório na nova forma e na negociação", () => {
+    expect(novaFormaSchema(6).safeParse({ forma: { tipo: "credito", parcelas: 8 }, motivo: "Cliente quer cartão" }).success).toBe(false);
+    expect(novaFormaSchema(10).parse({ forma: { tipo: "credito", parcelas: 8 }, motivo: " Cliente quer cartão em 8x " })).toEqual({
       forma: { tipo: "credito", parcelas: 8 },
-      nota: "Cartão em 8x",
+      motivo: "Cliente quer cartão em 8x",
     });
+    for (const dados of [{ forma: { tipo: "pix", parcelas: 1 } }, { forma: { tipo: "pix", parcelas: 1 }, motivo: "curto" }]) {
+      const n = novaFormaSchema(10).safeParse(dados);
+      expect(n.success ? null : [n.error.issues[0].path, n.error.issues[0].message]).toEqual([["motivo"], "Escreva o motivo da negociação (de 10 a 1.000 caracteres)"]);
+    }
+    expect(novaFormaSchema(10).safeParse({ forma: { tipo: "pix", parcelas: 1 }, motivo: "Cliente quer Pix", nota: "x" }).success).toBe(false);
     expect(alteracaoNovaForma("Cartão em 8x")).toBe("Nova forma de pagamento acordada com o cliente: Cartão em 8x");
     expect(alteracaoNovaForma(null)).toBe("Nova forma de pagamento acordada com o cliente");
-    const p = pedidoClienteSchema.safeParse("   ");
-    expect(p.success ? null : p.error.issues[0].message).toBe("Escreva o pedido do cliente");
+    const p = motivoNegociacaoSchema.safeParse("   ");
+    expect(p.success ? null : p.error.issues[0].message).toBe("Escreva o motivo da negociação (de 10 a 1.000 caracteres)");
   });
 });
 

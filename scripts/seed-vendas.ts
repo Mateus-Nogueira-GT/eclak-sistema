@@ -135,8 +135,8 @@ async function fechar(tx: Transacao, ctx: Contexto, c: Criado, clienteId: string
   const taxas = alocarTaxasPrevistas(BigInt(resultado.taxa), boletos.map((x) => x.valor));
   const [titular] = await tx`select cpf from pessoas where cliente_id = ${clienteId} and titular and removido_em is null`;
   const [venda] = await tx`
-    insert into vendas (viagem_id, versao_id, aceite_em, forma, parcelas, primeiro_vencimento, total, fatura_nome, fatura_documento, comprovante, observacao, criado_por, conferida_em)
-    values (${c.viagemId}, ${c.versaoId}, ${f.aceiteEm}, ${tx.json(forma as never)}, ${forma.parcelas}, ${f.primeiroVencimento}, ${total.toString()},
+    insert into vendas (viagem_id, versao_id, versao_inicial_id, aceite_em, forma, parcelas, primeiro_vencimento, total, fatura_nome, fatura_documento, comprovante, observacao, criado_por, conferida_em)
+    values (${c.viagemId}, ${c.versaoId}, ${c.versaoId}, ${f.aceiteEm}, ${tx.json(forma as never)}, ${forma.parcelas}, ${f.primeiroVencimento}, ${total.toString()},
             ${f.aCompletar ? null : f.faturaNome}, ${f.aCompletar ? null : titular.cpf}, ${f.comprovante}, ${f.observacao}, ${ctx.consultorId},
             case when ${f.aCompletar ?? false} then null else now() end)
     returning id`;

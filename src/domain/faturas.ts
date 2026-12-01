@@ -79,8 +79,8 @@ export function situacaoDaParcela(p: { status: StatusParcela; vencimento: string
 // em `motivosParaNaoFaturar`) e o campo que ele lê em `SituacaoParaFaturar`. Os mapas são `Record` para o compilador
 // cobrar o rótulo e a mensagem de cada motivo novo.
 
-/** Etapa 3: "dados_para_faturar" (CPF do titular e passaporte de quem viaja); etapa 4 acrescenta "negociacao_a_conferir". */
-export type MotivoBloqueioFatura = "venda_a_completar" | "dados_para_faturar";
+/** Etapa 3: "dados_para_faturar" (CPF do titular e passaporte de quem viaja); etapa 4: "negociacao_a_conferir" (V2 aplicada e ainda não conferida). */
+export type MotivoBloqueioFatura = "venda_a_completar" | "dados_para_faturar" | "negociacao_a_conferir";
 
 /** Um motivo e, quando houver, o que falta. */
 export type BloqueioFatura = { motivo: MotivoBloqueioFatura; detalhe: string | null };
@@ -89,6 +89,7 @@ export type BloqueioFatura = { motivo: MotivoBloqueioFatura; detalhe: string | n
 export const ROTULO_BLOQUEIO_FATURA: Record<MotivoBloqueioFatura, string> = {
   venda_a_completar: "Venda a completar",
   dados_para_faturar: "Faltam dados para faturar",
+  negociacao_a_conferir: "Negociação a conferir",
 };
 
 /** Começo da mensagem da recusa em `emitirFaturaNa` e `reemitirFaturaNa`. */
@@ -96,6 +97,7 @@ export const MSG_BLOQUEIO_FATURA: Record<MotivoBloqueioFatura, string> = {
   venda_a_completar: "Venda a completar: confira vencimentos e dados da fatura antes de emitir",
   /** Só sem detalhe; com detalhe, a mensagem é o próprio detalhe (`textoDasFaltas`). */
   dados_para_faturar: "Faltam dados para faturar",
+  negociacao_a_conferir: "Negociação a conferir",
 };
 
 /**
@@ -108,8 +110,7 @@ export function mensagemDoBloqueio(b: BloqueioFatura): string {
 }
 
 /**
- * O que a regra lê de cada venda (montado só por `motivosDasVendas`, no servidor). A etapa 4 acrescenta
- * `negociacaoAConferir: number | null`.
+ * O que a regra lê de cada venda (montado só por `motivosDasVendas`, no servidor).
  */
 export type SituacaoParaFaturar = {
   conferidaEm: Date | null;
@@ -117,6 +118,8 @@ export type SituacaoParaFaturar = {
   faturaDocumento: string | null;
   /** Etapa 3: CPF do titular e passaporte de quem viaja (`faltasDasViagens`). */
   faltas: FaltasParaFaturar;
+  /** Etapa 4: o maior `numero` das versões da venda aplicadas e ainda não conferidas; `null` = nenhuma. */
+  negociacaoAConferir: number | null;
 };
 
 /** Bloqueios na ordem de exibição (venda, dados, negociação); vazio = pode faturar. */
@@ -125,7 +128,9 @@ export function motivosParaNaoFaturar(s: SituacaoParaFaturar): BloqueioFatura[] 
   // O CHECK `vendas_conferida_completa` já garante nome e documento na conferida; a regra confere de novo por defesa.
   if (!s.conferidaEm || !s.faturaNome || !s.faturaDocumento) bloqueios.push({ motivo: "venda_a_completar", detalhe: null });
   if (temFaltas(s.faltas)) bloqueios.push({ motivo: "dados_para_faturar", detalhe: textoDasFaltas(s.faltas) });
-  // Etapa 4: "negociacao_a_conferir" entra aqui, depois dos dados.
+  if (s.negociacaoAConferir !== null) {
+    bloqueios.push({ motivo: "negociacao_a_conferir", detalhe: `o financeiro ainda não conferiu a V${s.negociacaoAConferir}` });
+  }
   return bloqueios;
 }
 
@@ -149,16 +154,17 @@ export const motivoCancelamentoFaturaSchema = z
   .max(500, MSG_MOTIVO_CANCELAMENTO);
 
 /** O que o retrato guarda e a venda atual precisa igualar (o resto do retrato não conta). */
-export type RetratoComparavel = { nome: string; documento: string; total: string; parcelas: readonly ParcelaRetrato[] };
-export type VendaAtual = { nome: string | null; documento: string | null; total: string; parcelas: readonly ParcelaRetrato[] };
+export type RetratoComparavel = { nome: string; documento: string; total: string; forma: string; parcelas: readonly ParcelaRetrato[] };
+export type VendaAtual = { nome: string | null; documento: string | null; total: string; forma: string; parcelas: readonly ParcelaRetrato[] };
 
-/** A venda mudou depois da emissão? Nome ou documento nulo na venda conta como mudança. */
+/** A venda mudou depois da emissão (nome, documento, total, forma ou parcelas)? Nome ou documento nulo na venda conta como mudança. */
 export function retratoMudou(retrato: RetratoComparavel, atual: VendaAtual): boolean {
   return (
     parcelasMudaram(retrato.parcelas, atual.parcelas) ||
     retrato.nome !== atual.nome ||
     retrato.documento !== atual.documento ||
-    retrato.total !== atual.total
+    retrato.total !== atual.total ||
+    retrato.forma !== atual.forma
   );
 }
 
@@ -166,6 +172,7 @@ export function retratoMudou(retrato: RetratoComparavel, atual: VendaAtual): boo
 export const ONDE_RESOLVER_BLOQUEIO: Record<MotivoBloqueioFatura, (v: { viagemId: string; clienteId: string }) => { href: string; rotulo: string }> = {
   venda_a_completar: (v) => ({ href: `/viagens/${v.viagemId}`, rotulo: "Abrir a viagem" }),
   dados_para_faturar: (v) => ({ href: `/clientes/${v.clienteId}`, rotulo: "Abrir o cadastro do cliente" }),
+  negociacao_a_conferir: () => ({ href: "/financeiro/negociacoes", rotulo: "Conferir a negociação" }),
 };
 
 export const SITUACOES_FATURA = ["emitidas", "desatualizadas", "canceladas", "todas"] as const;

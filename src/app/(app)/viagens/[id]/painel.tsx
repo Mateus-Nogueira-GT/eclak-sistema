@@ -15,6 +15,7 @@ import { dataBr, doisDigitos, legendaDaVersao, pct1, taxaPorDia } from "../forma
 import { FormularioOrcamento, type PessoaOpcao } from "../formulario";
 import { Avista, Comparacao, PorProduto, Simulador } from "./analises";
 import { Envio } from "./envio";
+import { RegistrarNegociacao } from "./negociacao";
 import type { FornecedorOpcao } from "./formularios";
 import { estrategicoOk, Vendas } from "./vendas";
 import { Versoes } from "./versoes";
@@ -44,6 +45,7 @@ export function Painel({
   fornecedores,
   extras,
   podeFecharVenda,
+  modo = "orcamento",
 }: {
   ficha: FichaPrecificacao;
   pessoas: PessoaOpcao[];
@@ -51,6 +53,12 @@ export function Painel({
   fornecedores: FornecedorOpcao[];
   extras: Extras | null;
   podeFecharVenda: boolean;
+  /**
+   * `negociacao`: o editor de itens e cotações da viagem vendida com a negociação aberta (spec §7.1), abaixo do
+   * bloco "Negociação": sem o bilhete, sem "Alterar viagem", sem o envio comum, o PDF e o próximo passo. Os
+   * passageiros e o envio ficam no bloco.
+   */
+  modo?: "orcamento" | "negociacao";
 }) {
   const est = estrategicoOk(ficha);
   const erroEst = ficha.estrategico && "erro" in ficha.estrategico ? ficha.estrategico.erro : null;
@@ -61,6 +69,9 @@ export function Painel({
   const [versoes, setVersoes] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [detalhe, setDetalhe] = useState(false);
+  /** Resposta do último envio de negociação ("Negociação aprovada: V3" / "A negociação foi para o Diretor"). */
+  const [aviso, setAviso] = useState<string | null>(null);
+  const negociacao = modo === "negociacao";
 
   const aguardando = ficha.status === "aguardando_aprovacao";
   const editavel = !aguardando;
@@ -101,6 +112,7 @@ export function Painel({
 
   return (
     <div>
+      {!negociacao && (<>
       <Bilhete
         codigo={ficha.codigo}
         cliente={ficha.cliente}
@@ -136,7 +148,7 @@ export function Painel({
           />
         </div>
       )}
-      {versoes && <Versoes versoes={ficha.versoes} />}
+      {versoes && <Versoes versoes={ficha.versoes} viagemId={ficha.id} />}
       {removidos.length > 0 && !editando && (
         <p role="status" className="mb-5 rounded-[5px] border border-ouro bg-ouro/15 px-4 py-3 text-[14px] text-texto">
           {removidos.map((r) => r.nome).join(", ")} {removidos.length === 1 ? "saiu" : "saíram"} do cadastro do cliente. Abra &quot;Alterar viagem&quot; para tirar {removidos.length === 1 ? "essa pessoa" : "essas pessoas"} do orçamento.
@@ -147,6 +159,10 @@ export function Painel({
           Orçamento aguardando aprovação. Peça ao Diretor para devolver antes de alterar.
         </p>
       )}
+      {aviso && (
+        <p role="status" className="mb-5 rounded-[5px] border border-linha bg-fundo px-4 py-3 text-[14px] font-semibold text-texto">{aviso}</p>
+      )}
+      </>)}
 
       <div className={`grid gap-5 ${gestao ? "grid-cols-1 lg:grid-cols-3" : "grid-cols-1 lg:grid-cols-2"}`}>
         <Card className="p-6">
@@ -155,7 +171,11 @@ export function Painel({
             <>
               <p className="num mt-1.5 text-[26px] font-bold text-verde">{formatarReais(precoPacote ?? BigInt(ficha.referencia.precoPacote))}</p>
               <p className="mt-1 text-[13px] leading-relaxed text-cinza">
-                {ficha.referencia.origem === "versao" ? legendaDaVersao(ficha.status, ficha.referencia.numeroVersao) : "Em 2x a 6x. Não inclui aéreo."}
+                {ficha.referencia.origem === "versao"
+                  ? legendaDaVersao(ficha.status, ficha.referencia.numeroVersao)
+                  : negociacao
+                    ? "Estimativa nos itens atuais. Em 2x a 6x. Não inclui aéreo."
+                    : "Em 2x a 6x. Não inclui aéreo."}
               </p>
             </>
           ) : (
@@ -217,7 +237,7 @@ export function Painel({
         </Card>
       </div>
 
-      {!gestao && (
+      {!gestao && !negociacao && (
         <div className="mt-5 rounded-[5px] border border-linha bg-fundo px-4 py-3">
           <Eyebrow>Próximo passo</Eyebrow>
           <p className="mt-1 text-[15px] text-texto">{PROXIMO_PASSO[ficha.status]}</p>
@@ -277,7 +297,7 @@ export function Painel({
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <Tabs value={aba} onChange={setAba} options={abas} />
-        <div className="flex flex-wrap gap-2">
+        {!negociacao && <div className="flex flex-wrap gap-2">
           {!aguardando && (
             <Botao onClick={() => setEnviando((x) => !x)} aria-expanded={enviando}><Send size={15} /> Enviar para aprovação</Botao>
           )}
@@ -286,11 +306,16 @@ export function Painel({
               Registrar resposta do cliente
             </Link>
           )}
+          {ficha.status === "aprovado" && <RegistrarNegociacao viagemId={ficha.id} />}
           {pdf}
-        </div>
+        </div>}
       </div>
 
-      {enviando && !aguardando && <Envio key={ficha.atualizadoEm} ficha={ficha} onFechar={() => setEnviando(false)} />}
+      {enviando && !aguardando && !negociacao && (
+        <Envio key={ficha.atualizadoEm} ficha={ficha} onFechar={() => setEnviando(false)}
+          onEnviado={setAviso}
+        />
+      )}
 
       {aba === "vendas" && <Vendas ficha={ficha} fornecedores={fornecedores} limiteDiaria={extras?.limiteDiaria ?? null} editavel={editavel} />}
       {aba === "comparacao" && <Comparacao ficha={ficha} editavel={editavel} fornecedores={fornecedores} />}

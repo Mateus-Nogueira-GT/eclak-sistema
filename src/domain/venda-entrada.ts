@@ -24,7 +24,7 @@ export const MSG_ACEITE = "Informe a data do aceite";
 export const MSG_VENCIMENTO = "Informe o vencimento";
 export const MSG_FATURA_NOME = "Informe o nome da fatura";
 export const MSG_DOCUMENTO = "CPF ou CNPJ inválido";
-export const MSG_PEDIDO_CLIENTE = "Escreva o pedido do cliente";
+export const MSG_MOTIVO_NEGOCIACAO = "Escreva o motivo da negociação (de 10 a 1.000 caracteres)";
 export const MSG_VENCIMENTO_ANTES_DO_ACEITE =
   "O vencimento não pode ser antes do aceite";
 export const MSG_ORDEM_VENCIMENTOS = "Os vencimentos têm de seguir a ordem das parcelas";
@@ -106,18 +106,57 @@ export function vencimentosEmOrdem(vencimentos: readonly string[]): boolean {
   return vencimentos.every((vencimento, indice) => indice === 0 || vencimento >= vencimentos[indice - 1]);
 }
 
-/** Nova forma acordada com o cliente: forma pelos Parâmetros da versão aprovada e nota opcional. */
+/** Motivo da negociação com o cliente (registrar negociação, envio da negociação e nova forma): de 10 a 1.000 caracteres. */
+export const motivoNegociacaoSchema = z
+  .string({ error: MSG_MOTIVO_NEGOCIACAO })
+  .trim()
+  .min(10, MSG_MOTIVO_NEGOCIACAO)
+  .max(1000, MSG_MOTIVO_NEGOCIACAO);
+
+// Negociação depois da venda (etapa 4, spec §6.4 e §6.7).
+
+/** R9: destino e datas da vendida não mudam (nem com negociação aberta). */
+export const MSG_DATAS_DEPOIS_DA_VENDA =
+  "Depois da venda, a negociação muda itens, fornecedores, preço, forma de pagamento e passageiros. Datas e destino não mudam por aqui.";
+/** Editar ou desistir com a negociação no Diretor (a edição fica travada até ele decidir). */
+export const MSG_NEGOCIACAO_ENVIADA = "Negociação enviada ao Diretor. Aguarde a decisão.";
+/** R12. */
+export const MSG_DESISTIR_ENVIADA = "A negociação está com o Diretor. Peça para ele devolver antes de desistir.";
+/** Desistir ou definir os passageiros sem negociação em andamento. */
+export const MSG_SEM_NEGOCIACAO = "Não há negociação aberta nesta viagem";
+
+/** R6: "Já há uma negociação em andamento nesta viagem, aberta por <nome> em dd/mm." (`dia` em AAAA-MM-DD). */
+export function msgNegociacaoEmAndamento(nome: string, dia: string): string {
+  return `Já há uma negociação em andamento nesta viagem, aberta por ${nome} em ${dia.slice(8, 10)}/${dia.slice(5, 7)}.`;
+}
+
+/** C8: a conciliação espera a negociação em andamento (aberta ou enviada ao Diretor) terminar. */
+export const MSG_NEGOCIACAO_EM_ANDAMENTO = "Há uma negociação em andamento nesta viagem";
+/** C8: a conciliação espera o financeiro conferir a negociação pós-venda aplicada. */
+export const MSG_NEGOCIACAO_A_CONFERIR = "Há uma negociação a conferir nesta viagem";
+/** Conferência da negociação com a venda ainda a completar: os vencimentos são conferidos lá (§6.9). */
+export const MSG_VENCIMENTOS_NA_VENDA_A_COMPLETAR = "Venda a completar: confira os vencimentos em Venda a completar";
+export const MSG_NOTA_CONFERENCIA = "A nota tem no máximo 500 caracteres";
+export const MSG_NEGOCIACAO_NAO_ENCONTRADA = "Negociação não encontrada";
+export const MSG_NEGOCIACAO_CONFERIDA = "Esta negociação já foi conferida";
+
+/** Nota opcional da conferência da negociação (até 500 caracteres; vazia = nula). */
+export const notaConferenciaSchema = z
+  .string({ error: MSG_NOTA_CONFERENCIA })
+  .trim()
+  .max(500, MSG_NOTA_CONFERENCIA)
+  .nullish()
+  .transform((v) => (v ? v : null));
+
+/** Nova forma acordada com o cliente (negociação só de forma): forma pelos Parâmetros da versão aprovada e o motivo. */
 export function novaFormaSchema(parcelamentoMaximo: number) {
   return z.strictObject({
     forma: formaSchema(parcelamentoMaximo),
-    nota: texto(2000),
+    motivo: motivoNegociacaoSchema,
   });
 }
 
-/** Pedido de ajustes do cliente (obrigatório). */
-export const pedidoClienteSchema = obrigatorio(MSG_PEDIDO_CLIENTE, 4000);
-
-/** "Nova forma de pagamento acordada com o cliente: <nota>" (sem nota, só a frase). */
+/** "Nova forma de pagamento acordada com o cliente: <motivo>" (sem motivo, só a frase). */
 export function alteracaoNovaForma(nota: string | null): string {
   return nota ? `${ALTERACAO_NOVA_FORMA}: ${nota}` : ALTERACAO_NOVA_FORMA;
 }

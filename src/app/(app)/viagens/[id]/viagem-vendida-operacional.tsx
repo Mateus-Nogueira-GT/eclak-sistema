@@ -9,15 +9,23 @@ import { SituacaoConferencia } from "../../propostas/situacao-conferencia";
 import { dataBr, dataCurta } from "../formatos";
 import { BilheteVenda } from "./bilhete-venda";
 import { Vendas } from "./vendas";
+import { Versoes } from "./versoes";
 
-export function ViagemVendidaOperacional({ v, ficha, caixa }: { v: VendaOperacional; ficha: FichaPrecificacao; caixa: ReactNode }) {
+/** `negociacao`: o bloco "Negociação" montado pela página (sem dado financeiro), logo abaixo do bilhete. */
+export function ViagemVendidaOperacional({ v, ficha, caixa, negociacao }: { v: VendaOperacional; ficha: FichaPrecificacao; caixa: ReactNode; negociacao?: ReactNode }) {
   const [aba, setAba] = useState<"venda" | "precificacao">("venda");
   const { venda } = v;
   return (
     <>
       <BilheteVenda v={v} tom="agua" />
+      {negociacao}
       <div className="mb-4"><Tabs value={aba} onChange={setAba} options={[{ value: "venda", label: "Venda" }, { value: "precificacao", label: "Precificação" }]} /></div>
-      {aba === "precificacao" ? <Vendas ficha={ficha} fornecedores={[]} limiteDiaria={null} editavel={false} /> : (
+      {aba === "precificacao" ? (
+        <>
+          <Versoes versoes={ficha.versoes} viagemId={ficha.id} />
+          <Vendas ficha={ficha} fornecedores={[]} limiteDiaria={null} editavel={false} />
+        </>
+      ) : (
         <>
           <Card className="mb-6">
             <CardHeader title="Venda" right={<SituacaoConferencia conferidaEm={venda.conferidaEm} />} />

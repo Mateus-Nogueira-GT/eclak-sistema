@@ -6,15 +6,22 @@ import { formatarReais } from "@/domain/dinheiro";
 import { PERFIS_VENDA } from "@/domain/perfis";
 import { ErroAcesso, exigirPerfil } from "@/server/auth";
 import { listarPropostas, type PropostaLista } from "@/server/queries/vendas";
-import { dataBr } from "../viagens/formatos";
+import { dataBr, textoDaNegociacao } from "../viagens/formatos";
 import { Painel } from "./painel";
 import { ROTULO_ESTADO, TOM_ESTADO } from "./estado";
 
-type Busca = { viagem?: string | string[]; aviso?: string | string[] };
+type Busca = { viagem?: string | string[]; aviso?: string | string[]; numero?: string | string[] };
 
-const AVISOS: Record<string, string> = {
-  "nova-forma": "Nova forma enviada ao Diretor. A venda segue depois da aprovação.",
-};
+const primeiro = (x: string | string[] | undefined) => (Array.isArray(x) ? x[0] : x);
+
+/** Resposta da nova forma (uma negociação só de forma): os textos fixos, com o número da versão aprovada. */
+function avisoDaNegociacao(sp: Busca): string | null {
+  const aviso = primeiro(sp.aviso);
+  if (aviso === "negociacao-diretor") return textoDaNegociacao("diretor", 0);
+  const numero = primeiro(sp.numero) ?? "";
+  if (aviso === "negociacao-aprovada" && /^[1-9]\d{0,5}$/.test(numero)) return textoDaNegociacao("aprovada", Number(numero));
+  return null;
+}
 
 // Defesa em profundidade: o proxy já barra, mas a tela não depende só dele.
 export default async function Pagina({ searchParams }: { searchParams: Promise<Busca> }) {
@@ -27,7 +34,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
   const sp = await searchParams;
   const propostas = await listarPropostas();
   const id = Array.isArray(sp.viagem) ? sp.viagem[0] : sp.viagem;
-  const aviso = AVISOS[(Array.isArray(sp.aviso) ? sp.aviso[0] : sp.aviso) ?? ""];
+  const aviso = avisoDaNegociacao(sp);
   const escolhida = propostas.find((p) => p.id === id) ?? propostas[0];
 
   return (

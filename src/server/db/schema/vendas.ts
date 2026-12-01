@@ -38,6 +38,10 @@ export const vendas = pgTable(
     versaoId: uuid("versao_id")
       .notNull()
       .references(() => versoesPrecificacao.id, { onDelete: "restrict" }),
+    /** Versão do aceite (etapa 4); `versaoId` passa a ser a vigente, trocada na aplicação de uma V2. */
+    versaoInicialId: uuid("versao_inicial_id")
+      .notNull()
+      .references(() => versoesPrecificacao.id, { onDelete: "restrict" }),
     aceiteEm: date("aceite_em").notNull(),
     forma: jsonb("forma").notNull(),
     parcelas: integer("parcelas").notNull(),
@@ -125,6 +129,11 @@ export const contasPagar = pgTable(
     previstoVendaBrl: centavos("previsto_venda_brl").notNull(),
     /** Atual (atualizável pelo financeiro). */
     previstoBrl: centavos("previsto_brl").notNull(),
+    /**
+     * Parte de `previsto_brl` que é só o piso do já pago numa negociação (o "pago acima do novo valor"), e não
+     * diferença lançada pelo financeiro: a próxima aplicação a desconta. Zerada quando o financeiro grava outro previsto.
+     */
+    excessoPagoBrl: centavos("excesso_pago_brl").notNull().default(sql`0`),
     comissaoPct: numeric("comissao_pct", { precision: 6, scale: 3 }).notNull().default(sql`0`),
     comissaoTipo: comissaoTipoEnum("comissao_tipo").notNull(),
     /** Tipo como vendido (fixo): base da ponte quando o tipo é trocado depois. */
@@ -136,11 +145,17 @@ export const contasPagar = pgTable(
     contestadaEm: timestamp("contestada_em", { withTimezone: true }),
     motivoPrevisto: text("motivo_previsto"),
     excluidoEm: timestamp("excluido_em", { withTimezone: true }),
+    /** Etapa 4: a V2 pós-venda retirou esta conta (item saiu, ou fornecedor/moeda mudou). */
+    retiradaVersaoId: uuid("retirada_versao_id").references(() => versoesPrecificacao.id, { onDelete: "restrict" }),
+    retiradaEm: timestamp("retirada_em", { withTimezone: true }),
   },
   (t) => [
     check("contas_pagar_valores", sql`${t.valorOriginal} >= 0 AND ${t.previstoVendaBrl} >= 0 AND ${t.previstoBrl} >= 0`),
-    // Uma conta ativa por item da viagem.
-    uniqueIndex("contas_pagar_viagem_item_ativa_unico").on(t.viagemId, t.itemId).where(sql`${t.excluidoEm} IS NULL`),
+    check("contas_pagar_excesso_pago", sql`${t.excessoPagoBrl} >= 0`),
+    // Uma conta vigente por item da viagem (a retirada numa V2 libera o item para uma conta nova).
+    uniqueIndex("contas_pagar_viagem_item_ativa_unico")
+      .on(t.viagemId, t.itemId)
+      .where(sql`${t.excluidoEm} IS NULL AND ${t.retiradaVersaoId} IS NULL`),
   ],
 );
 

@@ -3,7 +3,10 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import type { ResultadoVersao, Snapshot } from "@/domain/aprovacoes";
+import { MSG_SEM_ANTECIPACAO } from "@/domain/aprovacoes";
+import { MSG_DATAS_DEPOIS_DA_VENDA } from "@/domain/venda-entrada";
 import type { FormaPagamento } from "@/domain/precificacao";
+import type { Regras } from "@/domain/regras";
 import { db, sql } from "@/server/db/client";
 import { chaveTrava } from "@/server/trava-viagem";
 import {
@@ -23,7 +26,7 @@ import { salvarRegras } from "@/server/actions/regras";
 import { regrasVigentes } from "@/server/queries/regras";
 import { aprovar, devolver, enviarParaAprovacao } from "@/server/actions/aprovacoes";
 import { alterarOrcamento, criarOrcamento, escolherCotacao, salvarCotacao, salvarItem, type ItemEntrada } from "@/server/actions/viagens";
-import { fecharVenda, pedirNovaForma, registrarAjustesCliente, type FechamentoEntrada } from "@/server/actions/vendas";
+import { fecharVenda, pedirNovaForma, registrarNegociacao, type FechamentoEntrada } from "@/server/actions/vendas";
 import { obterCliente } from "@/server/queries/clientes";
 import { obterPrecificacao } from "@/server/queries/viagens";
 import { listarPropostas } from "@/server/queries/vendas";
@@ -41,6 +44,7 @@ const souza: ClienteEntrada = {
 const VENDIDA = { ok: false, erro: "Viagem vendida: ajustes de valor vão em Contas a pagar" };
 const JA_VENDIDA = { ok: false, erro: "Esta viagem já foi vendida" };
 const BOLETO4: FormaPagamento = { tipo: "boleto", parcelas: 4 };
+const MOTIVO_FORMA = "Cliente prefere pagar no Pix";
 
 const fechamento: FechamentoEntrada = {
   aceiteEm: "2026-11-20",
@@ -72,13 +76,14 @@ async function cotacao(uid: string, itemId: string, dados: Record<string, unknow
  * Viagem aprovada em boleto 4x: hotel em fornecedor comissionado (escolhida 3.106,00 com 4% e 4% à vista),
  * passeio em fornecedor net (500,00), aéreo (8.000,00, 6%) e a taxa de roteiro automática.
  */
-async function aprovada(forma: FormaPagamento = BOLETO4) {
+async function aprovada(forma: FormaPagamento = BOLETO4, regras: Partial<Regras> = {}) {
   const u = await criarUsuarioTeste("consultor");
   const d = await criarUsuarioTeste("diretor");
-  // Taxa de roteiro a partir de 2 itens terrestres: entra no snapshot (e não vira conta a pagar).
+  // Taxa de roteiro a partir de 2 itens terrestres: entra no snapshot (e não vira conta a pagar). `regras` é
+  // gravado antes do primeiro envio (N17).
   const vig = await comSessao(d.id, () => regrasVigentes());
-  if (vig.valores.taxaRoteiro.minimoItens !== 2) {
-    const g = await comSessao(d.id, () => salvarRegras({ ...vig.valores, taxaRoteiro: { ...vig.valores.taxaRoteiro, minimoItens: 2 } }));
+  if (vig.valores.taxaRoteiro.minimoItens !== 2 || Object.keys(regras).length > 0) {
+    const g = await comSessao(d.id, () => salvarRegras({ ...vig.valores, taxaRoteiro: { ...vig.valores.taxaRoteiro, minimoItens: 2 }, ...regras }));
     if (!g.ok) throw new Error(g.erro);
   }
   const c = await comSessao(u.id, () => salvarCliente(souza));
@@ -147,7 +152,7 @@ describe("trava compartilhada da viagem", () => {
 
   it("venda (vendas.ts) e decisão/envio (aprovacoes.ts) esperam o mesmo lock consultivo (chaveTrava)", async () => {
     const { u, d, viagemId } = await aprovada();
-    const n = await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "pix", parcelas: 1 } }));
+    const n = await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "pix", parcelas: 1 }, motivo: MOTIVO_FORMA }));
     if (!n.ok) throw new Error(n.erro);
     const dev = await comTravaSegura(viagemId, () => comSessao(d.id, () => devolver(n.id, "Mantenha o boleto")));
     expect(dev).toEqual({ esperou: true, r: { ok: true } });
@@ -161,7 +166,7 @@ describe("trava compartilhada da viagem", () => {
   it("fecharVenda e pedirNovaForma ao mesmo tempo: só uma vale", async () => {
     const { u, viagemId } = await aprovada();
     const rs = await comSessao(u.id, () =>
-      Promise.all([fecharVenda(viagemId, fechamento), pedirNovaForma(viagemId, { forma: { tipo: "pix", parcelas: 1 } })]),
+      Promise.all([fecharVenda(viagemId, fechamento), pedirNovaForma(viagemId, { forma: { tipo: "pix", parcelas: 1 }, motivo: MOTIVO_FORMA })]),
     );
     expect(rs.filter((r) => r.ok)).toHaveLength(1);
     const v = await viagem(viagemId);
@@ -196,6 +201,7 @@ describe("fecharVenda", () => {
     expect(venda).toMatchObject({
       id: r.id,
       versaoId,
+      versaoInicialId: versaoId,
       aceiteEm: "2026-11-20",
       forma: BOLETO4,
       parcelas: 4,
@@ -362,7 +368,7 @@ describe("fecharVenda", () => {
 
   it("não aprovado: recusado", async () => {
     const { u, viagemId } = await aprovada();
-    expect(await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "pix", parcelas: 1 } }))).toMatchObject({ ok: true });
+    expect(await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "pix", parcelas: 1 }, motivo: MOTIVO_FORMA }))).toMatchObject({ ok: true });
     expect(await comSessao(u.id, () => fecharVenda(viagemId, fechamento))).toEqual({ ok: false, erro: "Orçamento aguardando aprovação do Diretor" });
     await nadaGravado(viagemId);
   });
@@ -371,7 +377,7 @@ describe("fecharVenda", () => {
 describe("viagem vendida não muda", () => {
   beforeEach(limparBanco);
 
-  it("itens, cotações, cabeçalho, envio e ajustes recusados", async () => {
+  it("itens, cotações, cabeçalho, envio e ajustes recusados (sem negociação aberta)", async () => {
     const { u, viagemId, hotel, barata, pessoas, palazzo } = await aprovada();
     const fechou = await comSessao(u.id, () => fecharVenda(viagemId, fechamento));
     expect(fechou.ok).toBe(true);
@@ -384,12 +390,15 @@ describe("viagem vendida não muda", () => {
       await comSessao(u.id, () =>
         alterarOrcamento(viagemId, { destino: "Grécia", inicio: "2027-08-14", fim: "2027-09-01", passageiros: pessoas }, antes.atualizadoEm.toISOString()),
       ),
-    ).toEqual(VENDIDA);
+    ).toEqual({ ok: false, erro: MSG_DATAS_DEPOIS_DA_VENDA });
     expect(await comSessao(u.id, () => enviarParaAprovacao(viagemId, { forma: BOLETO4, alteracao: "" }))).toEqual(VENDIDA);
-    expect(await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "pix", parcelas: 1 } }))).toEqual(VENDIDA);
-    expect(await comSessao(u.id, () => registrarAjustesCliente(viagemId, "Trocar hotel"))).toEqual(VENDIDA);
+    expect(await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "pix", parcelas: 1 }, motivo: MOTIVO_FORMA }))).toEqual(VENDIDA);
     const depois = await viagem(viagemId);
     expect(depois).toMatchObject({ status: "vendida", destino: "Itália", atualizadoEm: antes.atualizadoEm });
+    expect(await versoesDa(viagemId)).toHaveLength(1);
+    // Etapa 4: registrar a negociação na vendida abre a negociação depois da venda; a viagem continua vendida.
+    expect(await comSessao(u.id, () => registrarNegociacao(viagemId, "Trocar hotel"))).toEqual({ ok: true });
+    expect(await viagem(viagemId)).toMatchObject({ status: "vendida", destino: "Itália", notaCliente: "Trocar hotel" });
     expect(await versoesDa(viagemId)).toHaveLength(1);
   });
 });
@@ -400,10 +409,10 @@ describe("pedirNovaForma", () => {
   it("cria versão aguardando com o mesmo preço e a nova forma; aprovada, a venda usa a nova forma", async () => {
     const { u, d, viagemId, versaoId } = await aprovada();
     const nova: FormaPagamento = { tipo: "credito", parcelas: 6 };
-    const r = await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: nova, nota: "Cliente prefere cartão em 6x" }));
-    expect(r).toMatchObject({ ok: true, numero: 2 });
+    const r = await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: nova, motivo: "Cliente prefere cartão em 6x" }));
+    expect(r).toMatchObject({ ok: true, numero: 2, situacao: "diretor" });
     if (!r.ok) return;
-    expect(Object.keys(r).sort()).toEqual(["id", "numero", "ok"]);
+    expect(Object.keys(r).sort()).toEqual(["id", "numero", "ok", "situacao"]);
     const [v1, v2] = await versoesDa(viagemId);
     expect(v2).toMatchObject({
       id: r.id,
@@ -416,6 +425,10 @@ describe("pedirNovaForma", () => {
       rateio: v1.rateio,
       snapshot: v1.snapshot,
       alteracao: "Nova forma de pagamento acordada com o cliente: Cliente prefere cartão em 6x",
+      tipo: "negociacao_cliente",
+      motivo: "Cliente prefere cartão em 6x",
+      margemMinimaPct: "15.000",
+      aprovadaAutomaticamente: false,
       enviadoPor: u.id,
     });
     const r1 = v1.resultado as ResultadoVersao;
@@ -433,7 +446,7 @@ describe("pedirNovaForma", () => {
     const f = await comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, forma: nova }));
     expect(f.ok).toBe(true);
     const [venda] = await db.select().from(vendas).where(eq(vendas.viagemId, viagemId));
-    expect(venda).toMatchObject({ versaoId: r.id, forma: nova, parcelas: 6, total: BigInt(r2.precoCliente!) });
+    expect(venda).toMatchObject({ versaoId: r.id, versaoInicialId: r.id, forma: nova, parcelas: 6, total: BigInt(r2.precoCliente!) });
     const ps = await db.select().from(parcelasReceber).where(eq(parcelasReceber.vendaId, venda.id));
     expect(ps).toHaveLength(6);
     expect(ps.every((p) => p.meio === "cartao_credito")).toBe(true);
@@ -442,7 +455,7 @@ describe("pedirNovaForma", () => {
 
   it("nova forma devolvida pelo Diretor: viagem volta a aprovado e a forma original ainda fecha", async () => {
     const { u, d, viagemId, versaoId } = await aprovada();
-    const n = await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "credito", parcelas: 6 }, nota: "Cartão" }));
+    const n = await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "credito", parcelas: 6 }, motivo: MOTIVO_FORMA }));
     if (!n.ok) throw new Error(n.erro);
     expect(((await versao(n.id)).resultado as ResultadoVersao).origem).toBe("nova_forma");
     expect(await comSessao(d.id, () => devolver(n.id, "Mantenha o boleto"))).toEqual({ ok: true });
@@ -468,14 +481,14 @@ describe("pedirNovaForma", () => {
 
   it("forma igual ou inválida para os Parâmetros recusada; só com aprovado", async () => {
     const { u, viagemId } = await aprovada();
-    expect(await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: BOLETO4 }))).toEqual({ ok: false, erro: "A nova forma é igual à aprovada" });
-    expect(await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "credito", parcelas: 11 } }))).toMatchObject({
+    expect(await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: BOLETO4, motivo: MOTIVO_FORMA }))).toEqual({ ok: false, erro: "A nova forma é igual à aprovada" });
+    expect(await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "credito", parcelas: 11 }, motivo: MOTIVO_FORMA }))).toMatchObject({
       ok: false,
       erro: "Parcelas inválidas",
     });
     expect(await versoesDa(viagemId)).toHaveLength(1);
     await item(u.id, viagemId, { servico: "Vaticano" });
-    expect(await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "pix", parcelas: 1 } }))).toEqual({
+    expect(await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "pix", parcelas: 1 }, motivo: MOTIVO_FORMA }))).toEqual({
       ok: false,
       erro: "O orçamento mudou depois da aprovação. Envie a nova versão para o Diretor.",
     });
@@ -483,14 +496,99 @@ describe("pedirNovaForma", () => {
   });
 });
 
-describe("registrarAjustesCliente", () => {
+describe("pedirNovaForma: aprovação automática pela margem mínima (etapa 4)", () => {
   beforeEach(limparBanco);
 
-  it("volta a em_edicao com a nota do cliente; nota obrigatória; precificação mostra a nota", async () => {
-    const { u, viagemId, versaoId } = await aprovada();
-    expect(await comSessao(u.id, () => registrarAjustesCliente(viagemId, "  "))).toMatchObject({ ok: false, erro: "Escreva o pedido do cliente" });
+  const MSG_MOTIVO_NEG = "Escreva o motivo da negociação (de 10 a 1.000 caracteres)";
+  const PIX: FormaPagamento = { tipo: "pix", parcelas: 1 };
+
+  async function minima(did: string, margemMinimaPct: string) {
+    const vig = await comSessao(did, () => regrasVigentes());
+    const g = await comSessao(did, () => salvarRegras({ ...vig.valores, margemMinimaPct }));
+    if (!g.ok) throw new Error(g.erro);
+  }
+
+  it("com motivo e mínima 0,000%: aprovada sem o Diretor, viagem continua aprovado com a nova e fecha nela", async () => {
+    const { u, d, viagemId, versaoId } = await aprovada(BOLETO4, { custoFixoMensal: "0" });
+    await minima(d.id, "0.000");
+    const r = await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: PIX, motivo: MOTIVO_FORMA }));
+    expect(r).toMatchObject({ ok: true, numero: 2, situacao: "aprovada" });
+    if (!r.ok) throw new Error(r.erro);
+    expect(Object.keys(r).sort()).toEqual(["id", "numero", "ok", "situacao"]);
+    const [v1, v2] = await versoesDa(viagemId);
+    expect(v2).toMatchObject({
+      id: r.id,
+      status: "aprovada",
+      aprovadaAutomaticamente: true,
+      decididoPor: null,
+      tipo: "negociacao_cliente",
+      motivo: MOTIVO_FORMA,
+      margemMinimaPct: "0.000",
+      forma: PIX,
+      preco: v1.preco,
+      regrasVersaoId: v1.regrasVersaoId,
+      alteracao: `Nova forma de pagamento acordada com o cliente: ${MOTIVO_FORMA}`,
+    });
+    expect(v2.decididoEm).toBeInstanceOf(Date);
+    expect((v2.resultado as ResultadoVersao).origem).toBe("nova_forma");
+    expect(await viagem(viagemId)).toMatchObject({ status: "aprovado", versaoAprovadaId: r.id });
+    const audV = await db.select().from(auditoria).where(eq(auditoria.registroId, viagemId)).orderBy(asc(auditoria.id));
+    expect(audV.at(-1)).toMatchObject({ antes: { versaoAprovadaId: versaoId }, depois: { versaoAprovadaId: r.id } });
+    // a forma antiga não fecha mais; a nova fecha
+    expect((await comSessao(u.id, () => fecharVenda(viagemId, fechamento))).ok).toBe(false);
+    const f = await comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, forma: PIX }));
+    expect(f.ok).toBe(true);
+    const [venda] = await db.select().from(vendas).where(eq(vendas.viagemId, viagemId));
+    expect(venda).toMatchObject({ versaoId: r.id, forma: PIX });
+  });
+
+  it("sem motivo (ou curto): erro no campo motivo, nada gravado", async () => {
+    const { u, d, viagemId } = await aprovada(BOLETO4, { custoFixoMensal: "0" });
+    await minima(d.id, "0.000");
+    for (const dados of [{ forma: PIX }, { forma: PIX, motivo: null }, { forma: PIX, motivo: "123456789" }]) {
+      expect(await comSessao(u.id, () => pedirNovaForma(viagemId, dados))).toEqual({ ok: false, erro: MSG_MOTIVO_NEG, campos: { motivo: MSG_MOTIVO_NEG } });
+    }
+    expect(await versoesDa(viagemId)).toHaveLength(1);
     expect((await viagem(viagemId)).status).toBe("aprovado");
-    const r = await comSessao(u.id, () => registrarAjustesCliente(viagemId, " Trocar duas noites do cruzeiro por hotel em Luxor "));
+  });
+
+  it("abaixo da mínima (99,000%): aguardando; devolvida, volta a aprovado com a anterior", async () => {
+    const { u, d, viagemId, versaoId } = await aprovada(BOLETO4, { custoFixoMensal: "0" });
+    await minima(d.id, "99.000");
+    const r = await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: PIX, motivo: MOTIVO_FORMA }));
+    expect(r).toMatchObject({ ok: true, numero: 2, situacao: "diretor" });
+    if (!r.ok) throw new Error(r.erro);
+    expect(await versao(r.id)).toMatchObject({ status: "aguardando", aprovadaAutomaticamente: false, margemMinimaPct: "99.000", tipo: "negociacao_cliente" });
+    expect(await viagem(viagemId)).toMatchObject({ status: "aguardando_aprovacao", versaoAprovadaId: versaoId });
+    expect(await comSessao(d.id, () => devolver(r.id, "Mantenha o boleto"))).toEqual({ ok: true });
+    expect(await viagem(viagemId)).toMatchObject({ status: "aprovado", versaoAprovadaId: versaoId });
+  });
+
+  it("R8: forma antecipada recusada, nada gravado", async () => {
+    const { u, d, viagemId } = await aprovada(BOLETO4, { custoFixoMensal: "0" });
+    await minima(d.id, "0.000");
+    const r = await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "credito", parcelas: 3, antecipado: true }, motivo: MOTIVO_FORMA }));
+    expect(r).toMatchObject({ ok: false, erro: MSG_SEM_ANTECIPACAO });
+    expect(await versoesDa(viagemId)).toHaveLength(1);
+  });
+});
+
+describe("registrarNegociacao", () => {
+  beforeEach(limparBanco);
+
+  const MSG_MOTIVO_NEG = "Escreva o motivo da negociação (de 10 a 1.000 caracteres)";
+
+  it("volta a em_edicao com o motivo; motivo de 10 a 1.000 caracteres; precificação mostra o motivo", async () => {
+    const { u, viagemId, versaoId } = await aprovada();
+    for (const motivo of ["  ", "123456789", "x".repeat(1001)]) {
+      expect(await comSessao(u.id, () => registrarNegociacao(viagemId, motivo))).toEqual({
+        ok: false,
+        erro: MSG_MOTIVO_NEG,
+        campos: { motivo: MSG_MOTIVO_NEG },
+      });
+    }
+    expect((await viagem(viagemId)).status).toBe("aprovado");
+    const r = await comSessao(u.id, () => registrarNegociacao(viagemId, " Trocar duas noites do cruzeiro por hotel em Luxor "));
     expect(r).toEqual({ ok: true });
     expect(await viagem(viagemId)).toMatchObject({
       status: "em_edicao",
@@ -506,7 +604,7 @@ describe("registrarAjustesCliente", () => {
     const ficha = await comSessao(u.id, () => obterPrecificacao(viagemId));
     expect(ficha).toMatchObject({ internacional: true, notaCliente: "Trocar duas noites do cruzeiro por hotel em Luxor" });
     // não aprovado: recusado
-    expect(await comSessao(u.id, () => registrarAjustesCliente(viagemId, "Outro pedido"))).toEqual({
+    expect(await comSessao(u.id, () => registrarNegociacao(viagemId, "Outro pedido"))).toEqual({
       ok: false,
       erro: "O orçamento mudou depois da aprovação. Envie a nova versão para o Diretor.",
     });
@@ -518,6 +616,15 @@ describe("registrarAjustesCliente", () => {
       antes: { status: "em_edicao", notaCliente: "Trocar duas noites do cruzeiro por hotel em Luxor" },
       depois: { status: "aguardando_aprovacao", notaCliente: null },
     });
+  });
+
+  it("C4: operacional, financeiros e Diretor também registram a negociação", async () => {
+    for (const perfil of ["operacional", "fin_operacional", "fin_estrategico", "diretor"] as const) {
+      const { viagemId } = await aprovada();
+      const quem = await criarUsuarioTeste(perfil);
+      expect([perfil, await comSessao(quem.id, () => registrarNegociacao(viagemId, "Cliente quer trocar o hotel"))]).toEqual([perfil, { ok: true }]);
+      expect(await viagem(viagemId)).toMatchObject({ status: "em_edicao", notaCliente: "Cliente quer trocar o hotel" });
+    }
   });
 });
 
@@ -553,7 +660,7 @@ describe("listarPropostas", () => {
     const fora = (await db.select().from(viagens)).map((v) => v.id).find((id) => ![a.viagemId, b.viagemId, c.viagemId].includes(id))!;
     await item(a.u.id, fora, { servico: "Vaticano" });
     expect((await comSessao(b.u.id, () => fecharVenda(b.viagemId, { ...fechamento, forma: { tipo: "pix", parcelas: 1 } }))).ok).toBe(true);
-    expect((await comSessao(c.u.id, () => registrarAjustesCliente(c.viagemId, "Trocar hotel"))).ok).toBe(true);
+    expect((await comSessao(c.u.id, () => registrarNegociacao(c.viagemId, "Trocar hotel"))).ok).toBe(true);
 
     await db.update(versoesPrecificacao).set({ forma: { ...BOLETO4, custoLegado: "privado" } }).where(eq(versoesPrecificacao.id, a.versaoId));
     const fin = await criarUsuarioTeste("fin_operacional");

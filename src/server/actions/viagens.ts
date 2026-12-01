@@ -6,7 +6,7 @@ import type { Filial } from "@/domain/perfis";
 import { cambioAplicado, converter, type Moeda } from "@/domain/cambio";
 import type { TipoItem } from "@/domain/precificacao";
 import type { Regras } from "@/domain/regras";
-import { MSG_VIAGEM_VENDIDA } from "@/domain/venda-entrada";
+import { MSG_DATAS_DEPOIS_DA_VENDA, MSG_NEGOCIACAO_ENVIADA, MSG_VIAGEM_VENDIDA } from "@/domain/venda-entrada";
 import {
   cotacaoSchema,
   itemSchema,
@@ -18,9 +18,10 @@ import {
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { db, type Transacao } from "@/server/db/client";
-import { cotacoes, fornecedores, itensViagem, viagemPassageiros, viagens } from "@/server/db/schema";
+import { cotacoes, fornecedores, itensViagem, vendas, versoesPrecificacao, viagemPassageiros, viagens } from "@/server/db/schema";
 import { agregadoViagem, conferirPassageiros, criarViagemComClienteNovoNa, criarViagemNa, type TelefoneEmUso } from "@/server/viagens/criar";
-import { regrasVigentes } from "@/server/queries/regras";
+import { regrasDaVersao, regrasVigentes } from "@/server/queries/regras";
+import { negociacaoEmAndamentoNa } from "@/server/vendas/negociacao";
 import { proximaOrdem, sincronizarTaxaRoteiro } from "@/server/taxa-roteiro";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
@@ -72,6 +73,8 @@ const AGUARDANDO: Falha = {
   erro: "Orçamento aguardando aprovação. Peça ao Diretor para devolver antes de alterar.",
 };
 const VENDIDA: Falha = { ok: false, erro: MSG_VIAGEM_VENDIDA };
+const DATAS_DEPOIS_DA_VENDA: Falha = { ok: false, erro: MSG_DATAS_DEPOIS_DA_VENDA };
+const NEGOCIACAO_ENVIADA: Falha = { ok: false, erro: MSG_NEGOCIACAO_ENVIADA };
 const CONCORRENCIA: Falha = {
   ok: false,
   erro: "Este orçamento foi alterado por outra pessoa. Recarregue a página.",
@@ -99,8 +102,9 @@ function falhaDeValidacao(erro: import("zod").ZodError): Falha {
 const semControle = (x: Record<string, unknown>) => Object.fromEntries(Object.entries(x).filter(([k]) => k !== "id"));
 
 /**
- * Trava a viagem (`for update`) para uma alteração de item/cotação/cabeçalho.
- * Em `aguardando_aprovacao` ou `vendida` recusa.
+ * Trava a viagem (`for update`) para uma alteração de item/cotação.
+ * Em `aguardando_aprovacao` recusa. A `vendida` só com negociação `aberta` (§6.4): sem ela, `MSG_VIAGEM_VENDIDA`
+ * (R11); com ela no Diretor, "Negociação enviada ao Diretor. Aguarde a decisão.".
  */
 async function travarViagemEdicao(tx: Transacao, viagemId: string): Promise<ViagemLinha | Falha> {
   const [v] = await tx
@@ -110,8 +114,26 @@ async function travarViagemEdicao(tx: Transacao, viagemId: string): Promise<Viag
     .for("update");
   if (!v) return ORCAMENTO_NAO_ENCONTRADO;
   if (v.status === "aguardando_aprovacao") return AGUARDANDO;
-  if (v.status === "vendida") return VENDIDA;
+  if (v.status === "vendida") {
+    const n = await negociacaoEmAndamentoNa(tx, v.id);
+    if (!n) return VENDIDA;
+    if (n.situacao !== "aberta") return NEGOCIACAO_ENVIADA;
+  }
   return v;
+}
+
+/**
+ * Regras da taxa de roteiro na edição: na vendida (negociação aberta), as da versão da venda (§6.2), como na montagem
+ * da versão e na desistência; senão, as vigentes. O câmbio de cotação nova continua o dos Parâmetros vigentes.
+ */
+async function regrasDaTaxaNa(tx: Transacao, v: ViagemLinha, vigentes: Regras): Promise<Regras> {
+  if (v.status !== "vendida") return vigentes;
+  const [x] = await tx
+    .select({ regrasVersaoId: versoesPrecificacao.regrasVersaoId })
+    .from(vendas)
+    .innerJoin(versoesPrecificacao, eq(versoesPrecificacao.id, vendas.versaoId))
+    .where(eq(vendas.viagemId, v.id));
+  return x ? regrasDaVersao(x.regrasVersaoId, tx) : vigentes;
 }
 
 /** Toca `atualizado_em`; aprovado/devolvido volta a `em_edicao` (a versão aprovada fica). */
@@ -229,7 +251,8 @@ export async function alterarOrcamento(
           .where(and(eq(viagens.id, id), isNull(viagens.excluidoEm)))
           .for("update");
         if (!atual) return ORCAMENTO_NAO_ENCONTRADO;
-        if (atual.status === "vendida") return VENDIDA;
+        // R9: depois da venda, destino e datas não mudam (os passageiros vão na negociação).
+        if (atual.status === "vendida") return DATAS_DEPOIS_DA_VENDA;
         if (!atualizadoEmEsperado || new Date(atualizadoEmEsperado).getTime() !== atual.atualizadoEm.getTime()) {
           return CONCORRENCIA;
         }
@@ -316,7 +339,7 @@ export async function salvarItem(
           ...(antes ? { antes: semControle(antes) } : {}),
           depois: semControle(linha),
         });
-        await sincronizarTaxaRoteiro(tx, viagemId, regras, usuario.id, agora);
+        await sincronizarTaxaRoteiro(tx, viagemId, await regrasDaTaxaNa(tx, v, regras), usuario.id, agora);
         await marcarAlterada(tx, v, usuario.id, agora);
         return { id: linha.id };
       });
@@ -372,7 +395,7 @@ export async function removerItem(itemId: string): Promise<{ ok: true } | Falha>
           antes: semControle(i),
           depois: { excluidoEm: agora },
         });
-        await sincronizarTaxaRoteiro(tx, viagemId, regras, usuario.id, agora);
+        await sincronizarTaxaRoteiro(tx, viagemId, await regrasDaTaxaNa(tx, v, regras), usuario.id, agora);
         await marcarAlterada(tx, v, usuario.id, agora);
         return null;
       });
@@ -481,7 +504,7 @@ export async function salvarCotacao(
           ...(antes ? { antes: semControle(antes) } : {}),
           depois: semControle(linha),
         });
-        await sincronizarTaxaRoteiro(tx, viagemId, regras, usuario.id, agora);
+        await sincronizarTaxaRoteiro(tx, viagemId, await regrasDaTaxaNa(tx, v, regras), usuario.id, agora);
         await marcarAlterada(tx, v, usuario.id, agora);
         return { id: linha.id };
       });
@@ -526,7 +549,7 @@ async function abrirCotacao(
       if (!c) return COTACAO_NAO_ENCONTRADA;
       const agora = new Date();
       if (!(await fn(tx, { c, agora }))) return null;
-      await sincronizarTaxaRoteiro(tx, ref.viagemId, regras, usuarioId, agora);
+      await sincronizarTaxaRoteiro(tx, ref.viagemId, await regrasDaTaxaNa(tx, v, regras), usuarioId, agora);
       await marcarAlterada(tx, v, usuarioId, agora);
       return null;
     });

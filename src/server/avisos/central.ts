@@ -20,6 +20,7 @@ import { avisosComunicados, avisosDispensados as tabelaDispensados, usuarios } f
 import { avisosDeEstoque } from "./estoque";
 import { avisosFinanceiros } from "./financeiros";
 import { avisosDeGestao } from "./gestao";
+import { avisosDeNegociacoes } from "./negociacoes";
 import { avisosComerciais, avisosOperacionais } from "./operacao";
 import { avisosDeReembolsos } from "./reembolsos";
 import { avisosDeVendas } from "./vendas";
@@ -64,6 +65,7 @@ async function automaticos(setores: Setor[]): Promise<AvisoCentral[]> {
   const listas = await Promise.all([
     tem("Gestão") ? avisosDeGestao() : nenhum,
     tem("Financeiro") ? avisosDeVendas() : nenhum,
+    tem("Financeiro") ? avisosDeNegociacoes() : nenhum,
     tem("Financeiro") ? avisosFinanceiros() : nenhum,
     tem("Financeiro") ? avisosDeEstoque() : nenhum,
     tem("Financeiro") ? avisosDeReembolsos() : nenhum,

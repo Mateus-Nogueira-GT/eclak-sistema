@@ -110,6 +110,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
                         <Td>{o.consultor}</Td>
                         <Td>
                           {o.statusViagem ? <Badge tom={TOM_STATUS_VIAGEM[o.statusViagem.status]}>{o.statusViagem.rotulo}</Badge> : <StatusOrcamentoBadge status={o.status} />}
+                          {o.negociacaoAberta && <Badge tom="terracota" className="ml-2">Negociação aberta</Badge>}
                         </Td>
                         <Td className="num text-cinza">{o.versaoAprovada ? `Versão ${o.versaoAprovada}` : "-"}</Td>
                         {estrategico && (

@@ -7,8 +7,9 @@ import { Check, CircleCheck, Send, Undo2 } from "lucide-react";
 import { Badge, Botao, BotaoLink, Campo, Card, CardHeader, Eyebrow, Select, cx, inputCls } from "@/components/ui";
 import { formatarReais } from "@/domain/dinheiro";
 import { rotuloForma } from "@/domain/aprovacoes";
+import { mesmaForma } from "@/domain/negociacao";
 import type { FormaPagamento } from "@/domain/precificacao";
-import { fecharVenda, pedirNovaForma, registrarAjustesCliente } from "@/server/actions/vendas";
+import { fecharVenda, pedirNovaForma, registrarNegociacao } from "@/server/actions/vendas";
 import type { PropostaLista } from "@/server/queries/vendas";
 import { dataBr, dataCurta } from "../viagens/formatos";
 import { useAcao } from "../viagens/[id]/acao";
@@ -21,9 +22,6 @@ const TIPOS: { valor: FormaPagamento["tipo"]; rotulo: string }[] = [
   { valor: "credito", rotulo: "Cartão de crédito" },
   { valor: "cartao_fornecedor", rotulo: "Cartão direto no fornecedor" },
 ];
-
-const mesmaForma = (a: FormaPagamento, b: FormaPagamento) =>
-  a.tipo === b.tipo && a.parcelas === b.parcelas && !!a.antecipado === !!b.antecipado;
 
 /** `hoje` (Cuiabá) vem do servidor: a renderização do cliente não recalcula a data. */
 export function Painel({ p, hoje }: { p: PropostaLista; hoje: string }) {
@@ -64,8 +62,8 @@ export function Painel({ p, hoje }: { p: PropostaLista; hoje: string }) {
       {p.estado === "vendida" && <ComFinanceiro p={p} />}
       {p.estado === "ajustes" && (
         <Card className="p-6">
-          <CardHeader title="Cliente pediu ajustes" eyebrow="A viagem voltou para a precificação. A nova versão passa de novo pela aprovação." />
-          <p className="mx-6 mt-4 border-l border-linha pl-4 text-[15px] text-texto">{p.notaCliente ?? "Cliente pediu ajustes na proposta."}</p>
+          <CardHeader title="Negociação registrada" eyebrow="A viagem voltou para a precificação. Envie a nova versão como negociação com o cliente." />
+          {p.notaCliente && <p className="mx-6 mt-4 border-l border-linha pl-4 text-[15px] text-texto">{p.notaCliente}</p>}
           <p className="px-6 pb-5 pt-4 text-[14px] text-cinza">
             Próximo passo: refazer a precificação. Responsável: {p.consultor}.{" "}
             <BotaoLink href={`/viagens/${p.id}`}>Abrir a viagem</BotaoLink>
@@ -120,19 +118,31 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
       return;
     }
     setLocalErro(null);
+    let resposta: { situacao: "aprovada" | "diretor"; numero: number } | null = null;
     acao.executar(
-      () => pedirNovaForma(p.id, { forma, nota: notaForma.trim() }),
-      () => router.replace("/propostas?aviso=nova-forma"),
+      async () => {
+        const r = await pedirNovaForma(p.id, { forma, motivo: notaForma.trim() });
+        if (r.ok) resposta = { situacao: r.situacao, numero: r.numero };
+        return r;
+      },
+      () => {
+        const r = resposta as { situacao: "aprovada" | "diretor"; numero: number } | null;
+        router.replace(
+          r?.situacao === "aprovada"
+            ? `/propostas?viagem=${p.id}&aviso=negociacao-aprovada&numero=${r.numero}`
+            : `/propostas?viagem=${p.id}&aviso=negociacao-diretor`,
+        );
+      },
     );
   }
 
-  function enviarAjustes() {
+  function enviarNegociacao() {
     if (!pedido.trim()) {
-      setLocalErro("Escreva o pedido do cliente");
+      setLocalErro("Escreva o motivo da negociação");
       return;
     }
     setLocalErro(null);
-    acao.executar(() => registrarAjustesCliente(p.id, pedido.trim()));
+    acao.executar(() => registrarNegociacao(p.id, pedido.trim()));
   }
 
   const erroGeral = localErro ?? acao.erro;
@@ -142,7 +152,7 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
 
   return (
     <Card>
-      <CardHeader title="Resposta do cliente" eyebrow="Registre o aceite ou o pedido de ajustes." />
+      <CardHeader title="Resposta do cliente" eyebrow="Registre o aceite ou a negociação com o cliente." />
       <div className="px-6 pb-6 pt-4">
         <div className="grid grid-cols-2 gap-2 sm:max-w-[420px]" role="radiogroup" aria-label="Resposta do cliente">
           {(["aprovou", "ajustes"] as const).map((r) => (
@@ -160,27 +170,28 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
                 resp === r ? "border-verde bg-verde/[0.06] text-verde" : "border-[#C9CDD1] text-texto hover:border-verde",
               )}
             >
-              {r === "aprovou" ? "Cliente aprovou" : "Cliente pediu ajustes"}
+              {r === "aprovou" ? "Cliente aprovou" : "Registrar negociação"}
             </button>
           ))}
         </div>
 
         {resp === "ajustes" ? (
           <div className="mt-6">
-            <Campo label="O que o cliente pediu">
+            <Campo label="Motivo">
               <textarea
                 rows={3}
-                className={cx(inputCls, marca("nota"))}
+                className={cx(inputCls, marca("motivo"))}
                 value={pedido}
                 onChange={(e) => setPedido(e.target.value)}
               />
-              {msgCampo("nota")}
+              {msgCampo("motivo")}
             </Campo>
             {erroGeral && (
               <p role="alert" className="mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13px] text-texto">{erroGeral}</p>
             )}
-            <Botao className="mt-4" variante="secundario" onClick={enviarAjustes} disabled={acao.pendente}>
-              <Undo2 size={15} /> Voltar para a precificação
+            <p className="mt-2 text-[13px] text-cinza">A viagem volta para a precificação. A nova versão é aprovada na hora ou vai para o Diretor.</p>
+            <Botao className="mt-4" variante="secundario" onClick={enviarNegociacao} disabled={acao.pendente}>
+              <Undo2 size={15} /> Registrar negociação
             </Botao>
           </div>
         ) : (
@@ -229,11 +240,11 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
                 <Campo label="Por que a forma mudou" className="mt-3 max-w-[560px]">
                   <textarea
                     rows={2}
-                    className={cx(inputCls, marca("nota"))}
+                    className={cx(inputCls, marca("motivo"))}
                     value={notaForma}
                     onChange={(e) => setNotaForma(e.target.value)}
                   />
-                  {msgCampo("nota")}
+                  {msgCampo("motivo")}
                 </Campo>
                 <p className="mt-2 text-[13px] text-cinza">Nova forma: {rotuloForma(forma)}.</p>
               </div>

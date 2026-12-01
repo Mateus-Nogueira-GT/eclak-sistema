@@ -1,5 +1,5 @@
 /**
- * Seed local (npm run seed:local): um usuário por perfil (senha eclak-local), os fornecedores, os clientes fictícios do protótipo, três orçamentos (aguardando, aprovado e devolvido) e três viagens vendidas (Ribeiro, em viagem; uma conciliada; e Teixeira, da filial RS, embarcando em 20 dias), duas contas bancárias, lançamentos manuais do protótipo, a fatura da viagem conciliada (a da Ribeiro fica na fila: falta um passaporte), um cartão corporativo com três compras, uma nota fiscal, as tarefas da venda, um roteiro aprovado, dois dailies, um extrato sintético (confere, diferença e tarifa pendente) e a fatia 5b (seed-5b.ts: estoque, caixas de experiência, reembolsos e comunicados).
+ * Seed local (npm run seed:local): um usuário por perfil (senha eclak-local), os fornecedores, os clientes fictícios do protótipo, três orçamentos (aguardando, aprovado e devolvido) e três viagens vendidas (Ribeiro, em viagem; uma conciliada; e Teixeira, da filial RS, embarcando em 20 dias), duas contas bancárias, lançamentos manuais do protótipo, a fatura da viagem conciliada (a da Ribeiro fica na fila: falta um passaporte), um cartão corporativo com três compras, uma nota fiscal, as tarefas da venda, um roteiro aprovado, dois dailies, um extrato sintético (confere, diferença e tarifa pendente), a fatia 5b (seed-5b.ts: estoque, caixas de experiência, reembolsos e comunicados) e a Etapa 4 (seed-negociacao.ts: a Ribeiro com uma V2 aplicada a conferir e a Teixeira com negociação aberta).
  * Recusa rodar se DATABASE_URL ou NEXT_PUBLIC_SUPABASE_URL não forem locais. Idempotente: o que já existe é pulado; nada é apagado
  * (os testes de integração truncam o banco; o que um teste deixou fica: `supabase db reset` e o seed para começar limpo).
  */
@@ -14,6 +14,7 @@ import { semearConciliacao } from "./seed-conciliacao";
 import { semearVendas } from "./seed-vendas";
 import { semearOperacao } from "./seed-operacao";
 import { semear5b } from "./seed-5b";
+import { semearNegociacoes } from "./seed-negociacao";
 
 config({ path: ".env.local", quiet: true });
 
@@ -278,7 +279,8 @@ async function main() {
     const op = await semearOperacao(sql);
     const conciliadas = await semearConciliacao(sql);
     const b = await semear5b(sql);
-    console.log(`Seed local: ${usuariosNovos} usuário(s), ${fornecedoresNovos} fornecedor(es), ${clientesNovos} cliente(s), ${orcamentosNovos} orçamento(s), ${vendasNovas} viagem(ns) vendida(s), ${fin.lancamentos} lançamento(s), ${fin.faturas} fatura(s) (${fin.canceladas} cancelada(s)), ${fin.cartoes} cartão(ões) com ${fin.compras} compra(s), ${fin.notas} nota(s) fiscal(is), ${op.tarefas} tarefa(s), ${op.roteiros} roteiro(s) e ${op.dailies} daily(ies), ${conciliadas} transação(ões) de extrato, ${b.produtos} produto(s) de estoque, ${b.entradas} entrada(s) de estoque, ${b.caixas} caixa(s) de experiência, ${b.reembolsos} reembolso(s) e ${b.comunicados} comunicado(s) criados.`);
+    const negociacoesNovas = await semearNegociacoes(sql);
+    console.log(`Seed local: ${usuariosNovos} usuário(s), ${fornecedoresNovos} fornecedor(es), ${clientesNovos} cliente(s), ${orcamentosNovos} orçamento(s), ${vendasNovas} viagem(ns) vendida(s), ${fin.lancamentos} lançamento(s), ${fin.faturas} fatura(s) (${fin.canceladas} cancelada(s)), ${fin.cartoes} cartão(ões) com ${fin.compras} compra(s), ${fin.notas} nota(s) fiscal(is), ${op.tarefas} tarefa(s), ${op.roteiros} roteiro(s) e ${op.dailies} daily(ies), ${conciliadas} transação(ões) de extrato, ${b.produtos} produto(s) de estoque, ${b.entradas} entrada(s) de estoque, ${b.caixas} caixa(s) de experiência, ${b.reembolsos} reembolso(s) e ${b.comunicados} comunicado(s), ${negociacoesNovas} negociação(ões) criados.`);
     console.log(`Logins: ${USUARIOS.map((u) => u.email).join(", ")} (senha ${SENHA})`);
   } catch (e) {
     erroOriginal = e;

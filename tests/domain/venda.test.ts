@@ -17,6 +17,7 @@ import {
   MEIOS_RECEBIMENTO,
   planejadaDaVersao,
   ponteDaMargem,
+  primeiroVencimentoDasParcelas,
   primeiroVencimentoProvisorio,
   ROTULO_STATUS_VIAGEM,
   statusDaViagem,
@@ -101,6 +102,21 @@ describe("primeiroVencimentoProvisorio", () => {
     expect(primeiroVencimentoProvisorio("2026-11-20")).toBe("2026-11-27");
     expect(primeiroVencimentoProvisorio("2028-02-23")).toBe("2028-03-01");
     expect(primeiroVencimentoProvisorio("2026-12-28")).toBe("2027-01-04");
+  });
+});
+
+describe("primeiroVencimentoDasParcelas (a regra de completarVenda)", () => {
+  const p = (numero: number, status: string, vencimento: string, recebidaEm: string | null = null) => ({ numero, status, vencimento, recebidaEm });
+  it("a primeira em aberto por número, mesmo com uma recebida antes", () => {
+    expect(primeiroVencimentoDasParcelas([p(3, "a_receber", "2027-03-10"), p(2, "a_receber", "2027-02-10"), p(1, "recebida", "2027-01-10", "2026-12-01")], "2027-01-10")).toBe("2027-02-10");
+  });
+  it("sem aberta: a data de recebimento da primeira recebida (ou o vencimento dela)", () => {
+    expect(primeiroVencimentoDasParcelas([p(2, "recebida", "2027-02-10", "2026-12-05"), p(1, "recebida", "2027-01-10", "2026-12-01")], "x")).toBe("2026-12-01");
+    expect(primeiroVencimentoDasParcelas([p(1, "recebida", "2027-01-10")], "x")).toBe("2027-01-10");
+  });
+  it("só canceladas ou nenhuma: o atual", () => {
+    expect(primeiroVencimentoDasParcelas([p(1, "cancelada", "2027-01-10")], "2026-12-10")).toBe("2026-12-10");
+    expect(primeiroVencimentoDasParcelas([], "2026-12-10")).toBe("2026-12-10");
   });
 });
 

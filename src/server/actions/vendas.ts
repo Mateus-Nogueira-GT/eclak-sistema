@@ -4,6 +4,7 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { MSG_NAO_CALCULA, resultadoDaVersao, type ResultadoVersao, type Snapshot } from "@/domain/aprovacoes";
 import { msgConferenciaComFatura } from "@/domain/faturas";
+import { dentroDaMargemMinima, mesmaForma } from "@/domain/negociacao";
 import { PERFIS_FINANCEIRO, PERFIS_VENDA } from "@/domain/perfis";
 import type { FormaPagamento, Rateio } from "@/domain/precificacao";
 import {
@@ -20,8 +21,8 @@ import {
   MSG_ORDEM_VENCIMENTOS,
   MSG_PARCELAS_MUDARAM,
   MSG_VIAGEM_VENDIDA,
+  motivoNegociacaoSchema,
   novaFormaSchema,
-  pedidoClienteSchema,
   vencimentosEmOrdem,
 } from "@/domain/venda-entrada";
 import { hojeEmCuiaba } from "@/domain/clientes";
@@ -40,8 +41,9 @@ import { auditarAlteracao, Desfazer, ehFalha, falha, naViagemVendidaNa, validarF
 import { lancarVendaNa } from "@/server/financeiro/venda";
 import { agendarEnvios, enfileirarCartaoDaViagem, enfileirarPastaDaViagem } from "@/server/integracoes/eventos";
 import { criarTarefasAutomaticas } from "@/server/operacao/tarefas-automaticas";
-import { regrasDaVersao } from "@/server/queries/regras";
+import { regrasDaVersao, regrasVigentes } from "@/server/queries/regras";
 import { travarViagem } from "@/server/trava-viagem";
+import { abrirNegociacaoNa } from "@/server/vendas/negociacao";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
 //
@@ -66,7 +68,11 @@ export type CompletarVendaEntrada = {
   fornecedorCartaoId?: string | null;
 };
 
-export type NovaFormaEntrada = { forma: FormaPagamento; nota?: string | null };
+export type NovaFormaEntrada = {
+  forma: FormaPagamento;
+  /** Obrigatório: de 10 a 1.000 caracteres (é uma negociação com o cliente). */
+  motivo?: string | null;
+};
 
 const ORCAMENTO_NAO_ENCONTRADO: Falha = { ok: false, erro: "Orçamento não encontrado" };
 const JA_VENDIDA: Falha = { ok: false, erro: MSG_JA_VENDIDA };
@@ -109,6 +115,15 @@ async function travarAprovada(
 ): Promise<{ v: ViagemLinha; ver: VersaoLinha } | Falha> {
   const v = await travarViagem(tx, viagemId);
   if (!v) return ORCAMENTO_NAO_ENCONTRADO;
+  return aprovadaTravada(tx, v, vendidaFalha);
+}
+
+/** Núcleo de `travarAprovada`, com a viagem já travada. */
+async function aprovadaTravada(
+  tx: Transacao,
+  v: ViagemLinha,
+  vendidaFalha: Falha,
+): Promise<{ v: ViagemLinha; ver: VersaoLinha } | Falha> {
   if (v.status === "vendida") return vendidaFalha;
   if (v.status === "aguardando_aprovacao") return AGUARDANDO;
   if (v.status !== "aprovado" || !v.versaoAprovadaId) return v.versaoAprovadaId ? MUDOU : NAO_APROVADO;
@@ -121,7 +136,7 @@ async function mudarViagem(
   tx: Transacao,
   usuarioId: string,
   v: ViagemLinha,
-  depois: Partial<Pick<ViagemLinha, "status" | "vendidaEm" | "notaCliente">>,
+  depois: Partial<Pick<ViagemLinha, "status" | "vendidaEm" | "notaCliente" | "versaoAprovadaId">>,
   agora: Date,
 ): Promise<void> {
   await tx
@@ -131,9 +146,6 @@ async function mudarViagem(
   const antes = Object.fromEntries(Object.keys(depois).map((k) => [k, v[k as keyof ViagemLinha]]));
   await registrarAuditoria(tx, { usuarioId, tabela: "viagens", registroId: v.id, acao: "alterar", antes, depois });
 }
-
-const mesmaForma = (a: FormaPagamento, b: FormaPagamento) =>
-  a.tipo === b.tipo && a.parcelas === b.parcelas && Boolean(a.antecipado) === Boolean(b.antecipado);
 
 function revalidar(viagemId: string) {
   revalidatePath("/propostas");
@@ -304,18 +316,22 @@ export async function desfazerConferencia(vendaId: string): Promise<Ok | Falha> 
 // ---------------------------------------------------------------------------
 
 /**
- * Cliente acordou outra forma de pagamento: nova versão `aguardando` com o snapshot, preço, dias, regras e rateio
- * da aprovada e a nova forma (o resultado é recalculado: a taxa muda a margem); viagem `aguardando_aprovacao`
- * (a versão aprovada fica até a decisão).
+ * Cliente acordou outra forma de pagamento (negociação só de forma, spec §6.3): nova versão `negociacao_cliente`
+ * com o motivo, o snapshot, preço, dias, regras e rateio da aprovada e a nova forma (o resultado é recalculado: a
+ * taxa muda a margem). Dentro da Margem mínima vigente, nasce `aprovada` sem o Diretor e a viagem continua
+ * `aprovado` com ela; fora, fica `aguardando` e a viagem `aguardando_aprovacao` (a aprovada fica até a decisão).
+ * A resposta é a mesma do envio (`situacao`), sem margem nem limite.
  */
 export async function pedirNovaForma(
   viagemId: string,
   dados: NovaFormaEntrada,
-): Promise<{ ok: true; id: string; numero: number } | Falha> {
+): Promise<{ ok: true; id: string; numero: number; situacao: "aprovada" | "diretor" } | Falha> {
   return comPerfil([...PERFIS_VENDA], async (usuario) => {
     if (!ehUuid(viagemId)) return ORCAMENTO_NAO_ENCONTRADO;
+    // O limite é política de hoje (Parâmetros vigentes); o cálculo usa as regras da versão aprovada.
+    const { margemMinimaPct } = (await regrasVigentes()).valores;
 
-    let r: { id: string; numero: number } | Falha;
+    let r: { id: string; numero: number; situacao: "aprovada" | "diretor" } | Falha;
     try {
       r = await db.transaction(async (tx) => {
         const t = await travarAprovada(tx, viagemId, VENDIDA);
@@ -324,7 +340,7 @@ export async function pedirNovaForma(
         const regras = await regrasDaVersao(ver.regrasVersaoId, tx);
         const p = novaFormaSchema(regras.parcelamentoMaximo).safeParse(dados);
         if (!p.success) return falhaDeValidacao(p.error);
-        const { forma, nota } = p.data;
+        const { forma, motivo } = p.data;
         if (mesmaForma(forma, ver.forma as FormaPagamento)) return FORMA_IGUAL;
         const snapshot = ver.snapshot as Snapshot;
         let resultado: ResultadoVersao;
@@ -333,6 +349,7 @@ export async function pedirNovaForma(
         } catch {
           return NAO_CALCULA;
         }
+        const automatica = dentroDaMargemMinima(BigInt(resultado.final), ver.preco, margemMinimaPct);
         const agora = new Date();
         const [max] = await tx
           .select({ n: sql<number>`coalesce(max(${versoesPrecificacao.numero}), 0)::int` })
@@ -343,7 +360,7 @@ export async function pedirNovaForma(
           .values({
             viagemId,
             numero: max.n + 1,
-            status: "aguardando",
+            status: automatica ? "aprovada" : "aguardando",
             snapshot,
             preco: ver.preco,
             forma,
@@ -351,9 +368,15 @@ export async function pedirNovaForma(
             regrasVersaoId: ver.regrasVersaoId,
             rateio: ver.rateio,
             resultado,
-            alteracao: alteracaoNovaForma(nota),
+            alteracao: alteracaoNovaForma(motivo),
+            tipo: "negociacao_cliente",
+            motivo,
+            margemMinimaPct,
+            aprovadaAutomaticamente: automatica,
             enviadoPor: usuario.id,
             enviadoEm: agora,
+            // Aprovada sem o Diretor: decidida agora, sem decisor (CHECK `versoes_aprovada_automaticamente`).
+            ...(automatica ? { decididoEm: agora } : {}),
           })
           .returning();
         await registrarAuditoria(tx, {
@@ -363,39 +386,54 @@ export async function pedirNovaForma(
           acao: "criar",
           depois: semId(nova),
         });
+        if (automatica) {
+          await mudarViagem(tx, usuario.id, v, { versaoAprovadaId: nova.id }, agora);
+          return { id: nova.id, numero: nova.numero, situacao: "aprovada" as const };
+        }
         await mudarViagem(tx, usuario.id, v, { status: "aguardando_aprovacao" }, agora);
-        return { id: nova.id, numero: nova.numero };
+        return { id: nova.id, numero: nova.numero, situacao: "diretor" as const };
       });
     } catch (x) {
       throw erroDeBanco("Erro ao enviar a nova forma", x);
     }
     if (ehFalha(r)) return r;
     revalidar(viagemId);
-    return { ok: true, ...r };
+    // Só os quatro campos, montados à mão (Review Focus 3).
+    return { ok: true, id: r.id, numero: r.numero, situacao: r.situacao };
   });
 }
 
 // ---------------------------------------------------------------------------
-// Ajustes pedidos pelo cliente
+// Negociação com o cliente (antes da venda)
 // ---------------------------------------------------------------------------
 
-/** Cliente pediu ajustes: viagem volta a `em_edicao` com a nota (a versão aprovada fica). */
-export async function registrarAjustesCliente(viagemId: string, nota: string): Promise<{ ok: true } | Falha> {
+/**
+ * Registrar negociação (os cinco perfis, C4). Antes da venda (spec §6.3): na viagem `aprovado`, volta a `em_edicao`
+ * com `notaCliente` = motivo (a versão aprovada fica). Na `vendida` (§6.4): abre a negociação depois da venda
+ * (`abrirNegociacaoNa`: R1, R2, R6, foto e `notaCliente`); a viagem continua `vendida`.
+ */
+export async function registrarNegociacao(viagemId: string, motivo: string): Promise<{ ok: true } | Falha> {
   return comPerfil([...PERFIS_VENDA], async (usuario) => {
     if (!ehUuid(viagemId)) return ORCAMENTO_NAO_ENCONTRADO;
-    const p = pedidoClienteSchema.safeParse(nota);
-    if (!p.success) return { ok: false, erro: p.error.issues[0].message, campos: { nota: p.error.issues[0].message } };
+    const p = motivoNegociacaoSchema.safeParse(motivo);
+    if (!p.success) return { ok: false, erro: p.error.issues[0].message, campos: { motivo: p.error.issues[0].message } };
 
     let r: Falha | null;
     try {
       r = await db.transaction(async (tx) => {
-        const t = await travarAprovada(tx, viagemId, VENDIDA);
+        const v = await travarViagem(tx, viagemId);
+        if (!v) return ORCAMENTO_NAO_ENCONTRADO;
+        if (v.status === "vendida") {
+          const a = await abrirNegociacaoNa(tx, usuario.id, v, p.data);
+          return ehFalha(a) ? a : null;
+        }
+        const t = await aprovadaTravada(tx, v, VENDIDA);
         if (ehFalha(t)) return t;
         await mudarViagem(tx, usuario.id, t.v, { status: "em_edicao", notaCliente: p.data }, new Date());
         return null;
       });
     } catch (x) {
-      throw erroDeBanco("Erro ao registrar os ajustes do cliente", x);
+      throw erroDeBanco("Erro ao registrar a negociação", x);
     }
     if (r) return r;
     revalidar(viagemId);

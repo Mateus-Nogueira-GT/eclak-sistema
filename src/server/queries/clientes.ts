@@ -176,6 +176,21 @@ export async function listarClientes(
   return lista;
 }
 
+/**
+ * Nomes de pessoas do cliente pelo id, inclusive as que saíram do cadastro (os passageiros propostos numa
+ * negociação). Ids de outro cliente ou inválidos ficam de fora. Exige login (só nomes, como a ficha da viagem).
+ */
+export async function nomesDePessoasDoCliente(clienteId: string, ids: string[]): Promise<{ id: string; nome: string }[]> {
+  await exigirPerfil();
+  const validos = [...new Set(ids.filter(ehUuid))];
+  if (!ehUuid(clienteId) || validos.length === 0) return [];
+  return db
+    .select({ id: pessoas.id, nome: pessoas.nome })
+    .from(pessoas)
+    .where(and(eq(pessoas.clienteId, clienteId), inArray(pessoas.id, validos)))
+    .orderBy(asc(pessoas.ordem), asc(pessoas.nome));
+}
+
 /** Inclui excluídos (com `excluidoEm` preenchido). Exige login. */
 export async function obterCliente(id: string): Promise<ClienteFicha | null> {
   await exigirPerfil();

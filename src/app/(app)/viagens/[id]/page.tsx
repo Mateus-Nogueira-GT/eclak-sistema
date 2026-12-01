@@ -1,13 +1,13 @@
-import { notFound } from "next/navigation";
+import { notFound, unstable_rethrow } from "next/navigation";
 import { ShieldAlert } from "lucide-react";
 import { alertasDoCliente, hojeEmCuiaba } from "@/domain/clientes";
 import { margemDaAprovacao, FORMA_REFERENCIA, FORMAS_SIMULADOR, resultadoDoPreco } from "@/domain/precificacao";
 import { podeAcessar, veCamadaEstrategica } from "@/domain/perfis";
 import type { Centro } from "@/domain/financeiro";
 import { margemAlteradaDepoisDaConciliacao } from "@/domain/reembolsos";
-import { exigirPerfil } from "@/server/auth";
+import { ErroAcesso, exigirPerfil } from "@/server/auth";
 import { caixaDaViagem, produtosParaCaixa } from "@/server/queries/caixa-experiencia";
-import { obterCliente } from "@/server/queries/clientes";
+import { nomesDePessoasDoCliente, obterCliente } from "@/server/queries/clientes";
 import { listarCartoesAtivos } from "@/server/queries/cartoes";
 import { listarContasBancarias } from "@/server/queries/financeiro";
 import { listarFornecedores } from "@/server/queries/fornecedores";
@@ -15,17 +15,71 @@ import { regrasVigentes } from "@/server/queries/regras";
 import { cabecalhoDaViagem } from "@/server/queries/operacao";
 import { reembolsosDaViagem } from "@/server/queries/reembolsos";
 import { obterVendaOperacional, obterViagemVendida } from "@/server/queries/vendas";
+import { previaDaNegociacao } from "@/server/queries/negociacoes";
 import { cadastroDaViagem, obterPrecificacao } from "@/server/queries/viagens";
 import { ReembolsosDaViagem } from "../../financeiro/reembolsos/reembolsos";
 import { CaixaExperiencia } from "./caixa-experiencia";
+import { BlocoNegociacao, PreviaEfeito } from "./negociacao";
 import { Painel, type Extras } from "./painel";
 import { SelosDoCliente } from "./selos-cliente";
 import { Trilha } from "./trilha";
 import { ViagemVendidaOperacional } from "./viagem-vendida-operacional";
 import { ViagemVendidaView } from "./viagem-vendida";
 
+type Ficha = NonNullable<Awaited<ReturnType<typeof obterPrecificacao>>>;
+
+/**
+ * Dados do editor de orçamento (`Painel`): pessoas ativas do cliente, passageiros que saíram do cadastro,
+ * fornecedores e, só com a camada estratégica devolvida pelo servidor, os `extras` dos cartões de gestão.
+ */
+async function dadosDoEditor(ficha: Ficha) {
+  const [cliente, fornecedores] = await Promise.all([obterCliente(ficha.clienteId), listarFornecedores()]);
+  const ativas = cliente?.pessoas ?? [];
+  const idsAtivos = new Set(ativas.map((p) => p.id));
+  const pessoas = ativas.map((p) => ({
+    id: p.id,
+    nome: p.nome,
+    detalhe: p.titular ? (cliente?.tipo === "grupo" ? "Contato do grupo" : "Titular") : p.parentesco || "Acompanhante",
+  }));
+  const removidos = ficha.passageiros.filter((p) => !idsAtivos.has(p.id));
+  // Na negociação, também os propostos que saíram do cadastro depois de marcados (senão ficam marcados sem caixa).
+  const idsRemovidos = new Set(removidos.map((p) => p.id));
+  const faltam = (ficha.negociacao?.passageiros ?? []).filter((id) => !idsAtivos.has(id) && !idsRemovidos.has(id));
+  const removidosNegociacao = [...removidos, ...(faltam.length > 0 ? await nomesDePessoasDoCliente(ficha.clienteId, faltam) : [])];
+
+  // Só com a camada estratégica devolvida pelo servidor: conta auxiliar dos cartões e limite de diária.
+  let extras: Extras | null = null;
+  const est = ficha.estrategico && !("erro" in ficha.estrategico) ? ficha.estrategico : null;
+  if (est) {
+    const regras = (await regrasVigentes()).valores;
+    const forma = FORMAS_SIMULADOR[FORMA_REFERENCIA].forma;
+    const p = est.precificacao;
+    const e: Extras = {
+      semCompensacaoPct: null,
+      diasCobertos: null,
+      limiteDiaria: BigInt(regras.limiteDiariaSemReajuste),
+      margemAlvoPct: regras.margemAlvoPct,
+      margemReferenciaPct: regras.margemReferenciaPct,
+    };
+    try {
+      e.semCompensacaoPct = resultadoDoPreco(p.somaVendas, p.custo, forma, regras).margemLiquidaPct;
+      e.diasCobertos = margemDaAprovacao(p.porForma[FORMA_REFERENCIA].preco, p.custo, forma, ficha.dias, regras.rateio.metodo, regras).diasCobertos;
+    } catch {
+      // Parâmetros que não permitem a conta: os cartões mostram só o que já veio calculado.
+    }
+    extras = e;
+  }
+  return {
+    pessoas,
+    removidos,
+    removidosNegociacao,
+    fornecedores: fornecedores.map((f) => ({ id: f.id, nome: f.nome, comissaoPct: f.comissaoPct, tarifaFixa: f.tarifaFixa, tipos: f.tipos, cidade: f.cidade })),
+    extras,
+  };
+}
+
 /** Passaporte dos passageiros × volta (só orçamento aprovado ou viagem vendida, internacional). */
-async function avisosDeEmbarque(ficha: NonNullable<Awaited<ReturnType<typeof obterPrecificacao>>>) {
+async function avisosDeEmbarque(ficha: Ficha) {
   if (!ficha.internacional || (ficha.status !== "aprovado" && ficha.status !== "vendida")) return [];
   const cliente = await obterCliente(ficha.clienteId);
   if (!cliente) return [];
@@ -50,6 +104,22 @@ function BlocoEmbarque({ avisos }: { avisos: { texto: string }[] }) {
   );
 }
 
+/**
+ * A prévia "Efeito na venda" sem derrubar a página: um erro inesperado (de banco, ou uma conta que a regra pura não
+ * sabe planejar) vira "falhou", logado só com o código. Os erros de controle do Next e o de acesso seguem.
+ */
+async function previaProtegida(viagemId: string): Promise<Awaited<ReturnType<typeof previaDaNegociacao>> | "falhou"> {
+  try {
+    return await previaDaNegociacao(viagemId);
+  } catch (e) {
+    unstable_rethrow(e);
+    if (e instanceof ErroAcesso) throw e;
+    const x = e as { code?: string; cause?: { code?: string } } | null;
+    console.error("Erro ao montar a prévia da negociação", { code: x?.cause?.code ?? x?.code });
+    return "falhou";
+  }
+}
+
 export default async function Pagina({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ criada?: string | string[] }> }) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   const usuario = await exigirPerfil();
@@ -60,19 +130,67 @@ export default async function Pagina({ params, searchParams }: { params: Promise
   const selos = <SelosDoCliente cadastro={cadastro} criada={criada} />;
 
   if (ficha.status === "vendida") {
-    const [cabecalho, caixa] = await Promise.all([cabecalhoDaViagem(id), caixaDaViagem(id)]);
+    const estrategico = veCamadaEstrategica(usuario.perfil);
+    const negociacao = ficha.negociacao;
+    const [cabecalho, caixa, editor, previa] = await Promise.all([
+      cabecalhoDaViagem(id),
+      caixaDaViagem(id),
+      // Com a negociação em andamento: as pessoas do cliente (passageiros e nomes da prévia) e, aberta, o editor.
+      negociacao ? dadosDoEditor(ficha) : null,
+      // Prévia "Efeito na venda": só para a camada estratégica (a query exige o perfil).
+      negociacao && estrategico ? previaProtegida(id) : null,
+    ]);
     const cab = <>{selos}<BlocoEmbarque avisos={avisos} />{cabecalho && <Trilha viagem={cabecalho} ativa="viagem" />}</>;
     async function blocoCaixa(filial: Centro, somenteLeitura: boolean) {
       const produtos = somenteLeitura ? [] : await produtosParaCaixa(caixa?.filial ?? filial);
       return <CaixaExperiencia viagemId={id} filial={filial} caixa={caixa} produtos={produtos} somenteLeitura={somenteLeitura} />;
     }
-    if (!veCamadaEstrategica(usuario.perfil)) {
+    const f = ficha;
+    function blocoNegociacao(somenteLeitura: boolean) {
+      const ficha = f;
+      const nomes = Object.fromEntries([...(editor?.pessoas ?? []), ...(editor?.removidosNegociacao ?? []), ...ficha.passageiros].map((p) => [p.id, p.nome]));
+      return (
+        <BlocoNegociacao
+          ficha={ficha}
+          pessoas={editor?.pessoas ?? []}
+          removidos={editor?.removidosNegociacao ?? []}
+          somenteLeitura={somenteLeitura}
+          previa={
+            previa === "falhou" ? (
+              <PreviaEfeito plano={null} recusas={[]} estimativa={negociacao?.situacao === "aberta"} nomes={nomes} falhou />
+            ) : previa ? (
+              <PreviaEfeito plano={previa.plano} recusas={previa.recusas} estimativa={negociacao?.situacao === "aberta"} nomes={nomes} />
+            ) : null
+          }
+          editor={
+            negociacao?.situacao === "aberta" && editor ? (
+              <Painel
+                modo="negociacao"
+                ficha={ficha}
+                pessoas={editor.pessoas}
+                removidos={editor.removidos}
+                fornecedores={editor.fornecedores}
+                extras={editor.extras}
+                podeFecharVenda={false}
+              />
+            ) : null
+          }
+        />
+      );
+    }
+    if (!estrategico) {
+      // Consultor e operacional: nada do financeiro (sem prévia, sem `extras`, sem `obterViagemVendida`).
       const v = await obterVendaOperacional(id);
       if (!v) notFound();
       return (
         <div className="mx-auto max-w-[1240px]">
           {cab}
-          <ViagemVendidaOperacional v={v} ficha={ficha} caixa={await blocoCaixa(v.filial, v.somenteLeitura)} />
+          <ViagemVendidaOperacional
+            v={v}
+            ficha={ficha}
+            caixa={await blocoCaixa(v.filial, v.somenteLeitura)}
+            negociacao={blocoNegociacao(v.somenteLeitura)}
+          />
         </div>
       );
     }
@@ -98,43 +216,13 @@ export default async function Pagina({ params, searchParams }: { params: Promise
           caixa={bloco}
           reembolsos={<ReembolsosDaViagem viagemId={id} casos={reembolsos} />}
           margemAlteradaPorReembolso={margemAlteradaDepoisDaConciliacao(v.conciliadaEm, reembolsos)}
+          negociacao={blocoNegociacao(v.conciliadaEm !== null)}
         />
       </div>
     );
   }
 
-  const [cliente, fornecedores] = await Promise.all([obterCliente(ficha.clienteId), listarFornecedores()]);
-  const ativas = cliente?.pessoas ?? [];
-  const idsAtivos = new Set(ativas.map((p) => p.id));
-  const pessoas = ativas.map((p) => ({
-    id: p.id,
-    nome: p.nome,
-    detalhe: p.titular ? (cliente?.tipo === "grupo" ? "Contato do grupo" : "Titular") : p.parentesco || "Acompanhante",
-  }));
-  const removidos = ficha.passageiros.filter((p) => !idsAtivos.has(p.id));
-
-  // Só com a camada estratégica devolvida pelo servidor: conta auxiliar dos cartões e limite de diária.
-  let extras: Extras | null = null;
-  const est = ficha.estrategico && !("erro" in ficha.estrategico) ? ficha.estrategico : null;
-  if (est) {
-    const regras = (await regrasVigentes()).valores;
-    const forma = FORMAS_SIMULADOR[FORMA_REFERENCIA].forma;
-    const p = est.precificacao;
-    const e: Extras = {
-      semCompensacaoPct: null,
-      diasCobertos: null,
-      limiteDiaria: BigInt(regras.limiteDiariaSemReajuste),
-      margemAlvoPct: regras.margemAlvoPct,
-      margemReferenciaPct: regras.margemReferenciaPct,
-    };
-    try {
-      e.semCompensacaoPct = resultadoDoPreco(p.somaVendas, p.custo, forma, regras).margemLiquidaPct;
-      e.diasCobertos = margemDaAprovacao(p.porForma[FORMA_REFERENCIA].preco, p.custo, forma, ficha.dias, regras.rateio.metodo, regras).diasCobertos;
-    } catch {
-      // Parâmetros que não permitem a conta: os cartões mostram só o que já veio calculado.
-    }
-    extras = e;
-  }
+  const { pessoas, removidos, fornecedores, extras } = await dadosDoEditor(ficha);
 
   return (
     <div className="mx-auto max-w-[1240px]">
@@ -144,7 +232,7 @@ export default async function Pagina({ params, searchParams }: { params: Promise
         ficha={ficha}
         pessoas={pessoas}
         removidos={removidos}
-        fornecedores={fornecedores.map((f) => ({ id: f.id, nome: f.nome, comissaoPct: f.comissaoPct, tarifaFixa: f.tarifaFixa, tipos: f.tipos, cidade: f.cidade }))}
+        fornecedores={fornecedores}
         extras={extras}
         podeFecharVenda={podeAcessar(usuario.perfil, "/propostas")}
       />

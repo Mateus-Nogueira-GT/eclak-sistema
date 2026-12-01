@@ -5,6 +5,7 @@ export * from "./fornecedores";
 export * from "./clientes";
 export * from "./viagens";
 export * from "./vendas";
+export * from "./negociacoes";
 export * from "./financeiro";
 export * from "./anexos";
 export * from "./notas-fiscais";

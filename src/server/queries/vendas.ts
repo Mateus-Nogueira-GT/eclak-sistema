@@ -349,6 +349,8 @@ export type ContaVendida = {
   contestada: boolean;
   pagamentos: PagamentoVendido[];
   comissao: ComissaoVendida | null;
+  /** Retirada numa negociação depois da venda (spec §6.5.3): o número da versão; `null` se a conta é vigente. */
+  retirada: { numero: number } | null;
 };
 
 export type ErroCalculo = { erro: string };
@@ -410,18 +412,23 @@ export type ViagemVendida = {
     opcoes: { id: string; nome: string }[];
     repasseEsperado: bigint | null;
   } | null;
-  /** Contas divergentes ou contestadas + comissões pendentes + parcelas recebidas com diferença ou canceladas. */
+  /**
+   * Contas divergentes (fora as retiradas numa negociação) ou contestadas + comissões pendentes + parcelas recebidas
+   * com diferença ou canceladas.
+   */
   divergencias: number;
   /** Só para quem vê a camada estratégica; montada só para esses perfis. */
   estrategico?: {
     planejada: MargemPlanejada;
     real: MargemReal | ErroCalculo;
     ponte: LinhaPonte[] | ErroCalculo;
+    /** Margem planejada da versão inicial e de cada versão aplicada depois da venda, por número (spec §6.8). */
+    negociacoes: { numero: number; final: string; finalPct: string }[];
   };
 };
 
 type ParcelaLinha = typeof parcelasReceber.$inferSelect;
-type ContaLinha = { c: typeof contasPagar.$inferSelect; fornecedor: string | null };
+type ContaLinha = { c: typeof contasPagar.$inferSelect; fornecedor: string | null; retiradaNumero: number | null };
 type PagamentoLinha = typeof pagamentosFornecedor.$inferSelect & { faturaFechamento: string | null; cartaoNome: string | null };
 type ComissaoLinha = typeof comissoes.$inferSelect;
 type VersaoLinha = typeof versoesPrecificacao.$inferSelect;
@@ -451,7 +458,7 @@ function montarContas(cs: ContaLinha[], pags: PagamentoLinha[], coms: ComissaoLi
         pendente: c.status === "prevista",
       };
     });
-  const contas = cs.map(({ c, fornecedor }): ContaVendida => ({
+  const contas = cs.map(({ c, fornecedor, retiradaNumero }): ContaVendida => ({
     id: c.id,
     itemId: c.itemId,
     descricao: c.descricao,
@@ -492,6 +499,7 @@ function montarContas(cs: ContaLinha[], pags: PagamentoLinha[], coms: ComissaoLi
         fatura: p.faturaCartaoId && p.faturaFechamento && p.cartaoNome ? { id: p.faturaCartaoId, cartao: p.cartaoNome, fechamento: p.faturaFechamento } : null,
       })),
     comissao: comissoesVendidas.find((x) => x.contaId === c.id) ?? null,
+    retirada: c.retiradaVersaoId !== null && retiradaNumero !== null ? { numero: retiradaNumero } : null,
   }));
   return { contas, comissoes: comissoesVendidas };
 }
@@ -510,13 +518,14 @@ function calcularMargens(d: {
   contas: ContaVendida[];
   comissoes: ComissaoVendida[];
   ajustes: AjustesMargem;
+  negociacoes: MargensVendida["negociacoes"];
 }): MargensVendida {
-  const { versao } = d;
+  const { versao, negociacoes } = d;
   const planejada = planejadaDaVersao(versao.resultado as ResultadoVersao);
   const erro: ErroCalculo = { erro: MSG_NAO_CALCULA_MARGEM };
   let real: MargemReal | ErroCalculo = erro;
   let ponte: LinhaPonte[] | ErroCalculo = erro;
-  if (d.impostoPct === null) return { planejada, real, ponte };
+  if (d.impostoPct === null) return { planejada, real, ponte, negociacoes };
   const impostoPct = d.impostoPct;
   try {
     const snapshot = versao.snapshot as Snapshot;
@@ -536,20 +545,22 @@ function calcularMargens(d: {
       if (!g) throw new Error(MSG_NAO_CALCULA_MARGEM);
       return { previsto: g.previstoBrl, comissao: g.comissao?.valor ?? 0n };
     };
+    // A conta retirada numa negociação não está no plano da versão vigente: não lê o snapshot (o item pode não estar
+    // nele), comissão na venda 0 (a baixada ficou com `valor_previsto = 0`), sem troca de tipo e com rótulo próprio.
     const contasMargem = ativas.map((c) => ({
       aereo: c.aereo,
       previstoBrl: c.previstoBrl,
       pagoBrl: pagoBrl(c),
-      rotulo: c.fornecedor ?? c.descricao,
+      rotulo: c.retirada ? `Retirado na negociação: ${c.fornecedor ?? c.descricao}` : (c.fornecedor ?? c.descricao),
       moeda: c.moeda,
       previstoVendaBrl: c.previstoVendaBrl,
       pagos: c.pagamentos
         .filter((p) => p.status === "pago")
         .map((p) => ({ valorOriginalPago: p.valorOriginalPago ?? 0n, valorBrlPago: p.valorBrlPago ?? 0n })),
       cambioVenda: c.cambioAplicado,
-      comissaoNaVenda: c.comissaoTipoVenda === "a_receber" ? naVenda(c, "a_receber").comissao : 0n,
+      comissaoNaVenda: !c.retirada && c.comissaoTipoVenda === "a_receber" ? naVenda(c, "a_receber").comissao : 0n,
       trocaDeTipo:
-        c.comissaoTipo === c.comissaoTipoVenda
+        c.retirada || c.comissaoTipo === c.comissaoTipoVenda
           ? undefined
           : {
               para: c.comissaoTipo,
@@ -605,7 +616,7 @@ function calcularMargens(d: {
   } catch {
     // snapshot ilegível: margem e ponte ficam com o erro
   }
-  return { planejada, real, ponte };
+  return { planejada, real, ponte, negociacoes };
 }
 
 /** Imposto sobre a margem por versão de regras (uma leitura por id; sem checagem de acesso). Ilegível: nulo. */
@@ -684,13 +695,16 @@ export async function ajustesDaViagem(executor: typeof db | Transacao, viagemId:
   return (await ajustesDasViagens(executor, [viagemId])).get(viagemId)!;
 }
 
-/** Contas ativas das viagens (com o fornecedor), na ordem dos itens. */
+const versaoRetirada = alias(versoesPrecificacao, "versao_retirada");
+
+/** Contas ativas das viagens (com o fornecedor e o número da versão que as retirou), na ordem dos itens. */
 function contasDe(viagemIds: string[]) {
   return db
-    .select({ c: contasPagar, fornecedor: fornecedores.nome })
+    .select({ c: contasPagar, fornecedor: fornecedores.nome, retiradaNumero: versaoRetirada.numero })
     .from(contasPagar)
     .innerJoin(itensViagem, eq(itensViagem.id, contasPagar.itemId))
     .leftJoin(fornecedores, eq(fornecedores.id, contasPagar.fornecedorId))
+    .leftJoin(versaoRetirada, eq(versaoRetirada.id, contasPagar.retiradaVersaoId))
     .where(and(inArray(contasPagar.viagemId, viagemIds), isNull(contasPagar.excluidoEm)))
     .orderBy(asc(itensViagem.ordem), asc(contasPagar.id));
 }
@@ -718,6 +732,37 @@ function comissoesDe(viagemIds: string[]) {
 }
 
 /**
+ * Margem planejada da versão inicial e das versões aplicadas depois da venda (spec §6.8), por venda, em ordem de
+ * número: uma leitura. Toda venda pedida tem entrada no mapa.
+ */
+async function negociacoesDasVendas(vs: { vendaId: string; versaoInicialId: string }[]): Promise<Map<string, MargensVendida["negociacoes"]>> {
+  const porVenda = new Map<string, MargensVendida["negociacoes"]>(vs.map((v) => [v.vendaId, []]));
+  if (vs.length === 0) return porVenda;
+  const linhas = await db
+    .select({ id: versoesPrecificacao.id, vendaId: versoesPrecificacao.vendaId, numero: versoesPrecificacao.numero, resultado: versoesPrecificacao.resultado })
+    .from(versoesPrecificacao)
+    .where(
+      or(
+        inArray(versoesPrecificacao.id, vs.map((v) => v.versaoInicialId)),
+        and(inArray(versoesPrecificacao.vendaId, vs.map((v) => v.vendaId)), isNotNull(versoesPrecificacao.aplicadaEm)),
+      ),
+    )
+    .orderBy(asc(versoesPrecificacao.numero));
+  for (const v of vs) {
+    porVenda.set(
+      v.vendaId,
+      linhas
+        .filter((l) => l.id === v.versaoInicialId || l.vendaId === v.vendaId)
+        .map((l) => {
+          const r = l.resultado as ResultadoVersao;
+          return { numero: l.numero, final: r.final, finalPct: r.finalPct };
+        }),
+    );
+  }
+  return porVenda;
+}
+
+/**
  * Margens (planejada, real, ponte) das viagens vendidas, em lote: versões, parcelas, contas, pagamentos,
  * comissões e ajustes (caixa confirmada e reembolsos) numa leitura cada, regras uma vez por versão. Uso interno, **sem checagem de acesso**: só chamar
  * depois de conferir `veCamadaEstrategica`. Id sem venda fica de fora.
@@ -727,19 +772,20 @@ export async function margensVendidas(viagemIds: string[]): Promise<Map<string, 
   const ids = [...new Set(viagemIds)];
   if (ids.length === 0) return resultado;
   const vs = await db
-    .select({ viagemId: vendas.viagemId, fim: viagens.fim, versao: versoesPrecificacao })
+    .select({ viagemId: vendas.viagemId, vendaId: vendas.id, versaoInicialId: vendas.versaoInicialId, fim: viagens.fim, versao: versoesPrecificacao })
     .from(vendas)
     .innerJoin(viagens, eq(viagens.id, vendas.viagemId))
     .innerJoin(versoesPrecificacao, eq(versoesPrecificacao.id, vendas.versaoId))
     .where(inArray(vendas.viagemId, ids));
   if (vs.length === 0) return resultado;
   const comVenda = vs.map((v) => v.viagemId);
-  const [ps, cs, coms, impostos, ajustes] = await Promise.all([
+  const [ps, cs, coms, impostos, ajustes, negociacoes] = await Promise.all([
     db.select().from(parcelasReceber).where(inArray(parcelasReceber.viagemId, comVenda)).orderBy(asc(parcelasReceber.numero)),
     contasDe(comVenda),
     comissoesDe(comVenda),
     impostoPorRegras(vs.map((v) => v.versao.regrasVersaoId)),
     ajustesDasViagens(db, comVenda),
+    negociacoesDasVendas(vs),
   ]);
   const pags = await pagamentosDe(cs.map((x) => x.c.id));
   for (const v of vs) {
@@ -755,6 +801,7 @@ export async function margensVendidas(viagemIds: string[]): Promise<Map<string, 
         contas,
         comissoes: comissoesDa,
         ajustes: ajustes.get(v.viagemId)!,
+        negociacoes: negociacoes.get(v.vendaId)!,
       }),
     );
   }
@@ -914,15 +961,21 @@ export async function obterViagemVendida(viagemId: string): Promise<ViagemVendid
     contas,
     comissoes: comissoesVendidas,
     cartaoFornecedor,
+    // A conta retirada numa negociação não conta como divergência: o previsto dela caiu ao pago de propósito (a
+    // diferença com a venda é a própria negociação); a pendência dela é o reembolso. Contestada, conta.
     divergencias:
-      contas.filter((c) => c.divergente || c.contestada).length +
+      contas.filter((c) => (c.divergente && !c.retirada) || c.contestada).length +
       comissoesVendidas.filter((c) => c.pendente).length +
       recebidasComDiferenca.length +
       ps.filter((p) => p.status === "cancelada").length,
   };
 
   if (estrategico) {
-    const [impostos, ajustes] = await Promise.all([impostoPorRegras([versao.regrasVersaoId]), ajustesDaViagem(db, v.id)]);
+    const [impostos, ajustes, negociacoes] = await Promise.all([
+      impostoPorRegras([versao.regrasVersaoId]),
+      ajustesDaViagem(db, v.id),
+      negociacoesDasVendas([{ vendaId: venda.id, versaoInicialId: venda.versaoInicialId }]),
+    ]);
     resposta.estrategico = calcularMargens({
       versao,
       fim: v.fim,
@@ -931,6 +984,7 @@ export async function obterViagemVendida(viagemId: string): Promise<ViagemVendid
       contas,
       comissoes: comissoesVendidas,
       ajustes,
+      negociacoes: negociacoes.get(venda.id)!,
     });
   }
   return resposta;
