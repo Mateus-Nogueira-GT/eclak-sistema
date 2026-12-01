@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, ne, notExists, sql } from "drizzle-orm";
 import {
   alertasDoCliente,
   type ViagemAlerta,
@@ -16,7 +16,7 @@ import { ehUuid } from "@/server/acesso";
 import { exigirPerfil } from "@/server/auth";
 import { viagensComFaltas } from "@/server/clientes/faltas";
 import { db } from "@/server/db/client";
-import { auditoria, clientes, pessoas, viagemPassageiros, viagens } from "@/server/db/schema";
+import { auditoria, clientes, parcelasReceber, pessoas, vendas, viagemPassageiros, viagens } from "@/server/db/schema";
 
 export type PessoaFicha = {
   id: string;
@@ -234,7 +234,8 @@ export async function obterCliente(id: string): Promise<ClienteFicha | null> {
 /**
  * Uma linha por pessoa ativa e viagem `vendida` (não excluída, `fim >= hoje`) em que ela não é passageira
  * e que é pessoa nova: não estava no cadastro na hora da venda (último retrato da auditoria em `vendida_em`).
- * Sem `vendida_em` ou sem retrato até a venda, a viagem não lista ninguém.
+ * Sem `vendida_em` ou sem retrato até a venda, a viagem não lista ninguém. Fora também a viagem conciliada e a venda
+ * em cartão direto, em que a negociação é sempre recusada.
  */
 async function foraDaViagem(
   clienteId: string,
@@ -245,7 +246,24 @@ async function foraDaViagem(
   const vs = await db
     .select({ id: viagens.id, seq: viagens.seq, vendidaEm: viagens.vendidaEm })
     .from(viagens)
-    .where(and(eq(viagens.clienteId, clienteId), eq(viagens.status, "vendida"), gte(viagens.fim, hoje), isNull(viagens.excluidoEm)))
+    .where(
+      and(
+        eq(viagens.clienteId, clienteId),
+        eq(viagens.status, "vendida"),
+        gte(viagens.fim, hoje),
+        isNull(viagens.excluidoEm),
+        // A negociação é recusada (R1) em viagem conciliada e (R2) em venda no cartão do fornecedor: não sugerir.
+        isNull(viagens.conciliadaEm),
+        // Mesma regra de `vendaCartaoDireto`: parcela `cartao_fornecedor` não cancelada.
+        notExists(
+          db
+            .select({ um: sql`1` })
+            .from(vendas)
+            .innerJoin(parcelasReceber, eq(parcelasReceber.vendaId, vendas.id))
+            .where(and(eq(vendas.viagemId, viagens.id), eq(parcelasReceber.meio, "cartao_fornecedor"), ne(parcelasReceber.status, "cancelada"))),
+        ),
+      ),
+    )
     .orderBy(asc(viagens.inicio), asc(viagens.seq));
   if (vs.length === 0) return [];
   const pax = await db
