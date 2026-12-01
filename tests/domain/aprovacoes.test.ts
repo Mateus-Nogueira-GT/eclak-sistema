@@ -286,6 +286,29 @@ describe("itensComCotacaoSemFornecedor", () => {
     expect(itensComCotacaoSemFornecedor([passeio])).toEqual(["Coliseu (fornecedor excluído do cadastro)"]);
   });
 
+  describe("toleradas (negociação depois da venda: pares cotação:fornecedor da versão vigente)", () => {
+    const passeio = (x: Partial<CotacaoLida> = {}) => il("Coliseu", [cl({ id: "c1", fornecedorId: "f1", fornecedorExcluido: true, ...x })]);
+
+    it("fornecedor excluído com o par tolerado não conta", () => {
+      expect(itensComCotacaoSemFornecedor([passeio()], new Set(["c1:f1"]))).toEqual([]);
+    });
+
+    it("a mesma cotação com outro fornecedor, ou o par ausente, conta com o sufixo", () => {
+      expect(itensComCotacaoSemFornecedor([passeio({ fornecedorId: "f2" })], new Set(["c1:f1"]))).toEqual(["Coliseu (fornecedor excluído do cadastro)"]);
+      expect(itensComCotacaoSemFornecedor([passeio()], new Set(["c2:f1"]))).toEqual(["Coliseu (fornecedor excluído do cadastro)"]);
+      expect(itensComCotacaoSemFornecedor([passeio()], new Set())).toEqual(["Coliseu (fornecedor excluído do cadastro)"]);
+    });
+
+    it("cotação sem fornecedor continua recusada mesmo com toleradas", () => {
+      expect(itensComCotacaoSemFornecedor([passeio({ fornecedorId: null, fornecedorExcluido: false })], new Set(["c1:f1", "c1:null"]))).toEqual(["Coliseu"]);
+    });
+
+    it("o tolerado não esconde outra cotação do item com fornecedor excluído", () => {
+      const item = il("Coliseu", [cl({ id: "c1", fornecedorId: "f1", fornecedorExcluido: true }), cl({ id: "c2", fornecedorId: "f3", fornecedorExcluido: true })]);
+      expect(itensComCotacaoSemFornecedor([item], new Set(["c1:f1"]))).toEqual(["Coliseu (fornecedor excluído do cadastro)"]);
+    });
+  });
+
   it("item sem cotação não conta; item com fornecedor não conta; ordem preservada", () => {
     const itens = [il("Sem cotação", []), il("Ok", [cl()]), il("A", [cl(), cl({ fornecedorId: null })]), il("B", [cl({ fornecedorId: null })])];
     expect(itensComCotacaoSemFornecedor(itens)).toEqual(["A", "B"]);

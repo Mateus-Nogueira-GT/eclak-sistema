@@ -435,14 +435,19 @@ describe("montar a versão depois da venda", () => {
     expect(m.snapshot.itens.filter((i) => i.automatico).map((i) => [i.id, i.escolhida.valorBrl])).toEqual([[taxaVenda.id, valorVenda.toString()]]);
   });
 
-  it("C9: aéreo sem fornecedor ou com fornecedor excluído recusa", async () => {
+  it("C9: aéreo sem fornecedor recusa; fornecedor excluído só é tolerado na cotação da versão da venda", async () => {
     const f = await vendida();
     expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
     const cot = await cotacaoDoItem(f.aereo.itemId);
     await db.update(cotacoes).set({ fornecedorId: null }).where(eq(cotacoes.id, cot.id));
     expect(await montar(f.u.id, f.viagemId)).toEqual({ ok: false, erro: MSG_SEM_FORNECEDOR(["GRU-FCO"]) });
     await db.update(cotacoes).set({ fornecedorId: cot.fornecedorId }).where(eq(cotacoes.id, cot.id));
+    // O fornecedor da cotação vendida excluído do cadastro depois da venda: a mesma cotação, o mesmo fornecedor, passa.
     await db.update(fornecedores).set({ excluidoEm: new Date() }).where(eq(fornecedores.id, cot.fornecedorId!));
+    expect(await montar(f.u.id, f.viagemId)).not.toHaveProperty("ok");
+    // A mesma cotação com outro fornecedor excluído (o do transfer): recusa só o aéreo; o transfer, vendido com ele, passa.
+    await db.update(cotacoes).set({ fornecedorId: f.fornecedores.euro }).where(eq(cotacoes.id, cot.id));
+    await db.update(fornecedores).set({ excluidoEm: new Date() }).where(eq(fornecedores.id, f.fornecedores.euro));
     expect(await montar(f.u.id, f.viagemId)).toEqual({ ok: false, erro: MSG_SEM_FORNECEDOR(["GRU-FCO (fornecedor excluído do cadastro)"]) });
   });
 

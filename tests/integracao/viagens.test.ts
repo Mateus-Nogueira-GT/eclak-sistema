@@ -261,6 +261,21 @@ describe("itens e cotações", () => {
     expect(await db.select().from(cotacoes).where(eq(cotacoes.itemId, i))).toHaveLength(0);
   });
 
+  it("antes da venda, editar a cotação mantendo o fornecedor excluído do cadastro continua recusado", async () => {
+    const { u, clienteId, pessoas } = await cenario();
+    const { id } = await novoOrcamento(u.id, clienteId, pessoas);
+    const i = await item(u.id, id);
+    const f = await fornecedorPadrao(u.id);
+    const c = await cotacao(u.id, i, { valor: "100,00", fornecedorId: f });
+    await db.update(fornecedores).set({ excluidoEm: new Date() }).where(eq(fornecedores.id, f));
+    const [antes] = await db.select().from(cotacoes).where(eq(cotacoes.id, c));
+    expect(await comSessao(u.id, () => salvarCotacao(i, { moeda: "BRL", valor: "90,00", fornecedorId: f }, c))).toEqual({
+      ok: false,
+      erro: "Fornecedor não encontrado",
+    });
+    expect((await db.select().from(cotacoes).where(eq(cotacoes.id, c)))[0]).toEqual(antes);
+  });
+
   it("cotação antiga sem fornecedor (legado): editar exige fornecedor; escolher e remover seguem valendo", async () => {
     const { u, clienteId, pessoas } = await cenario();
     const { id } = await novoOrcamento(u.id, clienteId, pessoas);

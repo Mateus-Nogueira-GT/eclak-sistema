@@ -185,13 +185,17 @@ export const MSG_SEM_FORNECEDOR = (servicos: string[]) => `Escolha o fornecedor 
 /**
  * Serviços (itens não automáticos, aéreo incluído) com cotação ativa sem fornecedor cadastrado: sem `fornecedorId`
  * ou com o fornecedor excluído do cadastro (esse sai com o sufixo). Item sem cotação não entra (já tem recusa própria).
+ * `toleradas`: pares `${cotacaoId}:${fornecedorId}` que aceitam o fornecedor excluído (na negociação depois da venda,
+ * as cotações da versão vigente com o mesmo fornecedor). Cotação sem fornecedor nunca é tolerada.
  */
-export function itensComCotacaoSemFornecedor(itens: ItemLido[]): string[] {
+export function itensComCotacaoSemFornecedor(itens: ItemLido[], toleradas?: ReadonlySet<string>): string[] {
   const r: string[] = [];
   for (const i of itens) {
     if (i.automatico) continue;
     if (i.cotacoes.some((c) => !c.fornecedorId)) r.push(i.servico);
-    else if (i.cotacoes.some((c) => c.fornecedorExcluido)) r.push(`${i.servico} (fornecedor excluído do cadastro)`);
+    else if (i.cotacoes.some((c) => c.fornecedorExcluido && !toleradas?.has(`${c.id}:${c.fornecedorId}`))) {
+      r.push(`${i.servico} (fornecedor excluído do cadastro)`);
+    }
   }
   return r;
 }

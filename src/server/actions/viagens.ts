@@ -447,7 +447,19 @@ export async function salvarCotacao(
         if (ehFalha(v)) return v.erro === ORCAMENTO_NAO_ENCONTRADO.erro ? ITEM_NAO_ENCONTRADO : v;
         const i = await travarItem(tx, viagemId, itemId);
         if (ehFalha(i)) return i;
-        if (resto.fornecedorId) {
+        // A cotação editada, travada (lida antes da checagem do fornecedor, que depende dela).
+        let antes: CotacaoLinha | null = null;
+        if (cotacaoId !== undefined) {
+          [antes] = await tx
+            .select()
+            .from(cotacoes)
+            .where(and(eq(cotacoes.id, cotacaoId), eq(cotacoes.itemId, itemId), isNull(cotacoes.excluidoEm)))
+            .for("update");
+        }
+        // Fornecedor excluído do cadastro: recusado, salvo na vendida em negociação (a única vendida que chega aqui)
+        // editando a cotação sem trocar o fornecedor (a montagem só aceita a que está na versão da venda).
+        const mantemFornecedor = v.status === "vendida" && antes != null && antes.fornecedorId === resto.fornecedorId;
+        if (resto.fornecedorId && !mantemFornecedor) {
           const [f] = await tx
             .select({ id: fornecedores.id })
             .from(fornecedores)
@@ -458,13 +470,7 @@ export async function salvarCotacao(
         const campos = { ...resto, valorOriginal: valor, comissaoPct: comissao, descontoAVistaPct: descontoAVista };
 
         let linha: CotacaoLinha;
-        let antes: CotacaoLinha | null = null;
         if (cotacaoId !== undefined) {
-          [antes] = await tx
-            .select()
-            .from(cotacoes)
-            .where(and(eq(cotacoes.id, cotacaoId), eq(cotacoes.itemId, itemId), isNull(cotacoes.excluidoEm)))
-            .for("update");
           if (!antes) return COTACAO_NAO_ENCONTRADA;
           const cambio =
             antes.moeda === resto.moeda && antes.cambioAplicado

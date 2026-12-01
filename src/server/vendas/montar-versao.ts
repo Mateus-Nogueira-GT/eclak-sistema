@@ -46,7 +46,8 @@ export type VersaoMontada = {
  * - regras: antes da venda, as vigentes; depois (`v` vendida, `ctx.vigente` = a versão da venda), as da versão da
  *   venda (§6.2). A Margem mínima é sempre a vigente;
  * - sincroniza a taxa de roteiro com essas regras (escreve: quem recebe uma `Falha` desfaz a transação);
- * - recusa cotação sem fornecedor cadastrado ou com fornecedor excluído, aéreo incluído (C9);
+ * - recusa cotação sem fornecedor cadastrado ou com fornecedor excluído, aéreo incluído (C9); depois da venda, a
+ *   cotação da versão vigente com o mesmo fornecedor tolera a exclusão;
  * - com versão vigente, os itens herdam o ajuste do Diretor (`herdarAjustes`, C6/N5) e o rateio é o da vigente;
  * - passageiros: os da negociação quando a lista existe; senão, os de hoje;
  * - preço: na negociação, o valor negociado menos a taxa de serviço ("Valor menor que a taxa de serviço" se ficar
@@ -78,7 +79,17 @@ export async function montarVersaoNa(
   // A taxa de roteiro acompanha as regras da versão antes do snapshot.
   await sincronizarTaxaRoteiro(tx, v.id, regras, ctx.usuarioId, new Date());
   const lidos = await lerItens(tx, v.id);
-  const semFornecedor = itensComCotacaoSemFornecedor(lidos);
+  // Depois da venda, a cotação vendida (mesma cotação, mesmo fornecedor da versão vigente) aceita o fornecedor excluído
+  // do cadastro depois da venda: recusá-la forçaria a troca de fornecedor (retira a conta paga). Antes da venda, nada.
+  const toleradas = depoisDaVenda
+    ? new Set(
+        (vigente.snapshot as Snapshot).itens
+          .flatMap((i) => i.cotacoes)
+          .filter((c) => c.fornecedorId !== null)
+          .map((c) => `${c.id}:${c.fornecedorId}`),
+      )
+    : undefined;
+  const semFornecedor = itensComCotacaoSemFornecedor(lidos, toleradas);
   if (semFornecedor.length > 0) return { ok: false, erro: MSG_SEM_FORNECEDOR(semFornecedor) };
   const vivos = itensDoSnapshot(lidos);
   if ("erro" in vivos) return { ok: false, erro: vivos.erro };

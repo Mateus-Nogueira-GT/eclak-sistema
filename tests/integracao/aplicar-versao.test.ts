@@ -8,6 +8,7 @@ import { converter } from "@/domain/cambio";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { arredondar } from "@/domain/decimal";
 import { formatarReais } from "@/domain/dinheiro";
+import type { FormaPagamento } from "@/domain/precificacao";
 import { contaNoTipo, mensagemDaRecusa, type Recusa, type ResumoAplicacao } from "@/domain/negociacao";
 import { somarDias, vencimentoPadraoFornecedor, type LinhaPonte, type MargemReal } from "@/domain/venda";
 import { db } from "@/server/db/client";
@@ -28,6 +29,7 @@ import {
   viagemPassageiros,
   viagens,
 } from "@/server/db/schema";
+import { aprovar, enviarParaAprovacao } from "@/server/actions/aprovacoes";
 import { salvarCliente } from "@/server/actions/clientes";
 import { confirmarPar, importarExtrato } from "@/server/actions/conciliacao";
 import { baixarLinha } from "@/server/actions/financeiro";
@@ -39,8 +41,10 @@ import {
   definirFormaFornecedor,
   registrarComissao,
 } from "@/server/actions/financeiro-viagem";
+import { excluirFornecedor } from "@/server/actions/fornecedores";
 import { registrarReembolso } from "@/server/actions/reembolsos";
 import { salvarRegras } from "@/server/actions/regras";
+import { registrarNegociacao } from "@/server/actions/vendas";
 import { escolherCotacao, removerItem, salvarCotacao, salvarItem } from "@/server/actions/viagens";
 import { listarLancamentos } from "@/server/queries/financeiro";
 import { margensVendidas, obterViagemVendida } from "@/server/queries/vendas";
@@ -53,6 +57,8 @@ import { aplicarVersaoNaVendaNa, lerEstadoDaVendaNa } from "@/server/vendas/apli
 import { comSessao, limparBanco } from "../helpers/db";
 import { negociada } from "../helpers/negociacao";
 import { cartaoCorporativo, contaBancaria, fornecedor, souza, vendida, type Fixture } from "../helpers/venda";
+
+const BOLETO2: FormaPagamento = { tipo: "boleto", parcelas: 2 };
 
 const json = (x: unknown) => JSON.stringify(x, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
 const soma = (xs: bigint[]) => xs.reduce((a, x) => a + x, 0n);
@@ -1097,5 +1103,88 @@ describe("aplicar a V2: conta em moeda estrangeira com câmbio novo (C2)", () =>
     expect(linhas).toHaveLength(2);
     expect(linhas[1]).toMatchObject({ status: "a_pagar", valorOriginal: 50000n, valorBrlPrevisto: converter(50000n, conta.cambioAplicado!) });
     await ponteFecha(f);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Fornecedor excluído do cadastro depois da venda (revisão geral, item 1)
+// ---------------------------------------------------------------------------------------------------------------
+
+describe("aplicar a V2: fornecedor excluído na cotação já vendida", () => {
+  beforeEach(limparBanco);
+
+  const MOTIVO = "Cliente pediu desconto no hotel";
+  const NAO_ENCONTRADO = { ok: false, erro: "Fornecedor não encontrado" };
+
+  it("hotel pago e Palazzo excluído: a cotação vendida muda de valor, enviada e aprovada; a conta fica (valores), sem reembolso", async () => {
+    const { f, cb } = await vendidaCom(false);
+    expect(await comSessao(f.fin.id, () => baixarPagamento(f.pagHotel.id, { pagoEm: "2026-11-21", valorOriginalPago: "2.981,76", contaBancariaId: cb }))).toEqual({ ok: true });
+    expect(await comSessao(f.d.id, () => excluirFornecedor(f.fornecedores.palazzo))).toEqual({ ok: true });
+    const linhasAntes = await linhasDa(f.hotel.id);
+    const contasAntes = await contasDaViagem(f.viagemId);
+
+    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
+    const cot = await escolhida(f.hotel.itemId);
+    expect(
+      await comSessao(f.u.id, () =>
+        salvarCotacao(f.hotel.itemId, { moeda: "BRL", valor: "2.800,00", comissao: "4", descontoAVista: "4", fornecedorId: f.fornecedores.palazzo }, cot.id),
+      ),
+    ).toEqual({ ok: true, id: cot.id });
+    const total = (await lerVenda(f.vendaId)).total;
+    const e = await comSessao(f.u.id, () => enviarParaAprovacao(f.viagemId, { forma: BOLETO2, alteracao: "Desconto no hotel", valorNegociado: formatarReais(total) }));
+    expect(e).toMatchObject({ ok: true });
+    const id = (e as { id: string }).id;
+    if ((e as { situacao: string }).situacao === "diretor") expect(await comSessao(f.d.id, () => aprovar(id))).toEqual({ ok: true });
+    const versao = await lerVersao(id);
+    expect(versao.aplicadaEm).not.toBeNull();
+    expect((await lerVenda(f.vendaId)).versaoId).toBe(id);
+
+    // A conta do hotel é a mesma, ativa e não retirada; nenhuma conta nova; a linha paga não muda.
+    const contas = await contasDaViagem(f.viagemId);
+    expect(contas.map((c) => c.id)).toEqual(contasAntes.map((c) => c.id));
+    expect(contas.filter((c) => c.itemId === f.hotel.itemId)).toHaveLength(1);
+    expect(await lerConta(f.hotel.id)).toMatchObject({ status: "paga", retiradaVersaoId: null, retiradaEm: null, fornecedorId: f.fornecedores.palazzo });
+    expect(await linhasDa(f.hotel.id)).toEqual(linhasAntes);
+    // Classe "valores": o piso do pago (como no hotel pago sem fornecedor excluído), sem retirada nem reembolso.
+    const resumo = versao.aplicacao as ResumoAplicacao;
+    expect(resumo.contasRetiradas).toEqual([]);
+    expect(resumo.contasCanceladas).toEqual([]);
+    expect(resumo.contasCriadas).toEqual([]);
+    expect(resumo.pagoAcima).toEqual([{ fornecedor: "Palazzo Hotels", valor: "29376", contaId: f.hotel.id }]);
+    expect(await lerConta(f.hotel.id)).toMatchObject({ previstoBrl: 310600n, excessoPagoBrl: 30600n });
+    await ponteFecha(f);
+  });
+
+  it("Palazzo excluído sem mexer no hotel: a montagem tolera a cotação da versão vigente e a V2 é aplicada", async () => {
+    const { f } = await vendidaCom(false);
+    expect(await comSessao(f.d.id, () => excluirFornecedor(f.fornecedores.palazzo))).toEqual({ ok: true });
+    const contaAntes = await lerConta(f.hotel.id);
+    const total = (await lerVenda(f.vendaId)).total;
+    const { versaoId } = await negociada(f, nada, { valorNegociado: formatarReais(total - 10000n) });
+    const r = await aplicar(f, versaoId);
+    expect(r.ok).toBe(true);
+    expect(await lerConta(f.hotel.id)).toEqual(contaAntes);
+    await ponteFecha(f);
+  });
+
+  it("na mesma negociação: cotação nova ou troca para um fornecedor excluído continua recusada", async () => {
+    const { f } = await vendidaCom(false);
+    const outro = await fornecedor(f.u.id, "Roma Transfer", "net", ["Transfer"]);
+    expect(await comSessao(f.d.id, () => excluirFornecedor(outro))).toEqual({ ok: true });
+    expect(await comSessao(f.d.id, () => excluirFornecedor(f.fornecedores.palazzo))).toEqual({ ok: true });
+    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
+    const antes = await db.select().from(cotacoes).orderBy(asc(cotacoes.id));
+
+    // Cotação nova com o outro fornecedor excluído.
+    expect(await comSessao(f.u.id, () => salvarCotacao(f.transfer.itemId, { moeda: "BRL", valor: "4.000,00", fornecedorId: outro }))).toEqual(NAO_ENCONTRADO);
+    // A cotação vendida do hotel trocando para outro fornecedor excluído.
+    const hotel = await escolhida(f.hotel.itemId);
+    expect(await comSessao(f.u.id, () => salvarCotacao(f.hotel.itemId, { moeda: "BRL", valor: "2.800,00", fornecedorId: outro }, hotel.id))).toEqual(NAO_ENCONTRADO);
+    // A cotação vendida do transfer (fornecedor ativo) trocando para o Palazzo excluído.
+    const transfer = await escolhida(f.transfer.itemId);
+    expect(
+      await comSessao(f.u.id, () => salvarCotacao(f.transfer.itemId, { moeda: "EUR", valor: "1.000,00", fornecedorId: f.fornecedores.palazzo }, transfer.id)),
+    ).toEqual(NAO_ENCONTRADO);
+    expect(await db.select().from(cotacoes).orderBy(asc(cotacoes.id))).toEqual(antes);
   });
 });
