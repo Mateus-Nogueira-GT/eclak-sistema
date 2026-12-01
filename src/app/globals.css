@@ -73,9 +73,11 @@ input[type="number"] {
   .surgir, .entrar { animation: none; }
 }
 
-/* Celular: tabelas largas rolam na horizontal, sem empurrar a página */
+/* Celular: tabelas largas rolam na horizontal, sem empurrar a página.
+   `relative` prende à tabela os filhos absolutos (ex.: `sr-only` num cabeçalho),
+   que sem isso escapam do corte e alargam a página. */
 @media (max-width: 767px) {
-  main table { display: block; max-width: 100%; overflow-x: auto; }
+  main table { display: block; max-width: 100%; overflow-x: auto; position: relative; }
 }
 
 

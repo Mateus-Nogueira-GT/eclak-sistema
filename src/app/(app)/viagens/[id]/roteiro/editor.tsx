@@ -537,9 +537,10 @@ function TabelaVoos({ voos, onChange }: { voos: VooRoteiro[]; onChange: (v: VooR
     <div className="mt-5">
       <Rotulo>Voos</Rotulo>
       {voos.length === 0 && <p className="mb-2 text-[13.5px] text-cinza">Nenhum voo.</p>}
-      <div className="space-y-2">
+      {/* Celular: as linhas de voo rolam na horizontal dentro do bloco, sem alargar a página. */}
+      <div className="space-y-2 max-md:overflow-x-auto max-md:pb-1">
         {voos.map((v, i) => (
-          <div key={i} className="grid grid-cols-[132px_110px_1fr_84px_84px_30px] items-center gap-1.5">
+          <div key={i} className="grid grid-cols-[132px_110px_1fr_84px_84px_30px] items-center gap-1.5 max-md:min-w-[560px]">
             <input aria-label="Data do voo" type="date" value={v.data ?? ""} onChange={(e) => set(i, { data: ouNull(e.target.value) })} className={inputPequeno} />
             <input aria-label="Voo" placeholder="Voo" value={v.voo} maxLength={40} onChange={(e) => set(i, { voo: e.target.value })} className={inputPequeno} />
             <input aria-label="Trecho" placeholder="Trecho" value={v.trecho} maxLength={200} onChange={(e) => set(i, { trecho: e.target.value })} className={inputPequeno} />
