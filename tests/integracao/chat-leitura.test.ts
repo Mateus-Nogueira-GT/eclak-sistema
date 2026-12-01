@@ -387,8 +387,8 @@ describe("ferramentas de leitura do Drive", () => {
       "xl/styles.xml": strToU8('<styleSheet><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>'),
       "xl/worksheets/sheet1.xml": strToU8(
         "<worksheet><sheetData>" +
-          '<row r="1"><c r="A1" t="inlineStr"><is><t>Passageiro</t></is></c><c r="B1" t="inlineStr"><is><t>Nascimento</t></is></c><c r="C1" t="inlineStr"><is><t>Obs</t></is></c></row>' +
-          '<row r="2"><c r="A2" t="inlineStr"><is><t>Titular</t></is></c><c r="B2" s="1"><v>30117</v></c><c r="C2" t="inlineStr"><is><t>janela</t></is></c></row>' +
+          '<row r="1"><c r="A1" t="inlineStr"><is><t>Passageiro</t></is></c><c r="B1" t="inlineStr"><is><t>Nascimento</t></is></c><c r="C1" t="inlineStr"><is><t>Embarque</t></is></c><c r="D1" t="inlineStr"><is><t>Obs</t></is></c></row>' +
+          '<row r="2"><c r="A2" t="inlineStr"><is><t>Titular</t></is></c><c r="B2" s="1"><v>30117</v></c><c r="C2" s="1"><v>46357</v></c><c r="D2" t="inlineStr"><is><t>janela</t></is></c></row>' +
           "</sheetData></worksheet>",
       ),
     });
@@ -538,7 +538,8 @@ describe("ferramentas de leitura do Drive", () => {
     expect(r.content).toContain("Aba: Passageiros");
     expect(r.is_error).toBeFalsy();
     const d = JSON.parse(r.content);
-    expect(d.texto).toBe(`Aba: Passageiros\nPassageiro,Nascimento,Obs\nTitular,${MARCADORES.nascimento},janela`);
+    // A data de embarque logo depois do nascimento (vírgula e dígito) não impede a máscara.
+    expect(d.texto).toBe(`Aba: Passageiros\nPassageiro,Nascimento,Embarque,Obs\nTitular,${MARCADORES.nascimento},01/12/2026,janela`);
     expect(d.texto).not.toContain("30117");
     expect(d.texto).not.toContain("1982");
   });
