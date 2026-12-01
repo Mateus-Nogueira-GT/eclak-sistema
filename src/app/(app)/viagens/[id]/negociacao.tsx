@@ -233,14 +233,6 @@ export function PreviaEfeito({
   estimativa: boolean;
   nomes: Record<string, string>;
 }) {
-  const nome = (id: string) => nomes[id] ?? "Passageiro";
-  const lista = (titulo: string, itens: string[]) =>
-    itens.length > 0 ? (
-      <div>
-        <Eyebrow>{titulo}</Eyebrow>
-        <ul className="mt-1 space-y-0.5 text-[14px] text-texto">{itens.map((t, i) => <li key={i}>{t}</li>)}</ul>
-      </div>
-    ) : null;
   return (
     <Card className="mt-4">
       <CardHeader
@@ -249,49 +241,75 @@ export function PreviaEfeito({
         right={<SoGestao>Gestão</SoGestao>}
       />
       <div className="px-6 pb-6 pt-3">
-        {recusas.length > 0 && (
-          <div className={FAIXA}>
-            <p className="font-semibold">A aplicação seria recusada:</p>
-            <ul className="mt-1 list-disc space-y-0.5 pl-5">{recusas.map((r, i) => <li key={i}>{r}</li>)}</ul>
-          </div>
-        )}
-        {plano && (
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-            <div>
-              <Eyebrow>Total da venda</Eyebrow>
-              <p className="num mt-1 text-[16px] font-semibold text-verde">
-                {formatarReais(BigInt(plano.totalAntes))} → {formatarReais(BigInt(plano.totalDepois))}
-              </p>
-            </div>
-            <div>
-              <Eyebrow>Parcelas em aberto</Eyebrow>
-              <ul className="num mt-1 space-y-0.5 text-[13.5px] text-texto">
-                {plano.parcelasDepois.length === 0 && <li className="text-cinza">Nenhuma</li>}
-                {plano.parcelasDepois.map((p, i) => (
-                  <li key={p.id ?? `nova-${i}`}>
-                    Parcela {p.numero}: {formatarReais(BigInt(p.valor))}, vence {dataBr(p.vencimento)}{p.id === null ? " (nova)" : ""}
-                  </li>
-                ))}
-              </ul>
-            </div>
-            {lista("Contas novas", plano.contasCriadas)}
-            {lista("Contas ajustadas", plano.contasAjustadas)}
-            {lista("Contas canceladas", plano.contasCanceladas)}
-            {lista(
-              "Contas retiradas (já pagas)",
-              plano.contasRetiradas.map((c) => `${c.fornecedor}: pago ${formatarReais(BigInt(c.pago))}${c.noCartao ? ", no cartão" : ""}`),
-            )}
-            {lista("Pago acima do novo valor", plano.pagoAcima.map((p) => `${p.fornecedor}: ${formatarReais(BigInt(p.valor))}`))}
-            {lista("Comissões canceladas", plano.comissoesCanceladas)}
-            {lista("Passageiros que entram", plano.passageirosEntram.map(nome))}
-            {lista("Passageiros que saem", plano.passageirosSaem.map(nome))}
-            {plano.faturaEmitida && <p className="text-[13.5px] text-texto sm:col-span-2">Fatura do cliente já emitida.</p>}
-            {BigInt(plano.taxaNaoCobrada) > 0n && (
-              <p className="num text-[13.5px] text-texto sm:col-span-2">Taxa não cobrada em nenhuma parcela: {formatarReais(BigInt(plano.taxaNaoCobrada))}.</p>
-            )}
-          </div>
-        )}
+        <RecusasDaAplicacao recusas={recusas} />
+        {plano && <ResumoDaAplicacao plano={plano} nomes={nomes} />}
       </div>
     </Card>
+  );
+}
+
+/** Recusas da aplicação (§6.7) em ouro; nada sem recusa. */
+export function RecusasDaAplicacao({ recusas }: { recusas: string[] }) {
+  if (recusas.length === 0) return null;
+  return (
+    <div role="alert" className={FAIXA}>
+      <p className="font-semibold">A aplicação seria recusada:</p>
+      <ul className="mt-1 list-disc space-y-0.5 pl-5">{recusas.map((r, i) => <li key={i}>{r}</li>)}</ul>
+    </div>
+  );
+}
+
+/**
+ * O resumo da aplicação (`ResumoAplicacao`): a prévia "Efeito na venda" (§7.3) e, com `feita`, "O que a aplicação
+ * fez" na conferência (§7.4). `nomes`: pessoa → nome, resolvido pela página.
+ */
+export function ResumoDaAplicacao({ plano, nomes, feita = false }: { plano: ResumoAplicacao; nomes: Record<string, string>; feita?: boolean }) {
+  const nome = (id: string) => nomes[id] ?? "Passageiro";
+  const lista = (titulo: string, itens: string[]) =>
+    itens.length > 0 ? (
+      <div>
+        <Eyebrow>{titulo}</Eyebrow>
+        <ul className="mt-1 space-y-0.5 text-[14px] text-texto">{itens.map((t, i) => <li key={i}>{t}</li>)}</ul>
+      </div>
+    ) : null;
+  const parcelas = (titulo: string, ps: ResumoAplicacao["parcelasDepois"]) => (
+    <div>
+      <Eyebrow>{titulo}</Eyebrow>
+      <ul className="num mt-1 space-y-0.5 text-[13.5px] text-texto">
+        {ps.length === 0 && <li className="text-cinza">Nenhuma</li>}
+        {ps.map((p, i) => (
+          <li key={p.id ?? `nova-${i}`}>
+            Parcela {p.numero}: {formatarReais(BigInt(p.valor))}, vence {dataBr(p.vencimento)}{p.id === null ? " (nova)" : ""}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+  return (
+    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+      <div className="sm:col-span-2">
+        <Eyebrow>Total da venda</Eyebrow>
+        <p className="num mt-1 text-[16px] font-semibold text-verde">
+          {formatarReais(BigInt(plano.totalAntes))} → {formatarReais(BigInt(plano.totalDepois))}
+        </p>
+      </div>
+      {parcelas("Parcelas em aberto antes", plano.parcelasAntes)}
+      {parcelas("Parcelas em aberto depois", plano.parcelasDepois)}
+      {lista("Contas novas", plano.contasCriadas)}
+      {lista("Contas ajustadas", plano.contasAjustadas)}
+      {lista("Contas canceladas", plano.contasCanceladas)}
+      {lista(
+        "Contas retiradas (já pagas)",
+        plano.contasRetiradas.map((c) => `${c.fornecedor}: pago ${formatarReais(BigInt(c.pago))}${c.noCartao ? ", no cartão" : ""}`),
+      )}
+      {lista("Pago acima do novo valor", plano.pagoAcima.map((p) => `${p.fornecedor}: ${formatarReais(BigInt(p.valor))}`))}
+      {lista("Comissões canceladas", plano.comissoesCanceladas)}
+      {lista("Passageiros que entram", plano.passageirosEntram.map(nome))}
+      {lista("Passageiros que saem", plano.passageirosSaem.map(nome))}
+      {plano.faturaEmitida && <p className="text-[13.5px] text-texto sm:col-span-2">{feita ? "Fatura emitida: ficou desatualizada" : "Fatura emitida: ficará desatualizada"}</p>}
+      {BigInt(plano.taxaNaoCobrada) > 0n && (
+        <p className="num text-[13.5px] text-texto sm:col-span-2">Taxa não cobrada em nenhuma parcela: {formatarReais(BigInt(plano.taxaNaoCobrada))}.</p>
+      )}
+    </div>
   );
 }

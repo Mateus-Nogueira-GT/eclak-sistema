@@ -4,9 +4,10 @@ import { Badge, PageHeader } from "@/components/ui";
 import { SoGestao } from "@/components/kit";
 import { formatarReais } from "@/domain/dinheiro";
 import { ErroAcesso, exigirPerfil } from "@/server/auth";
+import { nomesDasPessoas } from "@/server/queries/negociacoes";
 import { listarPedidosAprovacao, obterPedido, type PedidoLista } from "@/server/queries/viagens";
 import { dataHora, pct1 } from "../viagens/formatos";
-import { rotuloSituacao, tomSituacao } from "./situacao";
+import { rotuloSituacao, textoAprovadaSemDiretor, tomSituacao } from "./situacao";
 import { Painel } from "./painel";
 
 type Busca = { v?: string | string[] };
@@ -25,6 +26,8 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
   const pedidoV = Array.isArray(sp.v) ? sp.v[0] : sp.v;
   const escolhido = todos.find((p) => p.versaoId === pedidoV) ?? todos[0];
   const pedido = escolhido ? await obterPedido(escolhido.versaoId) : null;
+  const plano = pedido?.previa?.plano;
+  const nomes = plano ? await nomesDasPessoas([...plano.passageirosEntram, ...plano.passageirosSaem]) : {};
 
   return (
     <div>
@@ -53,7 +56,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
               </>
             )}
           </div>
-          {pedido ? <Painel key={pedido.versaoId} pedido={pedido} /> : <p className="text-[14px] text-cinza">Pedido não encontrado.</p>}
+          {pedido ? <Painel key={pedido.versaoId} pedido={pedido} nomes={nomes} /> : <p className="text-[14px] text-cinza">Pedido não encontrado.</p>}
         </div>
       )}
     </div>
@@ -75,6 +78,12 @@ function Item({ p, ativo }: { p: PedidoLista; ativo: boolean }) {
         <span className="mt-1 block text-[15px] font-bold text-texto">{p.cliente}</span>
         <span className="block text-[13px] text-cinza">{p.destino} · {p.enviadoPor} · {dataHora(p.enviadoEm)}</span>
         <span className="num mt-0.5 block text-[12.5px] text-cinza">{formatarReais(p.preco)} · {p.forma} · margem {pct1(p.margemFinalPct)}</span>
+        {p.tipo === "negociacao_cliente" && (
+          <span className="mt-1 block">
+            <Badge tom="terracota">Negociação com o cliente</Badge>
+          </span>
+        )}
+        {p.aprovadaAutomaticamente && <span className="mt-1 block text-[12.5px] text-texto">{textoAprovadaSemDiretor(p.margemMinimaPct)}</span>}
       </Link>
     </li>
   );

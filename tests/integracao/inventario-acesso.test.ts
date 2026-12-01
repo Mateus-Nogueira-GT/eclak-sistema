@@ -46,7 +46,7 @@ import { msgNegociacaoEmAndamento } from "@/domain/venda-entrada";
 import { dataEmCuiaba } from "@/domain/clientes";
 import { conferirNegociacao, definirPassageirosDaNegociacao, desistirNegociacao } from "@/server/actions/negociacoes";
 import { devolver, enviarParaAprovacao } from "@/server/actions/aprovacoes";
-import { compararVersoes, detalheDaConferencia, negociacoesAConferir, previaDaNegociacao } from "@/server/queries/negociacoes";
+import { compararVersoes, detalheDaConferencia, negociacoesAConferir, nomesDasPessoas, previaDaNegociacao } from "@/server/queries/negociacoes";
 import { formatarReais } from "@/domain/dinheiro";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { contaBancaria, vendida, type Fixture } from "../helpers/venda";
@@ -284,6 +284,7 @@ describe("inventário (etapa 4): negociação e comparação para consultor e op
       // Ids inválidos: a recusa vem antes da validação.
       await expect(comSessao(uid, () => previaDaNegociacao("x"))).rejects.toBeInstanceOf(ErroAcesso);
       await expect(comSessao(uid, () => detalheDaConferencia("x"))).rejects.toBeInstanceOf(ErroAcesso);
+      await expect(comSessao(uid, () => nomesDasPessoas([]))).rejects.toBeInstanceOf(ErroAcesso);
     }
     expect(json(await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.viagemId, x.viagemId)))).toBe(antes);
   }, 120_000);

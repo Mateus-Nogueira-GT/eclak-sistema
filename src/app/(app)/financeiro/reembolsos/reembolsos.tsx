@@ -28,7 +28,8 @@ type Acao = ReturnType<typeof useAcao>;
 type Opcao = { id: string; rotulo: string };
 type Servico = { contaId: string; servico: string; fornecedor: string | null };
 type CasoTela = ReembolsoCaso & { anexos: number };
-type Registro = { viagens: Opcao[]; viagemId: string | null; servicos: Servico[] };
+/** `contaId`: o serviço já escolhido ao abrir (`&conta=`, o link "Registrar reembolso" da conferência da negociação). */
+type Registro = { viagens: Opcao[]; viagemId: string | null; servicos: Servico[]; contaId: string | null };
 type Aberto = { tipo: "pedido" | "fornecedor" | "cliente" | "cancelar"; caso: CasoTela } | null;
 
 const reais = (c: bigint) => formatarReais(c);
@@ -325,7 +326,7 @@ function FormularioCaso({ hoje, registro, caso, onFechar }: { hoje: string; regi
   const topo = useRef<HTMLDivElement>(null);
   // Aberto a partir de um cartão lá embaixo: traz o formulário para a vista.
   useEffect(() => topo.current?.scrollIntoView({ block: "start", behavior: "smooth" }), []);
-  const [contaPagarId, setContaPagarId] = useState(caso ? (caso.contaPagarId ?? OUTRO) : "");
+  const [contaPagarId, setContaPagarId] = useState(caso ? (caso.contaPagarId ?? OUTRO) : (registro?.contaId ?? ""));
   const [servicoLivre, setServicoLivre] = useState(caso?.servico ?? "");
   const [ocorridoEm, setOcorridoEm] = useState(caso?.ocorridoEm ?? hoje);
   const [ocorrido, setOcorrido] = useState(caso?.ocorrido ?? "");

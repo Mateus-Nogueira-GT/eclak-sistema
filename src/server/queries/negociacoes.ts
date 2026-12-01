@@ -499,3 +499,12 @@ export async function previaDaNegociacao(viagemId: string, versaoId?: string): P
   }
   return null;
 }
+
+/** Nomes das pessoas (passageiros que entram e saem no resumo da aplicação). Diretor e financeiros. */
+export async function nomesDasPessoas(ids: string[]): Promise<Record<string, string>> {
+  await exigirPerfil(...PERFIS_FINANCEIRO);
+  const validos = [...new Set(ids.filter(ehUuid))];
+  if (validos.length === 0) return {};
+  const rs = await db.select({ id: pessoas.id, nome: pessoas.nome }).from(pessoas).where(inArray(pessoas.id, validos));
+  return Object.fromEntries(rs.map((r) => [r.id, r.nome]));
+}

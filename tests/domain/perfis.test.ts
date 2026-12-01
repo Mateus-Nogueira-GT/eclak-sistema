@@ -54,7 +54,7 @@ describe("perfis", () => {
     expect([...PERFIS_VENDA].sort()).toEqual([...PERFIS_VALORES].sort());
   });
   it.each(["consultor", "operacional"] as const)("%s não acessa nenhuma rota do financeiro", (perfil) => {
-    for (const rota of ["/financeiro", "/financeiro/faturas", "/financeiro/lancamentos", "/financeiro/relatorios", "/vendas"]) {
+    for (const rota of ["/financeiro", "/financeiro/faturas", "/financeiro/negociacoes", "/financeiro/lancamentos", "/financeiro/relatorios", "/vendas"]) {
       expect(podeAcessar(perfil, rota)).toBe(false);
     }
   });
@@ -67,6 +67,7 @@ describe("perfis", () => {
     expect(podeAcessar("fin_operacional", "/financeiro/lancamentos")).toBe(true);
     expect(podeAcessar("fin_estrategico", "/financeiro")).toBe(true);
     expect(podeAcessar("diretor", "/financeiro/faturas")).toBe(true);
+    for (const p of PERFIS_FINANCEIRO) expect(podeAcessar(p, "/financeiro/negociacoes")).toBe(true);
     expect(podeAcessar("consultor", "/financeiro/faturas")).toBe(false);
     expect(podeAcessar("operacional", "/financeiro")).toBe(false);
     expect(PERFIS_FINANCEIRO).toEqual(["diretor", "fin_operacional", "fin_estrategico"]);

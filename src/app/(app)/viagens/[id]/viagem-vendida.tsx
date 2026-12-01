@@ -28,12 +28,13 @@ import {
   registrarComissao,
 } from "@/server/actions/financeiro-viagem";
 import { baixarRepasse, definirFornecedorCartao, desfazerRepasse } from "@/server/actions/financeiro";
-import type { ComissaoVendida, ContaVendida, PagamentoVendido, ParcelaVendida, ViagemVendida } from "@/server/queries/vendas";
+import type { ComissaoVendida, ContaVendida, MargensVendida, PagamentoVendido, ParcelaVendida, ViagemVendida } from "@/server/queries/vendas";
 import type { FichaPrecificacao } from "@/server/queries/viagens";
 import { dataBr, dataCurta, formatarMoeda, pct1, reaisParaCampo } from "../formatos";
 import { useAcao } from "./acao";
 import { FormCorrigirDados } from "../../financeiro/faturas/acoes";
 import { Vendas } from "./vendas";
+import { VencimentosDasParcelas } from "./vencimentos";
 import { Versoes } from "./versoes";
 
 type Aba = "entradas" | "saidas" | "conciliacao" | "precificacao";
@@ -339,19 +340,7 @@ function FormConferencia({ v }: { v: ViagemVendida }) {
         }));
       }}>
         {venda.observacao && <p className="whitespace-pre-wrap border-l-2 border-ouro pl-3"><b>Observação do comercial</b><br />{venda.observacao}</p>}
-        {v.parcelas.map((p) => (
-          <div key={p.id} className={`grid gap-2 border-b border-linha pb-3 sm:grid-cols-2 sm:items-center ${p.status === "a_receber" ? "" : "text-cinza"}`}>
-            <p>Parcela {p.numero}/{p.totalParcelas} · {formatarReais(p.valor)} · {p.rotuloMeio}</p>
-            {p.status === "a_receber" ? (
-              <Campo label={`Vencimento da parcela ${p.numero}`}>
-                <input className={`${inputCls} ${marca(acao, "parcelas")}`} type="date" required min={venda.aceiteEm} value={datas[p.id] ?? p.vencimento}
-                  onChange={(e) => setDatas({ ...datas, [p.id]: e.target.value })} />
-              </Campo>
-            ) : p.status === "recebida" ? (
-              <p>Recebida em {dataBr(p.recebidaEm ?? p.vencimento)}: o vencimento na fatura passa a ser essa data</p>
-            ) : <p>{dataBr(p.vencimento)} · Cancelada</p>}
-          </div>
-        ))}
+        <VencimentosDasParcelas parcelas={v.parcelas} aceiteEm={venda.aceiteEm} datas={datas} aoMudar={setDatas} marcaErro={marca(acao, "parcelas")} />
         <div className="grid gap-4 sm:grid-cols-2">
           <Campo label="Fatura em nome de"><input className={`${inputCls} ${marca(acao, "faturaNome")}`} required maxLength={200} value={nome} onChange={(e) => setNome(e.target.value)} /></Campo>
           <Campo label="CPF ou CNPJ da fatura"><input className={`${inputCls} ${marca(acao, "faturaDocumento")}`} required inputMode="numeric" value={documento} onChange={(e) => setDocumento(e.target.value)} /></Campo>
@@ -1052,8 +1041,35 @@ function realizadoDaConta(c: ContaVendida): bigint {
   return c.pagamentos.length === 0 ? c.previstoBrl : c.pagamentos.reduce((t, p) => t + (p.status === "pago" ? (p.valorBrlPago ?? 0n) : p.valorBrlPrevisto), 0n);
 }
 
-/** Linhas da ponte: a primeira é a margem planejada e a última a real; as do meio levam o sinal. */
-function Ponte({ linhas }: { linhas: LinhaPonte[] }) {
+/**
+ * Negociações depois da venda acima da ponte, fora da soma conferida (spec §6.8): a margem planejada na venda e a
+ * diferença de cada negociação aplicada (entre as margens planejadas), separadas da ponte por um fio. Nada sem
+ * negociação aplicada.
+ */
+function NegociacoesAcimaDaPonte({ negociacoes }: { negociacoes: MargensVendida["negociacoes"] }) {
+  if (negociacoes.length < 2) return null;
+  const [inicial, ...aplicadas] = negociacoes;
+  return (
+    <ol className="mb-3 max-w-[640px] border-b-2 border-linha pb-2">
+      <li className="flex items-baseline justify-between gap-4 border-b border-linha/70 py-2 text-[14px] text-texto">
+        <span>Margem planejada na venda (V{inicial.numero})</span>
+        <span className="num whitespace-nowrap">{formatarReais(BigInt(inicial.final))} ({pct1(inicial.finalPct)})</span>
+      </li>
+      {aplicadas.map((n, i) => (
+        <li key={n.numero} className="flex items-baseline justify-between gap-4 border-b border-linha/70 py-2 text-[14px] last:border-0">
+          <span className="text-texto">Negociação V{n.numero}</span>
+          <span className="num whitespace-nowrap font-semibold text-texto">{comSinal(BigInt(n.final) - BigInt(negociacoes[i].final))}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/**
+ * Linhas da ponte: a primeira é a margem planejada e a última a real; as do meio levam o sinal. `vigente`: número da
+ * versão aplicada por último numa negociação (a ponte começa nela, "Margem planejada (V3)").
+ */
+function Ponte({ linhas, vigente = null }: { linhas: LinhaPonte[]; vigente?: number | null }) {
   return (
     <ol className="max-w-[640px]">
       {linhas.map((l, i) => {
@@ -1063,7 +1079,7 @@ function Ponte({ linhas }: { linhas: LinhaPonte[] }) {
             key={i}
             className={`flex items-baseline justify-between gap-4 py-2 text-[14px] ${ponta ? `font-bold text-verde ${i === 0 ? "border-b border-linha" : "border-t-2 border-verde"}` : "border-b border-linha/70"}`}
           >
-            <span className={ponta ? "" : "text-texto"}>{l.rotulo}</span>
+            <span className={ponta ? "" : "text-texto"}>{i === 0 && vigente !== null ? `${l.rotulo} (V${vigente})` : l.rotulo}</span>
             <span className={`num whitespace-nowrap ${ponta ? "" : l.valor < 0n ? "font-semibold text-texto" : "text-cinza"}`}>{ponta ? formatarReais(l.valor) : comSinal(l.valor)}</span>
           </li>
         );
@@ -1103,10 +1119,11 @@ function Conciliacao({ v, agir, abrir, margemAlteradaPorReembolso }: { v: Viagem
             {margemAlteradaPorReembolso && <AvisoMargemAlterada className="mt-2 inline-block" />}
             <div className="mt-4">
               <Eyebrow className="mb-2">Ponte da margem</Eyebrow>
+              <NegociacoesAcimaDaPonte negociacoes={est.negociacoes} />
               {"erro" in est.ponte ? (
                 <p className="text-[14px] text-texto">{msgErroCalculo}</p>
               ) : (
-                <Ponte linhas={est.ponte} />
+                <Ponte linhas={est.ponte} vigente={est.negociacoes.length > 1 ? est.negociacoes[est.negociacoes.length - 1].numero : null} />
               )}
             </div>
           </div>

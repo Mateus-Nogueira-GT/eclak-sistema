@@ -43,6 +43,7 @@ const areas: { titulo: string; itens: Item[] }[] = [
       { href: "/financeiro/caixa", label: "Fluxo de caixa" },
       { href: "/financeiro/relatorios", label: "Relatórios" },
       { href: "/financeiro/faturas", label: "Faturas" },
+      { href: "/financeiro/negociacoes", label: "Negociações" },
       { href: "/financeiro/notas-fiscais", label: "Notas fiscais" },
       { href: "/financeiro/categorias", label: "Categorias" },
       { href: "/financeiro/contas-bancarias", label: "Contas bancárias" },
