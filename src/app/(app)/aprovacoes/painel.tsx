@@ -319,7 +319,7 @@ export function Painel({ pedido: p, nomes }: { pedido: Pedido; nomes: Record<str
               <dd className="num font-bold text-texto">{formatarReais(m.final)}</dd>
             </div>
           </dl>
-          <p className="num mt-1 text-[13px] text-cinza">Antes do rateio, esta viagem paga {m.diasCobertos.replace(".", ",")} dias de custo fixo da ECLAK.</p>
+          <p className="mt-1 text-[13px] text-cinza tabular-nums">Antes do rateio, esta viagem paga {m.diasCobertos.replace(".", ",")} dias de custo fixo da ECLAK.</p>
         </div>
       </section>
 

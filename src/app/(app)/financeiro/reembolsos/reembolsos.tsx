@@ -638,7 +638,7 @@ export function ReembolsosDaViagem({ viagemId, casos }: { viagemId: string; caso
               <li key={c.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3">
                 <div className="min-w-0">
                   <p className="text-[14px] font-semibold text-texto">{c.servico}</p>
-                  <p className="num text-[12.5px] text-cinza">
+                  <p className="text-[12.5px] text-cinza tabular-nums">
                     {dataBr(c.ocorridoEm)} · cobrar {reais(c.ladoFornecedor.valor)} · devolver {reais(c.ladoCliente.valor)} ({c.rotuloForma})
                   </p>
                 </div>

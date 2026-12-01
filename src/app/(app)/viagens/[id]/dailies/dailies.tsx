@@ -100,7 +100,7 @@ export function Dailies({
   if (!dia) return <p className="text-[14px] text-cinza">O roteiro não tem dias.</p>;
 
   return (
-    <div className="grid grid-cols-[300px_minmax(0,1fr)] items-start gap-6">
+    <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
       <Card className="overflow-hidden">
         <p className="border-b border-linha px-4 py-3 text-[11px] font-bold uppercase tracking-[0.06em] text-cinza">Dias do roteiro</p>
         <ul className="max-h-[calc(100vh-260px)] overflow-y-auto">
@@ -323,7 +323,7 @@ function PainelDia({
 
       {aba === "cliente" ? (
         temTexto ? (
-          <div className="mt-5 grid grid-cols-[minmax(0,1fr)_340px] gap-6">
+          <div className="mt-5 grid grid-cols-1 gap-6 md:grid-cols-[minmax(0,1fr)_340px]">
             <div>
               <label htmlFor={`texto-${dia.data}`} className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.06em] text-cinza">
                 Mensagem ao cliente
@@ -432,7 +432,7 @@ function PainelDia({
               </table>
             )}
           </div>
-          <div className="grid grid-cols-[280px_minmax(0,1fr)] gap-5">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-[280px_minmax(0,1fr)]">
             <label className="block">
               <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.06em] text-cinza">Plantão do dia</span>
               <select value={plantao} onChange={(e) => setPlantao(e.target.value)} className={cx(inputCls, "cursor-pointer")}>
