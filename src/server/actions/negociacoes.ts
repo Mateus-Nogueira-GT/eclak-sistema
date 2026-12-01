@@ -1,6 +1,6 @@
 "use server";
 
-import { and, asc, eq, inArray, lte } from "drizzle-orm";
+import { asc, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { PERFIS_FINANCEIRO, PERFIS_VENDA } from "@/domain/perfis";
@@ -28,7 +28,7 @@ import { db, type Transacao } from "@/server/db/client";
 import { negociacoes, parcelasReceber, vendas, versoesPrecificacao, type NegociacaoLinha, type viagens } from "@/server/db/schema";
 import { auditarAlteracao } from "@/server/financeiro/baixas-viagem";
 import { travarViagem } from "@/server/trava-viagem";
-import { desistirNegociacaoNa, negociacaoEmAndamentoNa, filtroNegociacoesAConferir } from "@/server/vendas/negociacao";
+import { desistirNegociacaoNa, negociacaoEmAndamentoNa, filtroLoteDaConferencia } from "@/server/vendas/negociacao";
 import { conferirPassageiros } from "@/server/viagens/criar";
 import { versaoVigenteNa } from "@/server/viagens/versoes";
 
@@ -235,7 +235,7 @@ export async function conferirNegociacao(versaoId: string, dados: ConferenciaEnt
         const marcadas = await tx
           .select({ id: versoesPrecificacao.id })
           .from(versoesPrecificacao)
-          .where(and(eq(versoesPrecificacao.viagemId, v.id), lte(versoesPrecificacao.numero, ver.numero), filtroNegociacoesAConferir()));
+          .where(filtroLoteDaConferencia(v.id, ver.numero));
         const ids = marcadas.map((m) => m.id);
         await tx.update(versoesPrecificacao).set({ conferidaPor: usuario.id, conferidaEm: agora }).where(inArray(versoesPrecificacao.id, ids));
         if (nota.data !== null) await tx.update(versoesPrecificacao).set({ notaConferencia: nota.data }).where(eq(versoesPrecificacao.id, ver.id));

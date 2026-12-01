@@ -1141,7 +1141,7 @@ describe("leituras: comparação, versões, lista a conferir e prévia (Task 17)
     const det = await enviarRetirando(f, async () => {
       expect(await comSessao(f.u.id, () => removerItem(f.hotel.itemId!))).toEqual({ ok: true });
     });
-    expect(det.aplicacao!.contasRetiradas).toEqual([{ fornecedor: "Palazzo Hotels", pago: "0", noCartao: true, noCartaoValor: noCartao.toString(), pagoNoBanco: "0" }]);
+    expect(det.aplicacao!.contasRetiradas).toEqual([{ fornecedor: "Palazzo Hotels", pago: "0", noCartao: true, noCartaoValor: noCartao.toString(), pagoNoBanco: "0", contaId: f.hotel.id }]);
     expect(det.pendencias.filter((p) => p.tipo === "estorno_cartao" || p.tipo === "reembolso")).toEqual([
       {
         tipo: "estorno_cartao",
@@ -1198,6 +1198,91 @@ describe("leituras: comparação, versões, lista a conferir e prévia (Task 17)
       novas.map((p) => ({ tipo: "vencimento_provisorio", numero: p.numero, vencimento: p.vencimento, texto: `Parcela ${p.numero}: vencimento provisório` })),
     );
   }, 90_000);
+
+  it("I1: V2 retira o passeio pago e ninguém confere; V3 só desconto → a linha da V3 traz o reembolso da V2 (V2), o contador bate; conferir marca as duas e nada muda", async () => {
+    const f = await vendidaComMargem("0.000");
+    const cb = await contaBancaria(f.fin.id);
+    expect(await comSessao(f.fin.id, () => baixarPagamento(f.pagPasseio.id, { pagoEm: "2026-11-21", valorOriginalPago: "500,00", contaBancariaId: cb }))).toEqual({ ok: true });
+    const d2 = await enviarRetirando(f, async () => {
+      expect(await comSessao(f.u.id, () => removerItem(f.passeio.itemId!))).toEqual({ ok: true });
+    });
+    const v2 = d2.linha.versaoId;
+    expect(d2.pendencias.filter((p) => p.tipo === "reembolso")).toHaveLength(1);
+    // V3: só desconto.
+    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
+    const total = (await lerVenda(f.vendaId)).total;
+    const r3 = await comSessao(f.u.id, () => enviarParaAprovacao(f.viagemId, { forma: BOLETO2, alteracao: "x", valorNegociado: formatarReais(total - 5000n) }));
+    expect(r3).toMatchObject({ ok: true, numero: 3, situacao: "aprovada" });
+    const v3 = (r3 as { id: string }).id;
+
+    const lista = await comSessao(f.fin.id, () => negociacoesAConferir("a_conferir"));
+    expect(lista.map((l) => l.versaoId)).toEqual([v3]);
+    const det = (await comSessao(f.fin.id, () => detalheDaConferencia(v3)))!;
+    expect(det.pendencias.filter((p) => p.tipo === "reembolso")).toEqual([
+      {
+        tipo: "reembolso",
+        versao: 2,
+        fornecedor: "Roma Tours",
+        valor: "50000",
+        contaId: f.passeio.id,
+        href: `/financeiro/reembolsos?nova=1&viagem=${f.viagemId}&conta=${f.passeio.id}`,
+        texto: `V2 · Roma Tours: ${formatarReais(50000n)} já pagos a item retirado. Registrar reembolso`,
+      },
+    ]);
+    // Fatura desatualizada (estado da venda): no máximo uma, nunca uma por versão.
+    expect(det.pendencias.filter((p) => p.tipo === "fatura_desatualizada").length).toBeLessThanOrEqual(1);
+    expect(lista[0].pendencias).toBe(det.pendencias.length);
+    expect(det.linha.pendencias).toBe(det.pendencias.length);
+
+    expect(await comSessao(f.fin.id, () => conferirNegociacao(v3, {}))).toEqual({ ok: true });
+    const vs = await versoesDa(f.viagemId);
+    expect(vs.find((v) => v.id === v2)).toMatchObject({ conferidaPor: f.fin.id });
+    expect(vs.find((v) => v.id === v3)).toMatchObject({ conferidaPor: f.fin.id });
+    // Depois da conferência, o detalhe e a aba "Conferidas" mostram o mesmo lote (o mesmo carimbo).
+    const depois = (await comSessao(f.fin.id, () => detalheDaConferencia(v3)))!;
+    expect(depois.pendencias).toEqual(det.pendencias);
+    const conferidas = await comSessao(f.fin.id, () => negociacoesAConferir("conferidas"));
+    expect(conferidas.map((l) => [l.versaoId, l.pendencias])).toEqual([[v3, det.pendencias.length]]);
+  }, 120_000);
+
+  it("M3: duas contas retiradas do mesmo fornecedor → dois reembolsos com a conta certa em cada link; resumo antigo sem contaId cai no nome", async () => {
+    const f = await vendidaComMargem("0.000");
+    const cb = await contaBancaria(f.fin.id);
+    // V2 acrescenta um segundo passeio da Roma Tours.
+    let vaticano = "";
+    await enviarRetirando(f, async () => {
+      vaticano = await item(f.u.id, f.viagemId, { servico: "Vaticano", cidade: "Roma" });
+      await cotacao(f.u.id, vaticano, { valor: "300,00", fornecedorId: f.fornecedores.roma });
+    });
+    const contas = await db.select().from(contasPagar).where(and(eq(contasPagar.viagemId, f.viagemId), eq(contasPagar.fornecedorId, f.fornecedores.roma)));
+    const nova = contas.find((c) => c.id !== f.passeio.id)!;
+    expect(nova).toBeDefined();
+    const [pagNova] = await db.select().from(pagamentosFornecedor).where(eq(pagamentosFornecedor.contaId, nova.id));
+    expect(await comSessao(f.fin.id, () => baixarPagamento(f.pagPasseio.id, { pagoEm: "2026-11-21", valorOriginalPago: "500,00", contaBancariaId: cb }))).toEqual({ ok: true });
+    expect(await comSessao(f.fin.id, () => baixarPagamento(pagNova.id, { pagoEm: "2026-11-21", valorOriginalPago: "300,00", contaBancariaId: cb }))).toEqual({ ok: true });
+    // V3 retira os dois.
+    const det = await enviarRetirando(f, async () => {
+      expect(await comSessao(f.u.id, () => removerItem(f.passeio.itemId!))).toEqual({ ok: true });
+      expect(await comSessao(f.u.id, () => removerItem(vaticano))).toEqual({ ok: true });
+    });
+    const reembolsos = det.pendencias.flatMap((p) => (p.tipo === "reembolso" ? [p] : []));
+    expect(reembolsos.map((p) => [p.fornecedor, p.valor, p.contaId, p.href]).sort()).toEqual(
+      [
+        ["Roma Tours", "50000", f.passeio.id, `/financeiro/reembolsos?nova=1&viagem=${f.viagemId}&conta=${f.passeio.id}`],
+        ["Roma Tours", "30000", nova.id, `/financeiro/reembolsos?nova=1&viagem=${f.viagemId}&conta=${nova.id}`],
+      ].sort(),
+    );
+    // Resumo gravado antes do contaId: o link ainda aponta para uma conta retirada do fornecedor (pelo nome).
+    const ver = (await versoesDa(f.viagemId)).find((v) => v.id === det.linha.versaoId)!;
+    const ap = ver.aplicacao as { contasRetiradas: Record<string, unknown>[] };
+    const antigo = { ...ap, contasRetiradas: ap.contasRetiradas.map((c) => Object.fromEntries(Object.entries(c).filter(([k]) => k !== "contaId"))) };
+    await db.update(versoesPrecificacao).set({ aplicacao: antigo }).where(eq(versoesPrecificacao.id, ver.id));
+    const legado = (await comSessao(f.fin.id, () => detalheDaConferencia(ver.id)))!;
+    for (const p of legado.pendencias.flatMap((x) => (x.tipo === "reembolso" ? [x] : []))) {
+      expect([f.passeio.id, nova.id]).toContain(p.contaId);
+      expect(p.href).toBe(`/financeiro/reembolsos?nova=1&viagem=${f.viagemId}&conta=${p.contaId}`);
+    }
+  }, 150_000);
 
   it("prévia: consultor e operacional recusados; pedido ao Diretor com o efeito na venda, a Margem mínima e a R4 detalhada; nada gravado", async () => {
     const f = await vendidaComMargem("99.000");

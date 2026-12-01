@@ -22,6 +22,7 @@ import {
   usuarios,
   vendas,
   versoesPrecificacao,
+  viagemPassageiros,
   viagens,
 } from "@/server/db/schema";
 import { regrasDaVersao } from "@/server/queries/regras";
@@ -29,7 +30,7 @@ import { valoresAoClienteDaVersao } from "@/server/queries/viagens";
 import { travarViagem } from "@/server/trava-viagem";
 import { previaDaAplicacaoNa, previaDaVersaoGravada, previaEmTexto, type PreviaNegociacao } from "@/server/vendas/aplicar-versao";
 import { montarVersaoNa } from "@/server/vendas/montar-versao";
-import { filtroNegociacoesAConferir } from "@/server/vendas/negociacao";
+import { filtroLoteDaConferencia, filtroNegociacoesAConferir } from "@/server/vendas/negociacao";
 import { versaoVigenteNa } from "@/server/viagens/versoes";
 
 // Leituras da negociação (etapa 4, spec §6.9, §7.2–7.4): comparação de versões (todos os perfis; a camada estratégica
@@ -176,7 +177,7 @@ export async function comparacaoPadrao(viagemId: string): Promise<{ de: number; 
 // ---------------------------------------------------------------------------
 
 /** Pendências mostradas na conferência (§6.9), sem bloquear. Dinheiro em centavos (texto). `texto`: a frase pronta. */
-export type PendenciaConferencia =
+export type PendenciaConferencia = (
   | { tipo: "reembolso"; fornecedor: string; valor: string; contaId: string | null; href: string; texto: string }
   | { tipo: "pago_acima"; fornecedor: string; valor: string; texto: string }
   | { tipo: "estorno_cartao"; fornecedor: string; valor: string; texto: string }
@@ -184,7 +185,11 @@ export type PendenciaConferencia =
   | { tipo: "passageiro_sem_documento"; nome: string; href: string; texto: string }
   | { tipo: "dailies_nomes_antigos"; quantidade: number; texto: string }
   | { tipo: "fatura_desatualizada"; texto: string }
-  | { tipo: "taxa_nao_cobrada"; valor: string; texto: string };
+  | { tipo: "taxa_nao_cobrada"; valor: string; texto: string }
+) & {
+  /** O número da versão anterior do lote de onde a pendência vem (ausente quando vem da versão da linha). */
+  versao?: number;
+};
 
 export type LinhaConferencia = {
   versaoId: string;
@@ -260,24 +265,72 @@ const anteriorDe = (aprovadas: VersaoLinha[], ver: VersaoLinha) => aprovadas.fin
 
 const precoAoCliente = async (ver: VersaoLinha) => (await valoresAoClienteDaVersao(ver, () => regrasDaVersao(ver.regrasVersaoId))).precoCliente;
 
-/** Pendências da conferência (§6.9) a partir do resumo da aplicação gravado na versão. */
-async function pendenciasDe(ver: VersaoLinha, v: typeof viagens.$inferSelect): Promise<PendenciaConferencia[]> {
-  const ap = ver.aplicacao as ResumoAplicacao | null;
-  if (!ap || ver.vendaId === null) return [];
-  const out: PendenciaConferencia[] = [];
+/**
+ * O lote da conferência da versão (§6.9), em número crescente: a conferir, o mesmo predicado da ação
+ * (`filtroLoteDaConferencia`: esta e as negociações anteriores da viagem ainda a conferir); conferida por alguém, as
+ * do mesmo carimbo (a mesma viagem, `numero <=`, o mesmo `conferida_em`). Assim lista, detalhe e aba "Conferidas"
+ * mostram as mesmas pendências antes e depois do clique. Marcada pela migração (sem quem conferiu): só a versão.
+ */
+async function loteDa(ver: VersaoLinha): Promise<VersaoLinha[]> {
+  if (ver.conferidaEm !== null && ver.conferidaPor === null) return [ver];
+  const filtro =
+    ver.conferidaEm === null
+      ? filtroLoteDaConferencia(ver.viagemId, ver.numero)
+      : and(
+          eq(versoesPrecificacao.viagemId, ver.viagemId),
+          lte(versoesPrecificacao.numero, ver.numero),
+          eq(versoesPrecificacao.tipo, "negociacao_cliente"),
+          eq(versoesPrecificacao.conferidaEm, ver.conferidaEm),
+        );
+  const lote = await db.select().from(versoesPrecificacao).where(filtro).orderBy(asc(versoesPrecificacao.numero));
+  return lote.some((x) => x.id === ver.id) ? lote : [...lote, ver];
+}
 
-  // Contas retiradas nesta versão (para o link do reembolso com a conta pré-escolhida).
-  // Resumos gravados antes de `noCartaoValor`/`pagoNoBanco`: todo o pago fica no cartão (com linha no cartão) ou no banco.
-  const partes = ap.contasRetiradas.map((c) => ({
-    fornecedor: c.fornecedor,
-    noCartao: BigInt(c.noCartaoValor ?? (c.noCartao ? c.pago : "0")),
-    noBanco: BigInt(c.pagoNoBanco ?? (c.noCartao ? "0" : c.pago)),
-  }));
-  const retiradas = partes.some((c) => c.noBanco > 0n)
+/**
+ * Pendências da conferência (§6.9) do lote, a partir dos resumos da aplicação gravados nas versões. `linha` é a versão
+ * da linha (a mais recente do lote); a pendência que vem de outra versão leva `versao` e o texto começa com "V{n} · ".
+ * Por tipo (Rulings do I1):
+ * - reembolso e estorno no cartão: de todas as versões (cada retirada é um dinheiro distinto);
+ * - pago acima: o da linha como gravado; o das anteriores só se a conta ainda guarda o excesso do piso
+ *   (`excesso_pago_brl` > 0), com o valor de hoje e uma vez por conta (resumo antigo sem `contaId`: como gravado, uma
+ *   vez por fornecedor);
+ * - vencimento provisório: o da linha como gravado; o das anteriores só se a parcela com o número ainda está em aberto,
+ *   com o vencimento de hoje, uma vez por número;
+ * - passageiro sem documento: os que entraram em qualquer versão, uma vez por pessoa, que ainda viajam e seguem sem
+ *   documento hoje;
+ * - dailies: uma só, com o limite na aplicação mais recente do lote que mudou os passageiros;
+ * - fatura desatualizada: uma só, se alguma versão encontrou a fatura emitida;
+ * - taxa não cobrada: só a da linha (cada aplicação recalcula a taxa contra todas as parcelas).
+ */
+async function pendenciasDoLote(lote: VersaoLinha[], linha: VersaoLinha, v: typeof viagens.$inferSelect): Promise<PendenciaConferencia[]> {
+  const versoes = lote
+    .filter((x) => x.vendaId !== null && x.aplicacao !== null)
+    .map((x) => ({ ver: x, ap: x.aplicacao as ResumoAplicacao }))
+    .sort((a, b) => a.ver.numero - b.ver.numero);
+  if (linha.vendaId === null || versoes.length === 0) return [];
+  const daLinha = versoes.find((x) => x.ver.id === linha.id)?.ap ?? null;
+  const recentes = [...versoes].reverse();
+  const out: PendenciaConferencia[] = [];
+  const de = (n: number, texto: string): { versao?: number; texto: string } => (n === linha.numero ? { texto } : { versao: n, texto: `V${n} · ${texto}` });
+
+  // Contas retiradas (para o link do reembolso com a conta pré-escolhida). Resumos gravados antes de
+  // `noCartaoValor`/`pagoNoBanco`: todo o pago fica no cartão (com linha no cartão) ou no banco.
+  const partes = versoes.flatMap(({ ver, ap }) =>
+    ap.contasRetiradas.map((c) => ({
+      versaoId: ver.id,
+      numero: ver.numero,
+      fornecedor: c.fornecedor,
+      contaId: c.contaId ?? null,
+      noCartao: BigInt(c.noCartaoValor ?? (c.noCartao ? c.pago : "0")),
+      noBanco: BigInt(c.pagoNoBanco ?? (c.noCartao ? "0" : c.pago)),
+    })),
+  );
+  const semId = partes.filter((c) => c.noBanco > 0n && c.contaId === null);
+  const retiradas = semId.length
     ? await db
-        .select({ id: contasPagar.id, descricao: contasPagar.descricao, fornecedorId: contasPagar.fornecedorId })
+        .select({ id: contasPagar.id, descricao: contasPagar.descricao, fornecedorId: contasPagar.fornecedorId, versaoId: contasPagar.retiradaVersaoId })
         .from(contasPagar)
-        .where(eq(contasPagar.retiradaVersaoId, ver.id))
+        .where(inArray(contasPagar.retiradaVersaoId, [...new Set(semId.map((c) => c.versaoId))]))
     : [];
   const nomes = new Map(
     retiradas.some((r) => r.fornecedorId)
@@ -289,54 +342,116 @@ async function pendenciasDe(ver: VersaoLinha, v: typeof viagens.$inferSelect): P
         ).map((f) => [f.id, f.nome])
       : [],
   );
-  const contaDe = (rotulo: string) => retiradas.find((r) => (r.fornecedorId ? nomes.get(r.fornecedorId) : r.descricao) === rotulo)?.id ?? null;
+  // Sem o `contaId` gravado (resumo antigo): a primeira conta retirada pela versão com o mesmo rótulo.
+  const contaDe = (c: (typeof partes)[number]) =>
+    c.contaId ?? retiradas.find((r) => r.versaoId === c.versaoId && (r.fornecedorId ? nomes.get(r.fornecedorId) : r.descricao) === c.fornecedor)?.id ?? null;
 
   // Uma conta retirada pode ter as duas: o pago no banco pede reembolso; a linha no cartão (paga ou não), o estorno.
   for (const c of partes) {
     if (c.noBanco > 0n) {
-      const contaId = contaDe(c.fornecedor);
+      const contaId = contaDe(c);
       const href = `/financeiro/reembolsos?nova=1&viagem=${v.id}${contaId ? `&conta=${contaId}` : ""}`;
-      out.push({ tipo: "reembolso", fornecedor: c.fornecedor, valor: c.noBanco.toString(), contaId, href, texto: `${c.fornecedor}: ${formatarReais(c.noBanco)} já pagos a item retirado. Registrar reembolso` });
+      out.push({ tipo: "reembolso", fornecedor: c.fornecedor, valor: c.noBanco.toString(), contaId, href, ...de(c.numero, `${c.fornecedor}: ${formatarReais(c.noBanco)} já pagos a item retirado. Registrar reembolso`) });
     }
     if (c.noCartao > 0n) {
-      out.push({ tipo: "estorno_cartao", fornecedor: c.fornecedor, valor: c.noCartao.toString(), texto: `${c.fornecedor}: linha no cartão de item retirado (${formatarReais(c.noCartao)}): peça o estorno` });
+      out.push({ tipo: "estorno_cartao", fornecedor: c.fornecedor, valor: c.noCartao.toString(), ...de(c.numero, `${c.fornecedor}: linha no cartão de item retirado (${formatarReais(c.noCartao)}): peça o estorno`) });
     }
   }
-  for (const p of ap.pagoAcima) {
-    out.push({ tipo: "pago_acima", fornecedor: p.fornecedor, valor: p.valor, texto: `${p.fornecedor}: pago ${formatarReais(BigInt(p.valor))} acima do novo valor` });
+
+  // Pago acima: o da linha como gravado; o das anteriores pelo excesso do piso de hoje.
+  const pagoAcima = (fornecedor: string, valor: bigint, n: number) =>
+    out.push({ tipo: "pago_acima", fornecedor, valor: valor.toString(), ...de(n, `${fornecedor}: pago ${formatarReais(valor)} acima do novo valor`) });
+  const vistasContas = new Set<string>();
+  const vistosRotulos = new Set<string>();
+  const anterioresAcima = recentes.filter((x) => x.ver.id !== linha.id).flatMap((x) => x.ap.pagoAcima.map((p) => ({ ...p, numero: x.ver.numero })));
+  const ids = [...new Set(anterioresAcima.map((p) => p.contaId).filter((x): x is string => !!x))];
+  const excesso = new Map(
+    ids.length ? (await db.select({ id: contasPagar.id, excesso: contasPagar.excessoPagoBrl }).from(contasPagar).where(inArray(contasPagar.id, ids))).map((c) => [c.id, c.excesso]) : [],
+  );
+  for (const p of daLinha?.pagoAcima ?? []) {
+    pagoAcima(p.fornecedor, BigInt(p.valor), linha.numero);
+    if (p.contaId) vistasContas.add(p.contaId);
+    vistosRotulos.add(p.fornecedor);
   }
-  for (const p of ap.parcelasDepois.filter((x) => x.id === null)) {
-    out.push({ tipo: "vencimento_provisorio", numero: p.numero, vencimento: p.vencimento, texto: `Parcela ${p.numero}: vencimento provisório` });
+  for (const p of anterioresAcima) {
+    if (p.contaId) {
+      const atual = excesso.get(p.contaId) ?? 0n;
+      if (vistasContas.has(p.contaId) || atual <= 0n) continue;
+      vistasContas.add(p.contaId);
+      pagoAcima(p.fornecedor, atual, p.numero);
+    } else if (!vistosRotulos.has(p.fornecedor)) {
+      vistosRotulos.add(p.fornecedor);
+      pagoAcima(p.fornecedor, BigInt(p.valor), p.numero);
+    }
   }
-  if (ap.passageirosEntram.length > 0) {
+
+  // Vencimento provisório: o da linha como gravado; o das anteriores se a parcela ainda está em aberto.
+  const provisorio = (numero: number, vencimento: string, n: number) =>
+    out.push({ tipo: "vencimento_provisorio", numero, vencimento, ...de(n, `Parcela ${numero}: vencimento provisório`) });
+  const numeros = new Set<number>();
+  for (const p of (daLinha?.parcelasDepois ?? []).filter((x) => x.id === null)) {
+    numeros.add(p.numero);
+    provisorio(p.numero, p.vencimento, linha.numero);
+  }
+  const anterioresProvisorias = recentes.filter((x) => x.ver.id !== linha.id).flatMap((x) => x.ap.parcelasDepois.filter((p) => p.id === null).map((p) => ({ numero: p.numero, n: x.ver.numero })));
+  if (anterioresProvisorias.length > 0) {
+    const abertas = new Map(
+      (
+        await db
+          .select({ numero: parcelasReceber.numero, vencimento: parcelasReceber.vencimento })
+          .from(parcelasReceber)
+          .where(and(eq(parcelasReceber.vendaId, linha.vendaId), eq(parcelasReceber.status, "a_receber")))
+      ).map((p) => [p.numero, p.vencimento]),
+    );
+    for (const p of anterioresProvisorias) {
+      const vencimento = abertas.get(p.numero);
+      if (vencimento === undefined || numeros.has(p.numero)) continue;
+      numeros.add(p.numero);
+      provisorio(p.numero, vencimento, p.n);
+    }
+  }
+
+  // Passageiros que entraram em qualquer versão do lote (a mais recente que os pôs), que ainda viajam, sem documento hoje.
+  const entrou = new Map<string, number>();
+  for (const { ver, ap } of recentes) for (const id of ap.passageirosEntram) if (!entrou.has(id)) entrou.set(id, ver.numero);
+  if (entrou.size > 0) {
     // A mesma regra da fatura (M2): passaporte e validade de quem viaja.
     const novos = await db
-      .select({ nome: pessoas.nome, passaporte: pessoas.passaporte, validade: pessoas.validadePassaporte })
+      .select({ id: pessoas.id, nome: pessoas.nome, passaporte: pessoas.passaporte, validade: pessoas.validadePassaporte })
       .from(pessoas)
-      .where(inArray(pessoas.id, ap.passageirosEntram))
+      .innerJoin(viagemPassageiros, and(eq(viagemPassageiros.pessoaId, pessoas.id), eq(viagemPassageiros.viagemId, v.id)))
+      .where(inArray(pessoas.id, [...entrou.keys()]))
       .orderBy(asc(pessoas.ordem), asc(pessoas.nome));
     for (const p of novos.filter((x) => !x.passaporte || !x.validade)) {
-      out.push({ tipo: "passageiro_sem_documento", nome: p.nome, href: `/clientes/${v.clienteId}`, texto: `${p.nome}: falta o documento (a fatura espera)` });
+      out.push({ tipo: "passageiro_sem_documento", nome: p.nome, href: `/clientes/${v.clienteId}`, ...de(entrou.get(p.id)!, `${p.nome}: falta o documento (a fatura espera)`) });
     }
   }
-  if ((ap.passageirosEntram.length > 0 || ap.passageirosSaem.length > 0) && ver.aplicadaEm) {
+
+  // Dailies: o limite é a aplicação mais recente do lote que mudou os passageiros.
+  const mudou = recentes.find(({ ver, ap }) => (ap.passageirosEntram.length > 0 || ap.passageirosSaem.length > 0) && ver.aplicadaEm);
+  if (mudou) {
     const [r] = await db.select({ id: roteiros.id }).from(roteiros).where(eq(roteiros.viagemId, v.id));
     if (r) {
       const gerados = await db
         .select({ id: dailies.id })
         .from(dailies)
-        .where(and(eq(dailies.roteiroId, r.id), isNotNull(dailies.geradoEm), lte(dailies.geradoEm, ver.aplicadaEm)));
+        .where(and(eq(dailies.roteiroId, r.id), isNotNull(dailies.geradoEm), lte(dailies.geradoEm, mudou.ver.aplicadaEm!)));
       if (gerados.length > 0) {
-        out.push({ tipo: "dailies_nomes_antigos", quantidade: gerados.length, texto: `${gerados.length} ${gerados.length === 1 ? "daily já gerado" : "dailies já gerados"} com os nomes antigos` });
+        out.push({ tipo: "dailies_nomes_antigos", quantidade: gerados.length, ...de(mudou.ver.numero, `${gerados.length} ${gerados.length === 1 ? "daily já gerado" : "dailies já gerados"} com os nomes antigos`) });
       }
     }
   }
-  if (ap.faturaEmitida) out.push({ tipo: "fatura_desatualizada", texto: "Fatura emitida desatualizada: Reemitir" });
-  if (BigInt(ap.taxaNaoCobrada) > 0n) {
-    out.push({ tipo: "taxa_nao_cobrada", valor: ap.taxaNaoCobrada, texto: `Taxa de ${formatarReais(BigInt(ap.taxaNaoCobrada))} que nenhuma parcela leva` });
+
+  const fatura = recentes.find(({ ap }) => ap.faturaEmitida);
+  if (fatura) out.push({ tipo: "fatura_desatualizada", ...de(fatura.ver.numero, "Fatura emitida desatualizada: Reemitir") });
+  if (daLinha && BigInt(daLinha.taxaNaoCobrada) > 0n) {
+    out.push({ tipo: "taxa_nao_cobrada", valor: daLinha.taxaNaoCobrada, ...de(linha.numero, `Taxa de ${formatarReais(BigInt(daLinha.taxaNaoCobrada))} que nenhuma parcela leva`) });
   }
   return out;
 }
+
+/** As pendências da linha: as do lote que a conferência carimba (o mesmo número na lista e no detalhe). */
+const pendenciasDaLinha = async (ver: VersaoLinha, v: typeof viagens.$inferSelect) => pendenciasDoLote(await loteDa(ver), ver, v);
 
 async function montarLinha(l: LinhaLida, anterior: VersaoLinha | null, pendencias: number): Promise<LinhaConferencia> {
   const { ver, v } = l;
@@ -387,7 +502,7 @@ export async function negociacoesAConferir(aba: "a_conferir" | "conferidas"): Pr
   }
   const ultimas = [...grupos.values()];
   const aprovadas = await anterioresAprovadas([...new Set(ultimas.map((l) => l.ver.viagemId))]);
-  const out = await Promise.all(ultimas.map(async (l) => montarLinha(l, anteriorDe(aprovadas, l.ver), (await pendenciasDe(l.ver, l.v)).length)));
+  const out = await Promise.all(ultimas.map(async (l) => montarLinha(l, anteriorDe(aprovadas, l.ver), (await pendenciasDaLinha(l.ver, l.v)).length)));
   const t = (iso: string | null | undefined) => (iso ? Date.parse(iso) : 0);
   return aba === "a_conferir"
     ? out.sort((a, b) => t(a.aprovadaEm) - t(b.aprovadaEm) || a.numero - b.numero || a.versaoId.localeCompare(b.versaoId))
@@ -411,7 +526,7 @@ export async function detalheDaConferencia(versaoId: string): Promise<DetalheCon
   );
   if (!l || (l.ver.vendaId !== null && l.ver.aplicadaEm === null)) return null;
   const anterior = anteriorDe(await anterioresAprovadas([l.ver.viagemId]), l.ver);
-  const pendencias = await pendenciasDe(l.ver, l.v);
+  const pendencias = await pendenciasDaLinha(l.ver, l.v);
   let venda: DetalheConferencia["venda"] = null;
   if (l.ver.vendaId !== null) {
     const [vd] = await db.select().from(vendas).where(eq(vendas.id, l.ver.vendaId));

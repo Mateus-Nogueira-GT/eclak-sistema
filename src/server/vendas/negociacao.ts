@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, inArray, isNotNull, isNull, or, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lte, or, type SQL } from "drizzle-orm";
 import { dataEmCuiaba } from "@/domain/clientes";
 import { mensagemDaRecusa, type FotoNegociacao } from "@/domain/negociacao";
 import { veCamadaEstrategica } from "@/domain/perfis";
@@ -37,6 +37,15 @@ export function filtroNegociacoesAConferir(): SQL {
     isNull(versoesPrecificacao.conferidaEm),
     or(isNull(versoesPrecificacao.vendaId), isNotNull(versoesPrecificacao.aplicadaEm)),
   )!;
+}
+
+/**
+ * O lote que a conferência da versão `numero` da viagem carimba (spec §6.9): esta e as negociações anteriores da viagem
+ * ainda a conferir. A ação `conferirNegociacao` marca exatamente este lote e a conferência (lista e detalhe) mostra as
+ * pendências dele: um predicado só, para os dois não divergirem.
+ */
+export function filtroLoteDaConferencia(viagemId: string, numero: number): SQL {
+  return and(eq(versoesPrecificacao.viagemId, viagemId), lte(versoesPrecificacao.numero, numero), filtroNegociacoesAConferir())!;
 }
 
 /** A negociação `aberta` ou `enviada` da viagem (travada `for update`), ou `null`. */

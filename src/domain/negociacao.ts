@@ -621,10 +621,12 @@ export type ResumoAplicacao = {
   contasCanceladas: string[];
   /**
    * `pago`: todo o já pago; `noCartaoValor`: as linhas que ficam no cartão (estorno a pedir); `pagoNoBanco`: o pago
-   * fora do cartão (reembolso a registrar). Os dois últimos faltam nos resumos gravados antes deles.
+   * fora do cartão (reembolso a registrar). Os dois últimos faltam nos resumos gravados antes deles. `contaId`: a conta
+   * retirada (o link do reembolso); falta nos resumos gravados antes dele (a conferência acha a conta pelo nome).
    */
-  contasRetiradas: { fornecedor: string; pago: string; noCartao: boolean; noCartaoValor?: string; pagoNoBanco?: string }[];
-  pagoAcima: { fornecedor: string; valor: string }[];
+  contasRetiradas: { fornecedor: string; pago: string; noCartao: boolean; noCartaoValor?: string; pagoNoBanco?: string; contaId?: string }[];
+  /** `contaId`: a conta ajustada (falta nos resumos gravados antes dele). */
+  pagoAcima: { fornecedor: string; valor: string; contaId?: string }[];
   comissoesCanceladas: string[];
   passageirosEntram: string[];
   passageirosSaem: string[];
@@ -697,7 +699,7 @@ function resumir(
     if (p.acao === "criar") r.contasCriadas.push(p.gerada.fornecedor ?? p.gerada.descricao);
     else if (p.acao === "ajustar") {
       r.contasAjustadas.push(rotulo(p.contaId));
-      if (p.pagoAcima > 0n) r.pagoAcima.push({ fornecedor: rotulo(p.contaId), valor: p.pagoAcima.toString() });
+      if (p.pagoAcima > 0n) r.pagoAcima.push({ fornecedor: rotulo(p.contaId), valor: p.pagoAcima.toString(), contaId: p.contaId });
     } else if (p.acao === "cancelar") {
       r.contasCanceladas.push(rotulo(p.contaId));
       if (p.cancelarComissaoId) r.comissoesCanceladas.push(rotulo(p.contaId));
@@ -708,6 +710,7 @@ function resumir(
         noCartao: p.noCartao,
         noCartaoValor: p.noCartaoValor.toString(),
         pagoNoBanco: p.pagoNoBanco.toString(),
+        contaId: p.contaId,
       });
       if (p.cancelarComissaoId) r.comissoesCanceladas.push(rotulo(p.contaId));
     }

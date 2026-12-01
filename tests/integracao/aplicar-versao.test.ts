@@ -499,7 +499,7 @@ describe.each([false, true])("aplicar a V2: contas, pagamentos e comissões (com
     expect(await lerConta(f.passeio.id)).toMatchObject({ status: "paga", retiradaVersaoId: versaoId, previstoVendaBrl: 0n, previstoBrl: paga.valorBrlPago });
     expect(await linhasDa(f.passeio.id)).toEqual([paga]);
     expect((r as { resumo: ResumoAplicacao }).resumo.contasRetiradas).toEqual([
-      { fornecedor: "Roma Tours", pago: paga.valorBrlPago!.toString(), noCartao: false, noCartaoValor: "0", pagoNoBanco: paga.valorBrlPago!.toString() },
+      { fornecedor: "Roma Tours", pago: paga.valorBrlPago!.toString(), noCartao: false, noCartaoValor: "0", pagoNoBanco: paga.valorBrlPago!.toString(), contaId: f.passeio.id },
     ]);
     const ponte = await ponteFecha(f);
     expect(ponte.some((l) => l.rotulo.startsWith("Retirado na negociação: Roma Tours"))).toBe(true);
@@ -565,7 +565,7 @@ describe.each([false, true])("aplicar a V2: contas, pagamentos e comissões (com
       previstoBrl: soma(linhasAntes.map((l) => l.valorBrlPrevisto)),
     });
     expect((r as { resumo: ResumoAplicacao }).resumo.contasRetiradas).toEqual([
-      { fornecedor: "Palazzo Hotels", pago: "0", noCartao: true, noCartaoValor: soma(linhasAntes.map((l) => l.valorBrlPrevisto)).toString(), pagoNoBanco: "0" },
+      { fornecedor: "Palazzo Hotels", pago: "0", noCartao: true, noCartaoValor: soma(linhasAntes.map((l) => l.valorBrlPrevisto)).toString(), pagoNoBanco: "0", contaId: f.hotel.id },
     ]);
     const com = await lerComissao(f.comissao.id);
     if (recebida) expect(com).toMatchObject({ status: "recebida", valorPrevisto: 0n, valorRecebido: f.comissao.valorPrevisto });
@@ -611,8 +611,8 @@ describe.each([false, true])("aplicar a V2: contas, pagamentos e comissões (com
     expect(r.ok).toBe(true);
     expect(await lerConta(f.passeio.id)).toMatchObject({ previstoBrl: 50000n, previstoVendaBrl: 30000n, status: "paga", retiradaVersaoId: null });
     expect(await linhasDa(f.passeio.id)).toEqual(linhas);
-    expect((r as { resumo: ResumoAplicacao }).resumo.pagoAcima).toEqual([{ fornecedor: "Roma Tours", valor: "20000" }]);
-    expect(((await lerVersao(versaoId)).aplicacao as ResumoAplicacao).pagoAcima).toEqual([{ fornecedor: "Roma Tours", valor: "20000" }]);
+    expect((r as { resumo: ResumoAplicacao }).resumo.pagoAcima).toEqual([{ fornecedor: "Roma Tours", valor: "20000", contaId: f.passeio.id }]);
+    expect(((await lerVersao(versaoId)).aplicacao as ResumoAplicacao).pagoAcima).toEqual([{ fornecedor: "Roma Tours", valor: "20000", contaId: f.passeio.id }]);
     await ponteFecha(f);
   });
 
@@ -854,7 +854,7 @@ describe("aplicar a V2: o piso do pago não vira diferença do financeiro (C1)",
     expect(await pagarPasseio(f, cb)).toEqual({ ok: true });
     const v2 = await negociada(f, novaCotacaoPasseio("400,00"));
     const r2 = await aplicar(f, v2.versaoId);
-    expect(resumoDe(r2).pagoAcima).toEqual([{ fornecedor: "Roma Tours", valor: "10000" }]);
+    expect(resumoDe(r2).pagoAcima).toEqual([{ fornecedor: "Roma Tours", valor: "10000", contaId: f.passeio.id }]);
     expect(await lerConta(f.passeio.id)).toMatchObject({ previstoBrl: 50000n, previstoVendaBrl: 40000n, status: "paga" });
     await ponteFecha(f);
 
@@ -863,7 +863,7 @@ describe("aplicar a V2: o piso do pago não vira diferença do financeiro (C1)",
     expect(r3.ok).toBe(true);
     expect(await linhasDa(f.passeio.id)).toHaveLength(1);
     expect(await lerConta(f.passeio.id)).toMatchObject({ previstoBrl: 50000n, previstoVendaBrl: 45000n, status: "paga" });
-    expect(resumoDe(r3).pagoAcima).toEqual([{ fornecedor: "Roma Tours", valor: "5000" }]);
+    expect(resumoDe(r3).pagoAcima).toEqual([{ fornecedor: "Roma Tours", valor: "5000", contaId: f.passeio.id }]);
     await ponteFecha(f);
   });
 
@@ -878,7 +878,7 @@ describe("aplicar a V2: o piso do pago não vira diferença do financeiro (C1)",
     expect(r4.ok).toBe(true);
     expect(await linhasDa(f.passeio.id)).toHaveLength(1);
     expect(await lerConta(f.passeio.id)).toMatchObject({ previstoBrl: 50000n, status: "paga" });
-    expect(resumoDe(r4).pagoAcima).toEqual([{ fornecedor: "Roma Tours", valor: "5000" }]);
+    expect(resumoDe(r4).pagoAcima).toEqual([{ fornecedor: "Roma Tours", valor: "5000", contaId: f.passeio.id }]);
     await ponteFecha(f);
   });
 

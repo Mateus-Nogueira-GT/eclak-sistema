@@ -1040,7 +1040,7 @@ describe("planejarAplicacao (§6.5, §6.7)", () => {
       contasCriadas: [],
       contasAjustadas: [],
       contasCanceladas: ["Transfer"],
-      contasRetiradas: [{ fornecedor: "Palazzo Hotels", pago: "100000", noCartao: false, noCartaoValor: "0", pagoNoBanco: "100000" }],
+      contasRetiradas: [{ fornecedor: "Palazzo Hotels", pago: "100000", noCartao: false, noCartaoValor: "0", pagoNoBanco: "100000", contaId: "cH" }],
       comissoesCanceladas: ["Palazzo Hotels"],
       passageirosEntram: ["p2"],
       passageirosSaem: ["p1"],
@@ -1054,7 +1054,7 @@ describe("planejarAplicacao (§6.5, §6.7)", () => {
     const passeio = { ...item("IP", [cot("Q1", "40000", { fornecedorId: "fN", fornecedor: "Passeios", comissaoPct: "0.000" })]), tipo: "Passeio" as const };
     const v = nova({ snapshot: snap([hotel(hotelCot("280000")), traslado(), passeio]) });
     const p = plano(planejarAplicacao(e, v, ctx()));
-    expect(p.resumo.pagoAcima).toEqual([{ fornecedor: "Palazzo Hotels", valor: "20000" }]);
+    expect(p.resumo.pagoAcima).toEqual([{ fornecedor: "Palazzo Hotels", valor: "20000", contaId: "cH" }]);
     expect(p.resumo.contasCriadas).toEqual(["Passeios"]);
   });
 
