@@ -1,7 +1,7 @@
 /** Negociação: regras puras (sem banco). */
 
 import { calcDe, piorCotacao, type CotacaoLida, type CotacaoSnapshot, type ItemLido, type ItemSnapshot, type ResultadoVersao, type Snapshot } from "./aprovacoes";
-import type { Moeda } from "./cambio";
+import { converter, type Moeda } from "./cambio";
 import { formatarReais } from "./dinheiro";
 import { FORMA_REFERENCIA, precificar, type FormaPagamento } from "./precificacao";
 import type { Regras } from "./regras";
@@ -12,6 +12,7 @@ import {
   contasDoSnapshot,
   cronogramaRecebimento,
   meioDaForma,
+  previstoNaMoeda,
   somarDias,
   somarMeses,
   type ComissaoTipo,
@@ -272,6 +273,8 @@ export type PagamentoEstado = {
   valorOriginal: bigint;
   valorBrlPrevisto: bigint;
   valorBrlPago: bigint | null;
+  /** Pago na moeda da conta (nulo nas linhas antigas: vale o `valorOriginal`). */
+  valorOriginalPago: bigint | null;
   faturaCartaoId: string | null;
   repasseParcelaId: string | null;
   temAnexo: boolean;
@@ -286,8 +289,15 @@ export type ContaEstado = {
   fornecedor: string | null;
   descricao: string;
   moeda: Moeda;
+  /** Câmbio gravado na conta (o da versão da venda); nulo em reais. */
+  cambioAplicado: string | null;
   status: StatusConta;
   previstoBrl: bigint;
+  /**
+   * Parte de `previstoBrl` que é só o piso do já pago de uma aplicação anterior (`contas_pagar.excesso_pago_brl`):
+   * não é diferença lançada pelo financeiro e sai da conta do alvo.
+   */
+  excessoPagoBrl: bigint;
   previstoVendaBrl: bigint;
   comissaoTipo: ComissaoTipo;
   comissaoTipoVenda: ComissaoTipo;
@@ -357,8 +367,15 @@ export type PlanoConta =
       campos: { cotacaoId: string; valorOriginal: bigint; cambioAplicado: string | null; comissaoPct: string; descontoAVistaPct: string | null; descricao: string };
       previstoVendaBrl: bigint;
       previstoBrl: bigint;
-      /** Já pago acima do novo previsto (pendência "pago acima do novo valor"). */
+      /** O previsto novo na moeda da conta (em reais, igual a `previstoBrl`): a base da reprevisão das linhas. */
+      previstoOriginal: bigint;
+      /**
+       * Já pago acima do novo previsto (pendência "pago acima do novo valor"), em reais. É também o excesso do piso que
+       * fica gravado na conta (`excesso_pago_brl`) para a próxima aplicação.
+       */
       pagoAcima: bigint;
+      /** Linha nova em aberto quando não há linha em aberto e o previsto passou do já pago (na moeda e em reais). */
+      complemento: { valorOriginal: bigint; valorBrl: bigint } | null;
       comissaoPlano: { baseBrl: bigint; pct: string; valorPrevisto: bigint } | null;
       /**
        * Comissão a criar: a conta não tem comissão viva (nenhuma ou só `cancelada`), está `a_receber` e o snapshot
@@ -400,19 +417,63 @@ function noTipo(s: Snapshot, c: ContaEstado, tipo: ComissaoTipo, fim: string): C
   return g;
 }
 
+/** Pago na moeda da conta: o pago informado na baixa, senão o valor da linha. */
+const pagoNaMoedaDe = (c: ContaEstado): bigint =>
+  somaBig(c.pagamentos.filter((p) => p.status === "pago").map((p) => p.valorOriginalPago ?? p.valorOriginal));
+
+/**
+ * Previsto novo da conta que continua com valores mudados (spec §6.5.3, com os Rulings C1 e C2):
+ * - alvo em reais = novo + (previsto atual − excesso do piso − previsto antigo no tipo atual): a diferença do
+ *   financeiro se mantém, o piso de uma aplicação anterior não (C1);
+ * - em reais: previsto = max(pago, alvo); o excesso do piso é o pago acima;
+ * - em moeda estrangeira (C2): o piso e o complemento saem da moeda (o pago em reais carrega o câmbio da baixa, que
+ *   não é dívida com o fornecedor); previsto = alvo + o pago acima na moeda pelo câmbio novo;
+ * - complemento (sem linha em aberto): min(previsto novo − previsto atual, previsto novo − pago), na moeda; em reais
+ *   pelo câmbio novo.
+ */
+function previstoAjustado(
+  c: ContaEstado,
+  antes: ContaGerada,
+  depois: ContaGerada,
+): { previstoBrl: bigint; previstoOriginal: bigint; pagoAcima: bigint; complemento: { valorOriginal: bigint; valorBrl: bigint } | null } {
+  const alvo = depois.previstoBrl + (c.previstoBrl - c.excessoPagoBrl - antes.previstoBrl);
+  const semAberta = !c.pagamentos.some((p) => p.status !== "pago");
+  const cambio = depois.cambioAplicado;
+  if (c.moeda === "BRL" || !cambio) {
+    const pago = pagoDe(c);
+    const previstoBrl = maxBig(pago, alvo);
+    const comp = semAberta ? minBig(previstoBrl - c.previstoBrl, previstoBrl - pago) : 0n;
+    return {
+      previstoBrl,
+      previstoOriginal: previstoNaMoeda(depois, c, previstoBrl),
+      pagoAcima: previstoBrl - alvo,
+      complemento: comp > 0n ? { valorOriginal: c.moeda === "BRL" ? comp : previstoNaMoeda(depois, c, comp), valorBrl: comp } : null,
+    };
+  }
+  const alvoMoeda = previstoNaMoeda(depois, { moeda: c.moeda, cambioAplicado: cambio }, alvo);
+  const pagoMoeda = pagoNaMoedaDe(c);
+  const previstoMoeda = maxBig(pagoMoeda, alvoMoeda);
+  const pagoAcima = converter(previstoMoeda - alvoMoeda, cambio);
+  const atualMoeda = previstoNaMoeda(antes, c, c.previstoBrl);
+  const comp = semAberta ? minBig(previstoMoeda - atualMoeda, previstoMoeda - pagoMoeda) : 0n;
+  return {
+    previstoBrl: maxBig(0n, alvo + pagoAcima),
+    previstoOriginal: previstoMoeda,
+    pagoAcima,
+    complemento: comp > 0n ? { valorOriginal: comp, valorBrl: converter(comp, cambio) } : null,
+  };
+}
+
 /** Conta que continua com valores mudados: campos novos, previsto com a diferença do financeiro, plano da comissão. */
 function ajustar(c: ContaEstado, depois: ContaGerada, e: { antes: Snapshot; depois: Snapshot; fim: string }): PlanoConta | RecusaContas {
-  const antigo = noTipo(e.antes, c, c.comissaoTipo, e.fim).previstoBrl;
-  const novo = noTipo(e.depois, c, c.comissaoTipo, e.fim).previstoBrl;
-  const alvo = novo + (c.previstoBrl - antigo);
-  const pago = pagoDe(c);
-  const previstoBrl = maxBig(pago, alvo);
-  const pagoAcima = maxBig(0n, pago - alvo);
+  const { previstoBrl, previstoOriginal, pagoAcima, complemento } = previstoAjustado(
+    c,
+    noTipo(e.antes, c, c.comissaoTipo, e.fim),
+    noTipo(e.depois, c, c.comissaoTipo, e.fim),
+  );
 
-  // O complemento de `atualizarPrevisto`: sem linha em aberto, o aumento acima do já pago vira linha nova; no cartão,
-  // ela cairia na fatura do ciclo de hoje (R7 se já paga).
-  const complemento = c.pagamentos.some((p) => p.status !== "pago") ? 0n : minBig(previstoBrl - c.previstoBrl, previstoBrl - pago);
-  if (complemento > 0n && c.cicloDeHojePago) return { codigo: "R7", fornecedor: rotuloConta(c) };
+  // O complemento sem linha em aberto, no cartão, cairia na fatura do ciclo de hoje (R7 se já paga).
+  if (complemento && c.cicloDeHojePago) return { codigo: "R7", fornecedor: rotuloConta(c) };
 
   let comissaoPlano: { baseBrl: bigint; pct: string; valorPrevisto: bigint } | null = null;
   if (c.comissao && c.comissao.status !== "cancelada") {
@@ -440,7 +501,9 @@ function ajustar(c: ContaEstado, depois: ContaGerada, e: { antes: Snapshot; depo
     },
     previstoVendaBrl: noTipo(e.depois, c, c.comissaoTipoVenda, e.fim).previstoBrl,
     previstoBrl,
+    previstoOriginal,
     pagoAcima,
+    complemento,
     comissaoPlano,
     comissaoNova,
   };

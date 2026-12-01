@@ -742,6 +742,21 @@ function repartir(pesos: bigint[], alvo: bigint): bigint[] {
   });
 }
 
+/**
+ * Previsto na moeda da conta para `previstoBrl` em reais: o da base se não mudou; senão, na proporção do da base
+ * (sem base em reais, volta pelo câmbio aplicado).
+ */
+export function previstoNaMoeda(
+  base: Pick<ContaGerada, "previstoBrl" | "previstoOriginal">,
+  conta: { moeda: Moeda; cambioAplicado: string | null },
+  previstoBrl: bigint,
+): bigint {
+  if (previstoBrl === base.previstoBrl) return base.previstoOriginal;
+  if (conta.moeda === "BRL") return previstoBrl;
+  if (base.previstoBrl !== 0n) return arredondar(base.previstoOriginal * previstoBrl, base.previstoBrl);
+  return conta.cambioAplicado ? arredondar(previstoBrl * 10_000n, lerDecimal(conta.cambioAplicado, 4)) : previstoBrl;
+}
+
 export type LinhaReprevisao = { valorOriginal: bigint; valorBrlPrevisto: bigint; pago: boolean };
 
 /**

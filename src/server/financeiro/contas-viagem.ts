@@ -2,11 +2,12 @@ import "server-only";
 
 import { eq } from "drizzle-orm";
 import { MSG_NAO_CALCULA, type Snapshot } from "@/domain/aprovacoes";
+import { converter } from "@/domain/cambio";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { arredondar, lerDecimal } from "@/domain/decimal";
 import { formatarReais } from "@/domain/dinheiro";
 import { contaNoTipo } from "@/domain/negociacao";
-import { aplicarFormaFornecedor, reprevisarLinhas, type ComissaoTipo, type ContaGerada } from "@/domain/venda";
+import { aplicarFormaFornecedor, previstoNaMoeda, reprevisarLinhas, type ComissaoTipo, type ContaGerada } from "@/domain/venda";
 import { msgPrevistoAbaixoDoPago } from "@/domain/venda-entrada";
 import { registrarAuditoria } from "@/server/auditoria";
 import type { Transacao } from "@/server/db/client";
@@ -73,30 +74,27 @@ export function contaBase(snapshot: Snapshot, conta: ContaLinha, tipo: ComissaoT
   return gerada;
 }
 
-/**
- * Previsto na moeda da conta para `previstoBrl` em reais: o da base se não mudou; senão, na proporção do da base
- * (sem base em reais, volta pelo câmbio aplicado).
- */
-export function previstoNaMoeda(base: ContaGerada, conta: ContaLinha, previstoBrl: bigint): bigint {
-  if (previstoBrl === base.previstoBrl) return base.previstoOriginal;
-  if (conta.moeda === "BRL") return previstoBrl;
-  if (base.previstoBrl !== 0n) return arredondar(base.previstoOriginal * previstoBrl, base.previstoBrl);
-  return conta.cambioAplicado ? arredondar(previstoBrl * 10_000n, lerDecimal(conta.cambioAplicado, 4)) : previstoBrl;
-}
+// A regra pura mora no domínio (a aplicação da negociação a usa também no plano); daqui, só reexportada.
+export { previstoNaMoeda };
 
-/** Linhas em aberto reescaladas para o novo previsto (`reprevisarLinhas`), com auditoria. */
+/**
+ * Linhas em aberto reescaladas para o novo previsto (`reprevisarLinhas`), com auditoria. Com `cambioNovo` (a
+ * aplicação da negociação numa conta em moeda estrangeira), o valor em reais de cada linha em aberto é o valor novo
+ * na moeda pelo câmbio novo: a reescala em reais levaria para a linha aberta a reavaliação cambial do já pago (C2).
+ */
 export async function reprevisar(
   tx: Transacao,
   usuarioId: string,
   linhas: PagamentoLinha[],
   antes: { original: bigint; brl: bigint },
   depois: { original: bigint; brl: bigint },
+  cambioNovo?: string,
 ): Promise<void> {
   const novos = reprevisarLinhas(
     linhas.map((l) => ({ valorOriginal: l.valorOriginal, valorBrlPrevisto: l.valorBrlPrevisto, pago: l.status === "pago" })),
     antes,
     depois,
-  );
+  ).map((n, i) => (cambioNovo && linhas[i].status !== "pago" ? { ...n, valorBrlPrevisto: converter(n.valorOriginal, cambioNovo) } : n));
   for (const [i, l] of linhas.entries()) {
     const n = novos[i];
     if (l.status === "pago" || (n.valorOriginal === l.valorOriginal && n.valorBrlPrevisto === l.valorBrlPrevisto)) continue;
@@ -184,6 +182,12 @@ export async function criarContaDaVendaNa(
  * ciclo de hoje (fatura já paga: `Desfazer`, a R7). O previsto na moeda de "antes" sai de `bases.antes` e o de
  * "depois" de `bases.depois` (na action, o mesmo snapshot da venda; na aplicação, o da versão antiga e o da nova).
  * `motivo` nulo: o motivo gravado fica (a aplicação da negociação que não mexeu no previsto).
+ *
+ * `aplicacao` (só a aplicação da negociação, com o plano de `planejarContas`): o previsto novo na moeda, o
+ * complemento já calculado (na moeda e em reais, pelo câmbio novo) e o excesso do piso a gravar. Em moeda
+ * estrangeira o piso é na moeda, então o previsto em reais pode ficar abaixo do pago em reais (câmbio da baixa).
+ * Sem `aplicacao` (o financeiro grava o previsto): tudo como antes, e um previsto diferente zera o excesso do piso
+ * (o valor do financeiro passa a ser a referência).
  */
 export async function atualizarPrevistoNa(
   tx: Transacao,
@@ -193,10 +197,17 @@ export async function atualizarPrevistoNa(
   novo: bigint,
   motivo: string | null,
   bases: { antes: Snapshot; depois: Snapshot },
+  aplicacao?: {
+    previstoOriginal: bigint;
+    complemento: { valorOriginal: bigint; valorBrl: bigint } | null;
+    excesso: bigint;
+    cambioNovo: string | null;
+  },
 ): Promise<Ok | Falha> {
   const linhas = await linhasDaConta(tx, conta.id);
   const jaPago = linhas.reduce((t, l) => t + (l.status === "pago" ? (l.valorBrlPago ?? 0n) : 0n), 0n);
-  if (novo < jaPago) return falha(msgPrevistoAbaixoDoPago(formatarReais(jaPago)), "valorBrl");
+  const estrangeira = conta.moeda !== "BRL";
+  if (novo < jaPago && !(aplicacao && estrangeira)) return falha(msgPrevistoAbaixoDoPago(formatarReais(jaPago)), "valorBrl");
   const baseAntes = contaBase(bases.antes, conta, conta.comissaoTipo, v.fim);
   const baseDepois = contaBase(bases.depois, conta, conta.comissaoTipo, v.fim);
   await reprevisar(
@@ -204,11 +215,16 @@ export async function atualizarPrevistoNa(
     usuarioId,
     linhas,
     { original: previstoNaMoeda(baseAntes, conta, conta.previstoBrl), brl: conta.previstoBrl },
-    { original: previstoNaMoeda(baseDepois, conta, novo), brl: novo },
+    { original: aplicacao ? aplicacao.previstoOriginal : previstoNaMoeda(baseDepois, conta, novo), brl: novo },
+    aplicacao && estrangeira ? (aplicacao.cambioNovo ?? undefined) : undefined,
   );
   // Sem linha em aberto e o previsto subiu acima do já pago: o aumento vira uma linha nova em aberto
-  // (vence hoje), sem passar do novo previsto; a conta volta a `a_pagar`.
-  const complemento = linhas.some((l) => l.status !== "pago") ? 0n : minimo(novo - conta.previstoBrl, novo - jaPago);
+  // (vence hoje), sem passar do novo previsto; a conta volta a `a_pagar`. Na aplicação, o do plano.
+  const complemento = aplicacao
+    ? (aplicacao.complemento?.valorBrl ?? 0n)
+    : linhas.some((l) => l.status !== "pago")
+      ? 0n
+      : minimo(novo - conta.previstoBrl, novo - jaPago);
   if (complemento > 0n && linhas.some((l) => l.repasseParcelaId !== null)) {
     return falha("Conta quitada pelo repasse do cartão: desfaça o repasse antes de aumentar o previsto");
   }
@@ -223,8 +239,9 @@ export async function atualizarPrevistoNa(
       if (ehFalha(travadas)) throw new Desfazer(travadas);
       vinculo = travadas[0];
     }
-    const valorOriginal =
-      conta.moeda === "BRL" || !conta.cambioAplicado
+    const valorOriginal = aplicacao?.complemento
+      ? aplicacao.complemento.valorOriginal
+      : conta.moeda === "BRL" || !conta.cambioAplicado
         ? complemento
         : arredondar(complemento * 10_000n, lerDecimal(conta.cambioAplicado, 4));
     const [linha] = await tx
@@ -240,10 +257,13 @@ export async function atualizarPrevistoNa(
       .returning();
     await registrarAuditoria(tx, { usuarioId, tabela: "pagamentos_fornecedor", registroId: linha.id, acao: "criar", depois: semId(linha) });
   }
+  // Excesso do piso (C1): o da aplicação; o financeiro que grava outro previsto o zera.
+  const excesso = aplicacao ? aplicacao.excesso : novo !== conta.previstoBrl ? 0n : conta.excessoPagoBrl;
   const depois = {
     previstoBrl: novo,
     ...(motivo !== null ? { motivoPrevisto: motivo } : {}),
     ...(complemento > 0n && conta.status === "paga" ? { status: "a_pagar" as const } : {}),
+    ...(excesso !== conta.excessoPagoBrl ? { excessoPagoBrl: excesso } : {}),
   };
   await tx.update(contasPagar).set(depois).where(eq(contasPagar.id, conta.id));
   await auditarAlteracao(tx, usuarioId, "contas_pagar", conta, depois);

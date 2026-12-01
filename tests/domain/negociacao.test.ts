@@ -436,6 +436,7 @@ describe("contas a pagar na V2", () => {
     faturaCartaoId: null,
     repasseParcelaId: null,
     temAnexo: false,
+    valorOriginalPago: null,
     ...extra,
   });
   const contaHotel = (extra: Partial<ContaEstado> = {}): ContaEstado => ({
@@ -455,6 +456,8 @@ describe("contas a pagar na V2", () => {
     comissao: { id: "k1", status: "prevista", valorPrevisto: 12424n },
     temReembolso: false,
     cicloDeHojePago: false,
+    excessoPagoBrl: 0n,
+    cambioAplicado: null,
     ...extra,
   });
   const contaTraslado = (): ContaEstado => ({
@@ -553,7 +556,9 @@ describe("contas a pagar na V2", () => {
         campos: { cotacaoId: "H1", valorOriginal: 280000n, cambioAplicado: null, comissaoPct: "4.000", descontoAVistaPct: null, descricao: "Palazzo 5 noites" },
         previstoVendaBrl: 280000n,
         previstoBrl: 281000n,
+        previstoOriginal: 281000n,
         pagoAcima: 0n,
+        complemento: null,
         comissaoPlano: { baseBrl: 280000n, pct: "4.000", valorPrevisto: 11200n },
         comissaoNova: null,
       });
@@ -706,6 +711,109 @@ describe("contas a pagar na V2", () => {
       expect(Array.isArray(planejar([c]))).toBe(true);
     });
 
+    describe("piso do pago entre versões (C1)", () => {
+      const V2 = DEPOIS; // hotel 280000
+      const v3 = (valor: string) => snap([hotel(hotelCot(valor)), traslado()]);
+      const quitada = (extra: Partial<ContaEstado> = {}) =>
+        contaHotel({ status: "paga", pagamentos: [pag("p1", { status: "pago", valorBrlPago: 310600n })], ...extra });
+
+      it("V2 abaixo do pago: o excesso do piso é o pagoAcima", () => {
+        const [p] = doHotel(planejar([quitada()]));
+        expect(p).toMatchObject({ acao: "ajustar", previstoBrl: 310600n, pagoAcima: 30600n, complemento: null });
+      });
+
+      it("V3 ainda abaixo do pago: o piso da V2 não vira diferença do financeiro (sem linha nova)", () => {
+        const c = quitada({ excessoPagoBrl: 30600n });
+        const [p] = doHotel(planejar([c], v3("300000"), V2));
+        expect(p).toMatchObject({ acao: "ajustar", previstoBrl: 310600n, pagoAcima: 10600n, complemento: null });
+      });
+
+      it("V3 com linha em aberto: o piso não infla a linha aberta", () => {
+        // Depois da V2: pago 290000, a aberta reprevista a 0, previsto no pago (excesso 10000).
+        const c = contaHotel({
+          previstoBrl: 290000n,
+          excessoPagoBrl: 10000n,
+          pagamentos: [pag("p1", { status: "pago", valorBrlPago: 290000n }), pag("p2", { numero: 2, valorBrlPrevisto: 0n })],
+        });
+        const [p] = doHotel(planejar([c], v3("300000"), V2));
+        expect(p).toMatchObject({ acao: "ajustar", previstoBrl: 300000n, pagoAcima: 0n, complemento: null });
+      });
+
+      it("a diferença do financeiro sobrevive ao piso: +1.000, V2 com piso, V3 acima do pago", () => {
+        // V1 311600 (+1.000 do financeiro), pago 300000; V2 280000 → previsto 300000, excesso 19000.
+        const c = contaHotel({ previstoBrl: 300000n, excessoPagoBrl: 19000n, status: "paga", pagamentos: [pag("p1", { status: "pago", valorBrlPago: 300000n })] });
+        const [p] = doHotel(planejar([c], v3("320000"), V2));
+        expect(p).toMatchObject({ acao: "ajustar", previstoBrl: 321000n, pagoAcima: 0n, complemento: { valorOriginal: 21000n, valorBrl: 21000n } });
+      });
+
+      it("baixa desfeita depois do piso: a V3 volta ao valor negociado", () => {
+        const c = contaHotel({ previstoBrl: 310600n, excessoPagoBrl: 30600n, pagamentos: [pag("p1")] });
+        const [p] = doHotel(planejar([c], v3("300000"), V2));
+        expect(p).toMatchObject({ acao: "ajustar", previstoBrl: 300000n, pagoAcima: 0n, complemento: null });
+      });
+    });
+
+    describe("conta em moeda estrangeira (C2)", () => {
+      const transferCot = (valorOriginal: string, cambio: string) =>
+        cot("E1", ((BigInt(valorOriginal) * BigInt(cambio.replace(".", ""))) / 10000n).toString(), {
+          moeda: "EUR",
+          valorOriginal,
+          cambioAplicado: cambio,
+          fornecedorId: "fN",
+          fornecedor: "Transfer",
+          comissaoPct: "0.000",
+        });
+      const transfer = (c: CotacaoSnapshot) => ({ ...item("IE", [c]), tipo: "Transfer" as const, servico: "Transfer FCO" });
+      const A = snap([hotel(hotelCot("310600")), transfer(transferCot("100000", "6.0000"))]);
+      const contaEur = (extra: Partial<ContaEstado> = {}): ContaEstado =>
+        contaHotel({
+          id: "cE",
+          itemId: "IE",
+          fornecedorId: "fN",
+          fornecedor: "Transfer",
+          descricao: "Transfer FCO",
+          moeda: "EUR",
+          cambioAplicado: "6.0000",
+          status: "paga",
+          previstoBrl: 600000n,
+          previstoVendaBrl: 600000n,
+          comissaoTipo: "descontada",
+          comissaoTipoVenda: "descontada",
+          comissao: null,
+          pagamentos: [pag("pE", { status: "pago", valorOriginal: 100000n, valorBrlPrevisto: 600000n, valorBrlPago: 600000n, valorOriginalPago: 100000n })],
+          ...extra,
+        });
+      const doTransfer = (r: PlanoConta[] | { codigo: string }) => {
+        if (!Array.isArray(r)) throw new Error(`recusa ${r.codigo}`);
+        return r.filter((x) => ("contaId" in x ? x.contaId === "cE" : x.gerada.itemId === "IE"));
+      };
+      const planejarEur = (c: ContaEstado, depois: Snapshot) => planejarContas({ contas: [c], antes: A, depois, modalidades: MOD, fim: FIM });
+
+      it("(a) só o câmbio muda (6,0 → 6,5) com 1.000 EUR pagos: nenhum complemento, nem R7", () => {
+        const d = snap([hotel(hotelCot("310600")), transfer(transferCot("100000", "6.5000"))]);
+        const [p] = doTransfer(planejarEur(contaEur({ cicloDeHojePago: true }), d));
+        expect(p).toMatchObject({ acao: "ajustar", previstoBrl: 650000n, pagoAcima: 0n, complemento: null });
+      });
+
+      it("(b) 1.000 → 1.200 EUR a 6,5: complemento de 200 EUR (1.300,00 BRL)", () => {
+        const d = snap([hotel(hotelCot("310600")), transfer(transferCot("120000", "6.5000"))]);
+        const [p] = doTransfer(planejarEur(contaEur(), d));
+        expect(p).toMatchObject({ acao: "ajustar", previstoBrl: 780000n, pagoAcima: 0n, complemento: { valorOriginal: 20000n, valorBrl: 130000n } });
+      });
+
+      it("câmbio cai (6,0 → 5,5) com tudo pago: nada pago acima na moeda, o previsto segue o câmbio novo", () => {
+        const d = snap([hotel(hotelCot("310600")), transfer(transferCot("100000", "5.5000"))]);
+        const [p] = doTransfer(planejarEur(contaEur(), d));
+        expect(p).toMatchObject({ acao: "ajustar", previstoBrl: 550000n, pagoAcima: 0n, complemento: null });
+      });
+
+      it("1.000 → 900 EUR a 6,5 com 1.000 pagos: pago acima de 100 EUR, em reais pelo câmbio novo", () => {
+        const d = snap([hotel(hotelCot("310600")), transfer(transferCot("90000", "6.5000"))]);
+        const [p] = doTransfer(planejarEur(contaEur(), d));
+        expect(p).toMatchObject({ acao: "ajustar", previstoBrl: 650000n, pagoAcima: 65000n, complemento: null });
+      });
+    });
+
     it("conta retirada não entra no plano; o item que volta vira criar", () => {
       const retirada = contaHotel({ retiradaVersaoId: "v2", status: "paga" });
       const r = planejar([retirada, contaTraslado()]);
@@ -762,6 +870,7 @@ describe("planejarAplicacao (§6.5, §6.7)", () => {
     faturaCartaoId: null,
     repasseParcelaId: null,
     temAnexo: false,
+    valorOriginalPago: null,
     ...extra,
   });
   const contaHotel = (extra: Partial<ContaEstado> = {}): ContaEstado => ({
@@ -781,6 +890,8 @@ describe("planejarAplicacao (§6.5, §6.7)", () => {
     comissao: { id: "k1", status: "prevista", valorPrevisto: 12424n },
     temReembolso: false,
     cicloDeHojePago: false,
+    excessoPagoBrl: 0n,
+    cambioAplicado: null,
     ...extra,
   });
   const contaTraslado = (): ContaEstado => ({

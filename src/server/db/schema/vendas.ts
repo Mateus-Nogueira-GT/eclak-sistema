@@ -129,6 +129,11 @@ export const contasPagar = pgTable(
     previstoVendaBrl: centavos("previsto_venda_brl").notNull(),
     /** Atual (atualizável pelo financeiro). */
     previstoBrl: centavos("previsto_brl").notNull(),
+    /**
+     * Parte de `previsto_brl` que é só o piso do já pago numa negociação (o "pago acima do novo valor"), e não
+     * diferença lançada pelo financeiro: a próxima aplicação a desconta. Zerada quando o financeiro grava outro previsto.
+     */
+    excessoPagoBrl: centavos("excesso_pago_brl").notNull().default(sql`0`),
     comissaoPct: numeric("comissao_pct", { precision: 6, scale: 3 }).notNull().default(sql`0`),
     comissaoTipo: comissaoTipoEnum("comissao_tipo").notNull(),
     /** Tipo como vendido (fixo): base da ponte quando o tipo é trocado depois. */
@@ -146,6 +151,7 @@ export const contasPagar = pgTable(
   },
   (t) => [
     check("contas_pagar_valores", sql`${t.valorOriginal} >= 0 AND ${t.previstoVendaBrl} >= 0 AND ${t.previstoBrl} >= 0`),
+    check("contas_pagar_excesso_pago", sql`${t.excessoPagoBrl} >= 0`),
     // Uma conta vigente por item da viagem (a retirada numa V2 libera o item para uma conta nova).
     uniqueIndex("contas_pagar_viagem_item_ativa_unico")
       .on(t.viagemId, t.itemId)

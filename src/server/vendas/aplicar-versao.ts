@@ -178,8 +178,10 @@ async function lerNa(tx: Transacao, viagemId: string, travar: boolean): Promise<
       fornecedor: c.fornecedorId ? (nomes.get(c.fornecedorId) ?? null) : null,
       descricao: c.descricao,
       moeda: c.moeda,
+      cambioAplicado: c.cambioAplicado,
       status: c.status,
       previstoBrl: c.previstoBrl,
+      excessoPagoBrl: c.excessoPagoBrl,
       previstoVendaBrl: c.previstoVendaBrl,
       comissaoTipo: c.comissaoTipo,
       comissaoTipoVenda: c.comissaoTipoVenda,
@@ -193,6 +195,7 @@ async function lerNa(tx: Transacao, viagemId: string, travar: boolean): Promise<
           valorOriginal: p.valorOriginal,
           valorBrlPrevisto: p.valorBrlPrevisto,
           valorBrlPago: p.valorBrlPago,
+          valorOriginalPago: p.valorOriginalPago,
           faturaCartaoId: p.faturaCartaoId,
           repasseParcelaId: p.repasseParcelaId,
           temAnexo: comAnexo.has(p.id),
@@ -326,10 +329,17 @@ async function aplicarContasNa(
       // O previsto atual primeiro, com a linha da conta antes do update (o câmbio antigo converte o previsto antigo).
       // O motivo só muda com o previsto: um ajuste só de descrição ou comissão não apaga o motivo do financeiro.
       const motivo = p.previstoBrl !== conta.previstoBrl ? `Negociação com o cliente: V${a.versao.numero}` : null;
-      const r = await atualizarPrevistoNa(tx, usuarioId, viagem, conta, p.previstoBrl, motivo, {
-        antes: estado.versao.snapshot,
-        depois: a.snapshot,
-      });
+      // O complemento, o previsto na moeda e o excesso do piso vêm do plano (a mesma regra da R7 e do pago acima).
+      const r = await atualizarPrevistoNa(
+        tx,
+        usuarioId,
+        viagem,
+        conta,
+        p.previstoBrl,
+        motivo,
+        { antes: estado.versao.snapshot, depois: a.snapshot },
+        { previstoOriginal: p.previstoOriginal, complemento: p.complemento, excesso: p.pagoAcima, cambioNovo: p.campos.cambioAplicado },
+      );
       if (ehFalha(r)) throw new Desfazer(r);
       const depois = { ...p.campos, previstoVendaBrl: p.previstoVendaBrl };
       await tx.update(contasPagar).set(depois).where(eq(contasPagar.id, conta.id));
@@ -379,7 +389,14 @@ async function aplicarContasNa(
       await tx.delete(pagamentosFornecedor).where(eq(pagamentosFornecedor.id, id));
       await registrarAuditoria(tx, { usuarioId, tabela: "pagamentos_fornecedor", registroId: id, acao: "excluir", antes: semId(linha) });
     }
-    const depois = { ...retirada, previstoBrl: p.previstoBrl, previstoVendaBrl: 0n, status: p.status };
+    // A retirada sai das vigentes: o excesso do piso deixa de valer.
+    const depois = {
+      ...retirada,
+      previstoBrl: p.previstoBrl,
+      previstoVendaBrl: 0n,
+      status: p.status,
+      ...(conta.excessoPagoBrl !== 0n ? { excessoPagoBrl: 0n } : {}),
+    };
     await tx.update(contasPagar).set(depois).where(eq(contasPagar.id, conta.id));
     await auditarAlteracao(tx, usuarioId, "contas_pagar", conta, depois);
     const prevista = zerada(p.cancelarComissaoId);

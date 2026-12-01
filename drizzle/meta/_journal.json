@@ -505,6 +505,13 @@
       "when": 1796052153374,
       "tag": "0071_negociacoes_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796134072466,
+      "tag": "0072_contas_excesso_pago",
+      "breakpoints": true
     }
   ]
 }
