@@ -876,7 +876,10 @@ const MSG_ANEXO = "Há um documento anexado a uma cobrança desta venda. Fale co
 export function mensagemDaRecusa(r: Recusa, estrategico: boolean, nomes?: { cartao?: string }): string {
   switch (r.codigo) {
     case "R1":
-      return "Viagem conciliada: a negociação depende do Diretor desfazer a conciliação.";
+      // A situação "conciliada" só aparece para quem vê a camada estratégica (N12).
+      return estrategico
+        ? "Viagem conciliada: a negociação depende do Diretor desfazer a conciliação."
+        : "Esta viagem não aceita mais negociação. Fale com o financeiro.";
     case "R2":
       return estrategico
         ? "Cartão direto: o repasse liga a parcela às contas do fornecedor; refazer quebraria o repasse esperado."

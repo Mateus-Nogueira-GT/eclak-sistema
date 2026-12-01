@@ -71,7 +71,8 @@ import { cartaoCorporativo, contaBancaria, cotacao, cpfDeTeste, fornecedor, item
 
 const MOTIVO = "Cliente quer trocar o passeio do Coliseu";
 const VENDIDA = { ok: false, erro: MSG_VIAGEM_VENDIDA };
-const R1 = "Viagem conciliada: a negociação depende do Diretor desfazer a conciliação.";
+const R1_ESTRATEGICO = "Viagem conciliada: a negociação depende do Diretor desfazer a conciliação.";
+const R1_COMERCIAL = "Esta viagem não aceita mais negociação. Fale com o financeiro.";
 const R2 = "Venda paga no cartão do fornecedor: a negociação depois da venda é feita com o financeiro, fora do sistema.";
 
 const json = (x: unknown) => JSON.stringify(x, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
@@ -202,7 +203,10 @@ describe("abrir a negociação depois da venda", () => {
     await limparBanco();
     const f = await vendida();
     await db.update(viagens).set({ conciliadaEm: new Date() }).where(eq(viagens.id, f.viagemId));
-    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: false, erro: R1 });
+    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: false, erro: R1_COMERCIAL });
+    expect(await db.select().from(negociacoes)).toHaveLength(0);
+    // O Diretor (camada estratégica) recebe o texto com a conciliação.
+    expect(await comSessao(f.d.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: false, erro: R1_ESTRATEGICO });
     expect(await db.select().from(negociacoes)).toHaveLength(0);
   });
 
