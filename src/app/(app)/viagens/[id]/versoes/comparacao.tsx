@@ -1,3 +1,5 @@
+"use client";
+
 import type { ReactNode } from "react";
 import { Badge, Card, CardHeader, Th, cx } from "@/components/ui";
 import { SoGestao } from "@/components/kit";
@@ -11,7 +13,7 @@ import { dataBr, pct1 } from "../../formatos";
 // demais). Diferenças em `terracota`, só no texto (sem fundo); o "Preço no pacote" muda em todos os itens quando só
 // o preço muda, por isso não fica laranja sozinho.
 
-const SELO: Record<Exclude<DiferencaItem["situacao"], "igual">, string> = { entrou: "Entrou", saiu: "Saiu", mudou: "Mudou" };
+const SELO: Record<Exclude<DiferencaItem["situacao"], "igual">, string> = { entrou: "entrou", saiu: "saiu", mudou: "mudou" };
 const CAMPO: Record<DiferencaItem["campos"][number], string> = {
   fornecedor: "fornecedor",
   cotacao: "cotação escolhida",

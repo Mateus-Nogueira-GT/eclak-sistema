@@ -461,13 +461,13 @@ export function Painel({ pedido: p, nomes }: { pedido: Pedido; nomes: Record<str
               <p className="max-w-[52ch] text-[14px] text-cinza">A decisão fica registrada com quem decidiu, quando e qual versão. Qualquer mudança depois da aprovação pede nova aprovação.</p>
               <div className="flex flex-wrap gap-2">
                 <Botao variante="secundario" disabled={a.pendente} onClick={() => setDevolvendo(true)}><Undo2 size={15} /> Devolver com comentário</Botao>
-                <Botao variante="secundario" disabled={a.pendente || bloqueada || !mudou || !entradasOk || calc.erro} onClick={decidirAjuste}>Aprovar com ajuste</Botao>
+                <Botao variante="secundario" disabled={a.pendente || !mudou || !entradasOk || calc.erro} onClick={decidirAjuste}>Aprovar com ajuste</Botao>
                 <Botao disabled={a.pendente || bloqueada} onClick={decidirAprovar}><Check size={16} /> Aprovar versão {p.numero}</Botao>
               </div>
             </div>
             {bloqueada && (
               <p role="status" className="mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13px] text-texto">
-                Aprovar fica desabilitado até resolver: {recusas.join("; ")}
+                Aprovar fica desabilitado até resolver: {recusas.join("; ")}. Um ajuste de preço, forma ou itens pode resolver; o servidor confere de novo.
               </p>
             )}
             {a.erro && <p role="alert" className="mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13px] text-texto">{a.erro}</p>}
