@@ -125,13 +125,12 @@ export default async function Pagina({ params, searchParams }: { params: Promise
       return <CaixaExperiencia viagemId={id} filial={filial} caixa={caixa} produtos={produtos} somenteLeitura={somenteLeitura} />;
     }
     const f = ficha;
-    function blocoNegociacao(formaVenda: string, somenteLeitura: boolean) {
+    function blocoNegociacao(somenteLeitura: boolean) {
       const ficha = f;
       const nomes = Object.fromEntries([...(editor?.pessoas ?? []), ...ficha.passageiros].map((p) => [p.id, p.nome]));
       return (
         <BlocoNegociacao
           ficha={ficha}
-          formaVenda={formaVenda}
           pessoas={editor?.pessoas ?? []}
           removidos={editor?.removidos ?? []}
           somenteLeitura={somenteLeitura}
@@ -163,7 +162,7 @@ export default async function Pagina({ params, searchParams }: { params: Promise
             v={v}
             ficha={ficha}
             caixa={await blocoCaixa(v.filial, v.somenteLeitura)}
-            negociacao={blocoNegociacao(v.venda.forma, v.somenteLeitura)}
+            negociacao={blocoNegociacao(v.somenteLeitura)}
           />
         </div>
       );
@@ -190,7 +189,7 @@ export default async function Pagina({ params, searchParams }: { params: Promise
           caixa={bloco}
           reembolsos={<ReembolsosDaViagem viagemId={id} casos={reembolsos} />}
           margemAlteradaPorReembolso={margemAlteradaDepoisDaConciliacao(v.conciliadaEm, reembolsos)}
-          negociacao={blocoNegociacao(v.venda.forma, v.conciliadaEm !== null)}
+          negociacao={blocoNegociacao(v.conciliadaEm !== null)}
         />
       </div>
     );

@@ -333,6 +333,17 @@ export function rotuloForma(f: FormaPagamento): string {
   }
 }
 
+/** Inverso de `rotuloForma`: a forma exata de um rótulo ("Cartão em 3x com antecipação"); `null` se não é um rótulo. */
+export function formaDoRotulo(rotulo: string): FormaPagamento | null {
+  if (rotulo === "Pix") return { tipo: "pix", parcelas: 1 };
+  if (rotulo === "Cartão direto no fornecedor") return { tipo: "cartao_fornecedor", parcelas: 1 };
+  const boleto = /^Boleto em ([1-9]\d?)x$/.exec(rotulo);
+  if (boleto) return { tipo: "boleto", parcelas: Number(boleto[1]) };
+  const credito = /^Cartão em ([1-9]\d?)x( com antecipação)?$/.exec(rotulo);
+  if (credito) return { tipo: "credito", parcelas: Number(credito[1]), ...(credito[2] ? { antecipado: true } : {}) };
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Entradas
 // ---------------------------------------------------------------------------

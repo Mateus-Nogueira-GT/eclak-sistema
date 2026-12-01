@@ -171,7 +171,11 @@ export function Painel({
             <>
               <p className="num mt-1.5 text-[26px] font-bold text-verde">{formatarReais(precoPacote ?? BigInt(ficha.referencia.precoPacote))}</p>
               <p className="mt-1 text-[13px] leading-relaxed text-cinza">
-                {ficha.referencia.origem === "versao" ? legendaDaVersao(ficha.status, ficha.referencia.numeroVersao) : "Em 2x a 6x. Não inclui aéreo."}
+                {ficha.referencia.origem === "versao"
+                  ? legendaDaVersao(ficha.status, ficha.referencia.numeroVersao)
+                  : negociacao
+                    ? "Estimativa nos itens atuais. Em 2x a 6x. Não inclui aéreo."
+                    : "Em 2x a 6x. Não inclui aéreo."}
               </p>
             </>
           ) : (
@@ -310,7 +314,6 @@ export function Painel({
       {enviando && !aguardando && !negociacao && (
         <Envio key={ficha.atualizadoEm} ficha={ficha} onFechar={() => setEnviando(false)}
           onEnviado={setAviso}
-          formaAtual={ficha.status === "aprovado" && ficha.referencia?.origem === "versao" ? ficha.referencia.forma : null}
         />
       )}
 

@@ -156,6 +156,7 @@ export function ListaPassageiros({
   alternar,
   erro,
   className,
+  dicaRemovido = "Removido do cadastro. Desmarque para tirar do orçamento.",
 }: {
   pessoas: PessoaOpcao[];
   removidos?: { id: string; nome: string }[];
@@ -163,6 +164,8 @@ export function ListaPassageiros({
   alternar: (pessoaId: string) => void;
   erro?: ReactNode;
   className?: string;
+  /** Texto sob a pessoa que saiu do cadastro. */
+  dicaRemovido?: string;
 }) {
   return (
     <fieldset className={className}>
@@ -173,7 +176,7 @@ export function ListaPassageiros({
             <input type="checkbox" className="mt-1" checked={marcados.includes(r.id)} onChange={() => alternar(r.id)} />
             <span>
               <span className="block font-semibold">{r.nome}</span>
-              <span className="block text-[12px] text-cinza">Removido do cadastro. Desmarque para tirar do orçamento.</span>
+              <span className="block text-[12px] text-cinza">{dicaRemovido}</span>
             </span>
           </label>
         ))}

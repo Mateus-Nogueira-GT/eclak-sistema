@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Send } from "lucide-react";
 import { Botao, Campo, Card, CardHeader, Select, inputCls } from "@/components/ui";
-import { MSG_SEM_ITEM_COTADO, msgSemCotacao, rotuloForma } from "@/domain/aprovacoes";
+import { MSG_SEM_ITEM_COTADO, formaDoRotulo, msgSemCotacao } from "@/domain/aprovacoes";
 import type { TipoVersao } from "@/domain/negociacao";
 import { FORMAS_SIMULADOR, FORMA_REFERENCIA, INDICES_FORMAS_PROPOSTA, type FormaPagamento } from "@/domain/precificacao";
 import { MSG_MOTIVO_NEGOCIACAO } from "@/domain/venda-entrada";
@@ -18,25 +18,16 @@ const TIPOS: { valor: TipoVersao; rotulo: string }[] = [
   { valor: "revisao_interna", rotulo: "Revisão interna" },
 ];
 
-/**
- * Opção do diálogo que representa a forma `rotulo` ("Boleto em 2x", "Cartão em 6x"): a forma vigente vem
- * pré-marcada na negociação, para um envio só de desconto não trocar a forma sem querer. `null` se nenhuma opção
- * do diálogo é igual a ela.
- */
-function opcaoDaForma(rotulo: string | null | undefined): { forma: string; parcelas: string } | null {
-  if (!rotulo) return null;
-  const i = INDICES_FORMAS_PROPOSTA.find((x) => rotuloForma(FORMAS_SIMULADOR[x].forma) === rotulo);
-  if (i !== undefined) return { forma: String(i), parcelas: "4" };
-  const boleto = /^Boleto em (\d+)x$/.exec(rotulo);
-  return boleto ? { forma: "boleto", parcelas: boleto[1] } : null;
-}
+/** Valor da opção "manter a forma vigente" no seletor. */
+const MANTER = "manter";
 
 /**
  * Painel de envio: tipo (negociação com o cliente ou revisão interna), motivo, valor negociado (só na negociação),
  * forma de pagamento, preço sugerido (só para a camada estratégica, só na revisão interna: na negociação o servidor
  * o ignora) e o que mudou nesta versão.
  * - `depoisDaVenda`: negociação da viagem vendida; o tipo é sempre negociação (o servidor força).
- * - `formaAtual`: rótulo da forma vigente (a da venda, ou a aprovada), pré-marcada quando o diálogo a tem.
+ * - `ficha.formaVigente` (a da venda, ou a aprovada): oferecida como "Manter a forma …" e enviada exatamente como
+ *   está. Na negociação ela vem pré-marcada: um envio só de desconto não troca a forma (nem replaneja as parcelas).
  * - `onEnviado`: na negociação, a frase da resposta ("Negociação aprovada: V3" ou "A negociação foi para o
  *   Diretor"); na revisão interna, `null`. Nenhum número de margem ou limite chega aqui.
  */
@@ -45,22 +36,22 @@ export function Envio({
   onFechar,
   onEnviado,
   depoisDaVenda = false,
-  formaAtual = null,
 }: {
   ficha: FichaPrecificacao;
   onFechar: () => void;
   onEnviado?: (texto: string | null) => void;
   depoisDaVenda?: boolean;
-  formaAtual?: string | null;
 }) {
   const est = estrategicoOk(ficha);
   const a = useAcao();
-  const inicial = opcaoDaForma(formaAtual);
+  // A forma vigente vem só como rótulo; o inverso dá o objeto exato que ela tem (tipo, parcelas, antecipação).
+  const rotuloVigente = ficha.formaVigente;
+  const vigente = rotuloVigente ? formaDoRotulo(rotuloVigente) : null;
   const [tipo, setTipo] = useState<TipoVersao>(depoisDaVenda ? "negociacao_cliente" : ficha.tipoSugerido);
   const [motivo, setMotivo] = useState(ficha.motivoSugerido ?? "");
   const [valorNegociado, setValorNegociado] = useState("");
-  const [forma, setForma] = useState(inicial?.forma ?? String(FORMA_REFERENCIA));
-  const [parcelas, setParcelas] = useState(inicial?.parcelas ?? "4");
+  const [forma, setForma] = useState(vigente && (depoisDaVenda || ficha.tipoSugerido === "negociacao_cliente") ? MANTER : String(FORMA_REFERENCIA));
+  const [parcelas, setParcelas] = useState("4");
   const [preco, setPreco] = useState("");
   const [precoMexido, setPrecoMexido] = useState(false);
   const [alteracao, setAlteracao] = useState("");
@@ -72,10 +63,12 @@ export function Envio({
     cotados === 0 ? MSG_SEM_ITEM_COTADO : ficha.itensSemCotacao.length > 0 ? msgSemCotacao(ficha.itensSemCotacao[0].servico) : null;
 
   const boleto = forma === "boleto";
-  const sugerido = est && !boleto ? reaisParaCampo(est.precificacao.porForma[Number(forma)].preco) : "";
+  const manter = forma === MANTER && vigente !== null;
+  const sugerido = est && !boleto && !manter ? reaisParaCampo(est.precificacao.porForma[Number(forma)].preco) : "";
   const campoPreco = precoMexido ? preco : sugerido;
 
   function montarForma(): FormaPagamento {
+    if (manter && vigente) return { ...vigente };
     if (boleto) return { tipo: "boleto", parcelas: Number(parcelas) };
     const f = FORMAS_SIMULADOR[Number(forma)].forma;
     return { ...f };
@@ -167,10 +160,11 @@ export function Envio({
         )}
         <Campo label="Forma de pagamento proposta" className="lg:col-span-2">
           <Select value={forma} onChange={(v) => { setForma(v); a.limparCampo("forma"); }} className="w-full">
+            {vigente && <option value={MANTER}>{depoisDaVenda ? "Manter a forma da venda" : "Manter a forma aprovada"}: {rotuloVigente}</option>}
             {INDICES_FORMAS_PROPOSTA.map((i) => <option key={FORMAS_SIMULADOR[i].rotulo} value={String(i)}>{FORMAS_SIMULADOR[i].rotulo}</option>)}
             <option value="boleto">Boleto</option>
           </Select>
-          {formaAtual && <span className="mt-1 block text-[12px] text-cinza">{depoisDaVenda ? "Forma da venda" : "Forma aprovada"}: {formaAtual}</span>}
+          {vigente && !manter && <span className="mt-1 block text-[12px] text-texto">A forma muda: {depoisDaVenda ? "a da venda" : "a aprovada"} é {rotuloVigente}.</span>}
           {msgCampo("forma")}
         </Campo>
         {boleto && (
@@ -184,7 +178,7 @@ export function Envio({
             <input
               inputMode="decimal"
               className={`${inputCls} ${marca("preco")}`}
-              placeholder={boleto ? "Calculado pelo sistema" : undefined}
+              placeholder={boleto || manter ? "Calculado pelo sistema" : undefined}
               value={campoPreco}
               onChange={(e) => { setPreco(e.target.value); setPrecoMexido(true); a.limparCampo("preco"); }}
             />

@@ -88,6 +88,7 @@ function PassageirosDaNegociacao({
         removidos={removidos}
         marcados={marcados}
         alternar={alternar}
+        dicaRemovido="Removido do cadastro. Desmarque para tirar da negociação."
         erro={a.campos.passageiros ? <span className="mt-1 block text-[12px] text-texto">{a.campos.passageiros}</span> : null}
       />
       <p className="mt-2 text-[13px] text-cinza">Destino e datas não mudam na negociação. Os passageiros da viagem só mudam quando a negociação é aprovada.</p>
@@ -129,7 +130,6 @@ function Desistir({ viagemId }: { viagemId: string }) {
  */
 export function BlocoNegociacao({
   ficha,
-  formaVenda,
   pessoas,
   removidos,
   editor,
@@ -137,8 +137,6 @@ export function BlocoNegociacao({
   somenteLeitura = false,
 }: {
   ficha: FichaPrecificacao;
-  /** Rótulo da forma da venda ("Boleto em 2x"), pré-marcada no envio. */
-  formaVenda: string;
   pessoas: PessoaOpcao[];
   removidos: { id: string; nome: string }[];
   editor?: ReactNode;
@@ -207,7 +205,6 @@ export function BlocoNegociacao({
             key={ficha.atualizadoEm}
             ficha={ficha}
             depoisDaVenda
-            formaAtual={formaVenda}
             onFechar={() => setEnviando(false)}
             onEnviado={setAviso}
           />

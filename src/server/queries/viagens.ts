@@ -171,6 +171,13 @@ export type FichaPrecificacao = {
   motivoSugerido: string | null;
   /** Negociação depois da venda em andamento (aberta ou enviada), com o nome de quem abriu e a data ISO. */
   negociacao: { situacao: "aberta" | "enviada"; motivo: string; abertaPor: string; abertaEm: string; passageiros: string[] | null } | null;
+  /**
+   * Rótulo da forma de pagamento da versão vigente (a da venda depois da venda; antes, a aprovada), o mesmo da
+   * proposta ao cliente ("Boleto em 2x"): o envio o oferece como "manter a forma" (`formaDoRotulo` o desfaz), para uma
+   * negociação só de preço não trocar a forma. Só o rótulo, sem o objeto da forma (nada de `parcelas` para consultor
+   * e operacional). `null` sem versão vigente.
+   */
+  formaVigente: string | null;
 };
 
 export type VersaoFicha = {
@@ -596,6 +603,7 @@ export async function obterPrecificacao(viagemId: string): Promise<FichaPrecific
     tipoSugerido: "revisao_interna",
     motivoSugerido: null,
     negociacao: null,
+    formaVigente: null,
   };
   const [neg] = await db
     .select({ n: negociacoes, abertaPor: usuarios.nome })
@@ -612,6 +620,19 @@ export async function obterPrecificacao(viagemId: string): Promise<FichaPrecific
       passageiros: neg.n.passageiros,
     };
   }
+  // Versão vigente (spec §6.2): a da venda depois da venda; antes, a aprovada. Só a forma sai daqui.
+  const [vigente] =
+    v.status === "vendida"
+      ? await db
+          .select({ forma: versoesPrecificacao.forma })
+          .from(vendas)
+          .innerJoin(versoesPrecificacao, eq(versoesPrecificacao.id, vendas.versaoId))
+          .where(eq(vendas.viagemId, v.id))
+          .limit(1)
+      : v.versaoAprovadaId
+        ? await db.select({ forma: versoesPrecificacao.forma }).from(versoesPrecificacao).where(eq(versoesPrecificacao.id, v.versaoAprovadaId))
+        : [];
+  if (vigente) resposta.formaVigente = rotuloForma(vigente.forma as FormaPagamento);
   resposta.tipoSugerido = v.notaCliente !== null || v.versaoAprovadaId !== null || neg ? "negociacao_cliente" : "revisao_interna";
   resposta.motivoSugerido = neg?.n.motivo ?? v.notaCliente ?? null;
   const estrategico = veCamadaEstrategica(usuario.perfil);
