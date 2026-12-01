@@ -366,6 +366,36 @@ describe("fecharVenda", () => {
     expect(l).toMatchObject({ descricao: "Repasse: escolha o fornecedor na viagem", exigeIndividual: true, vendaACompletar: true });
   });
 
+  /** Versão anterior à Etapa 4: tira o fornecedor das cotações escolhidas (as de `manter` ficam como estão). */
+  async function semFornecedor(versaoId: string, manter: string[] = []) {
+    const ver = await versao(versaoId);
+    const snap = ver.snapshot as Snapshot;
+    const itens = snap.itens.map((i) =>
+      manter.includes(i.id) ? i : { ...i, escolhida: { ...i.escolhida, fornecedorId: null, fornecedor: null } },
+    );
+    await db.update(versoesPrecificacao).set({ snapshot: { ...snap, itens } }).where(eq(versoesPrecificacao.id, versaoId));
+  }
+
+  it("cartão direto com todas as cotações sem fornecedor: recusado sem gravar nada", async () => {
+    const forma: FormaPagamento = { tipo: "cartao_fornecedor", parcelas: 1 };
+    const { u, viagemId, versaoId } = await aprovada(forma);
+    await semFornecedor(versaoId);
+    expect(await comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, forma }))).toEqual({
+      ok: false,
+      erro: "Venda no cartão do fornecedor precisa de pelo menos uma cotação com fornecedor cadastrado. Ajuste as cotações antes de fechar.",
+    });
+    await nadaGravado(viagemId);
+    expect((await viagem(viagemId)).status).toBe("aprovado");
+  });
+
+  it("cartão direto com uma cotação com fornecedor e outra sem: o aceite passa", async () => {
+    const forma: FormaPagamento = { tipo: "cartao_fornecedor", parcelas: 1 };
+    const { u, viagemId, versaoId } = await aprovada(forma);
+    const snap = (await versao(versaoId)).snapshot as Snapshot;
+    await semFornecedor(versaoId, [snap.itens.find((i) => i.tipo !== "Taxa")!.id]);
+    expect(await comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, forma }))).toMatchObject({ ok: true });
+  });
+
   it("não aprovado: recusado", async () => {
     const { u, viagemId } = await aprovada();
     expect(await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "pix", parcelas: 1 }, motivo: MOTIVO_FORMA }))).toMatchObject({ ok: true });

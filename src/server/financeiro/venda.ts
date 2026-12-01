@@ -11,7 +11,7 @@ import {
   primeiroVencimentoProvisorio,
   vencimentoPadraoFornecedor,
 } from "@/domain/venda";
-import { MSG_PARCELAS } from "@/domain/venda-entrada";
+import { MSG_CARTAO_SEM_FORNECEDOR, MSG_PARCELAS } from "@/domain/venda-entrada";
 import { registrarAuditoria } from "@/server/auditoria";
 import type { Transacao } from "@/server/db/client";
 import { fornecedores, parcelasReceber, vendas, type versoesPrecificacao } from "@/server/db/schema";
@@ -64,6 +64,9 @@ export async function lancarVendaNa(
           .from(fornecedores)
           .where(inArray(fornecedores.id, idsFornecedores));
   const contas = contasDoSnapshot(snapshot, Object.fromEntries(modalidades.map((m) => [m.id, m.modalidade])), v.fim);
+  // Versões anteriores à Etapa 4 podem ter cotações sem fornecedor; no cartão direto a conferência não teria o que escolher.
+  if (forma.tipo === "cartao_fornecedor" && contas.every((c) => c.fornecedorId === null))
+    throw new Desfazer(falha(MSG_CARTAO_SEM_FORNECEDOR));
   const vencimento = vencimentoPadraoFornecedor(v.inicio, dados.aceiteEm);
   const agora = new Date();
   const audit = (tabela: string, linha: { id: string } & Record<string, unknown>) =>

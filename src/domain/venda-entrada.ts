@@ -20,6 +20,8 @@ export const MSG_NAO_APROVADO = "Orçamento ainda não aprovado pelo Diretor";
 export const MSG_AGUARDANDO_DIRETOR =
   "Orçamento aguardando aprovação do Diretor";
 export const MSG_PARCELAS = "Número de parcelas inválido";
+export const MSG_CARTAO_SEM_FORNECEDOR =
+  "Venda no cartão do fornecedor precisa de pelo menos uma cotação com fornecedor cadastrado. Ajuste as cotações antes de fechar.";
 export const MSG_ACEITE = "Informe a data do aceite";
 export const MSG_VENCIMENTO = "Informe o vencimento";
 export const MSG_FATURA_NOME = "Informe o nome da fatura";
