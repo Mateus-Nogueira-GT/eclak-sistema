@@ -340,8 +340,9 @@ const EMBUTIDOS_DATA: Record<number, FormatoData> = {
 };
 
 /**
- * Formato próprio (`formatCode`) é de data se tem d, m ou y fora de aspas, colchetes (cor, moeda, condição) e
- * caracteres escapados (\x, _x, *x). Com h ou s e sem d nem y, o m é minuto: h:mm é só hora, não data.
+ * Formato próprio (`formatCode`) é de data se tem d, m ou y fora de aspas, colchetes (cor, moeda, condição; [h], [m]
+ * e [s] de duração contam como hora) e caracteres escapados (\x, _x, *x). Com h ou s e sem d nem y, o m é minuto:
+ * h:mm é só hora, não data.
  */
 function formatoProprio(codigo: string): FormatoData | null {
   let limpo = "";
@@ -352,6 +353,8 @@ function formatoProprio(codigo: string): FormatoData | null {
       i = fim < 0 ? codigo.length : fim;
     } else if (c === "[") {
       const fim = codigo.indexOf("]", i + 1);
+      // [h], [mm], [ss]: tempo decorrido (duração), que conta como hora; o resto entre colchetes é cor, moeda ou condição.
+      if (fim > 0 && /^[hms]+$/i.test(codigo.slice(i + 1, fim))) limpo += "h";
       i = fim < 0 ? codigo.length : fim;
     } else if (c === "\\" || c === "_" || c === "*") i++;
     else limpo += c.toLowerCase();

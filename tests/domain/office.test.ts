@@ -141,12 +141,12 @@ describe("textoDoXlsx", () => {
   describe("datas pelo estilo da célula (xl/styles.xml)", () => {
     // cellXfs (índice = atributo s): 0 geral, 1 embutido 14, 2 próprio data+hora, 3 próprio "dias" entre aspas,
     // 4 próprio [Red], 5 embutido 22, 6 embutido 20 (só hora), 7 próprio texto escapado, 8 moeda com [$R$-416],
-    // 9 próprio mmm/yy, 10 próprio só hora (h:mm), 11 id sem numFmt (fica como número).
+    // 9 próprio mmm/yy, 10 próprio só hora (h:mm), 11 id sem numFmt (fica como número), 12 [h]:mm e 13 [mm]:ss (duração).
     // Iscas: o xf de cellStyleXfs vem antes e o numFmt de dxfs (fora de numFmts) reusa o id 165 com formato de data.
     const ESTILOS = `<styleSheet>
-<numFmts count="6"><numFmt numFmtId="164" formatCode="dd/mm/yyyy\\ hh:mm"/><numFmt numFmtId="165" formatCode="0.00&quot; dias&quot;"/><numFmt numFmtId="166" formatCode="[Red]0.00"/><numFmt numFmtId="167" formatCode="\\d0"/><numFmt numFmtId="168" formatCode="[$R$-416]\\ #,##0.00"/><numFmt numFmtId="169" formatCode="mmm/yy"/><numFmt numFmtId="170" formatCode="h:mm"/></numFmts>
+<numFmts count="6"><numFmt numFmtId="164" formatCode="dd/mm/yyyy\\ hh:mm"/><numFmt numFmtId="165" formatCode="0.00&quot; dias&quot;"/><numFmt numFmtId="166" formatCode="[Red]0.00"/><numFmt numFmtId="167" formatCode="\\d0"/><numFmt numFmtId="168" formatCode="[$R$-416]\\ #,##0.00"/><numFmt numFmtId="169" formatCode="mmm/yy"/><numFmt numFmtId="170" formatCode="h:mm"/><numFmt numFmtId="171" formatCode="[h]:mm"/><numFmt numFmtId="172" formatCode="[mm]:ss"/></numFmts>
 <cellStyleXfs count="2"><xf numFmtId="14"/><xf numFmtId="14"/></cellStyleXfs>
-<cellXfs count="12"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="22"/><xf numFmtId="20"/><xf numFmtId="167"/><xf numFmtId="168"/><xf numFmtId="169"/><xf numFmtId="170"/><xf numFmtId="999"/></cellXfs>
+<cellXfs count="12"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="22"/><xf numFmtId="20"/><xf numFmtId="167"/><xf numFmtId="168"/><xf numFmtId="169"/><xf numFmtId="170"/><xf numFmtId="999"/><xf numFmtId="171"/><xf numFmtId="172"/></cellXfs>
 <dxfs count="1"><dxf><numFmt numFmtId="165" formatCode="yyyy-mm-dd"/></dxf></dxfs>
 </styleSheet>`;
     const umaAba = (linhas: string, workbook = `<workbook><sheets><sheet name="A" r:id="rId1"/></sheets></workbook>`) =>
@@ -174,6 +174,11 @@ describe("textoDoXlsx", () => {
     it("só hora (embutido 20 e h:mm próprio) sai hh:mm; texto, booleano, erro e valor inválido com estilo de data não mudam", () => {
       const bytes = umaAba(`<row>${c(6, "0.5")}${c(10, "0.75")}${c(1, "1", "s")}${c(1, "1", "b")}${c(1, "#N/A", "e")}${c(1, "-3")}${c(1, "abc")}${c(1, "x", "str")}</row>`);
       expect(textoDoXlsx(bytes)).toBe("Aba: A\n12:00,18:00,,VERDADEIRO,#N/A,-3,abc,x");
+    });
+
+    it("duração ([h]:mm, [mm]:ss) não vira data: abaixo de um dia sai hh:mm, acima fica o número", () => {
+      const bytes = umaAba(`<row>${c(12, "0.5")}${c(12, "1.5")}${c(13, "0.25")}</row>`);
+      expect(textoDoXlsx(bytes)).toBe("Aba: A\n12:00,1.5,06:00");
     });
 
     it("sistema de datas 1904 (workbookPr date1904)", () => {
