@@ -52,6 +52,7 @@ function DialogoLink({ dados, onFechar }: { dados: LinkGerado; onFechar: () => v
       eyebrow={dados.eyebrow}
       titulo={dados.titulo}
       onFechar={onFechar}
+      fecharAoClicarFora={false}
       rodape={<Botao variante="secundario" onClick={onFechar}>Fechar</Botao>}
     >
       <div className="px-6 py-5">

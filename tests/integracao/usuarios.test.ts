@@ -7,7 +7,7 @@ import { supabaseAdmin } from "@/server/supabase";
 import { db } from "@/server/db/client";
 import { auditoria, usuarios } from "@/server/db/schema";
 import { PERFIS_VALORES } from "@/domain/perfis";
-import { GET as confirmar } from "@/app/auth/confirmar/route";
+import { GET as abrirLink, POST as confirmarLink } from "@/app/auth/confirmar/route";
 import {
   alterarUsuario,
   criarUsuario,
@@ -35,10 +35,18 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-/** O link abre a rota de confirmação e leva a /definir-senha (o token vale). */
+/**
+ * Abre o link como a pessoa: o GET mostra a página com o botão (sem gastar o token) e o clique em "Criar minha
+ * senha" faz o POST com `token_hash` e `type`, que valida e leva a /definir-senha.
+ */
 async function abrir(link: string) {
   const url = new URL(link);
-  return confirmar(new NextRequest(`http://localhost:3000${url.pathname}${url.search}`));
+  const pagina = await abrirLink(new NextRequest(`http://localhost:3000${url.pathname}${url.search}`));
+  expect(pagina.status).toBe(200);
+  const corpo = new FormData();
+  corpo.set("token_hash", url.searchParams.get("token_hash")!);
+  corpo.set("type", url.searchParams.get("type")!);
+  return confirmarLink(new NextRequest(`http://localhost:3000${url.pathname}`, { method: "POST", body: corpo }));
 }
 
 /** Nada da auditoria do usuário contém o token do link. */

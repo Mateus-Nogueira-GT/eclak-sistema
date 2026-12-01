@@ -12,10 +12,13 @@ import { dataBr, formatarMoeda, reaisParaCampo } from "../../viagens/formatos";
 
 export type ContaOpcao = { id: string; nome: string };
 
-/** Janela sobre a lista (o mesmo molde do formulário de lançamento). */
-export function Dialogo({ eyebrow, titulo, largura = "max-w-[640px]", onFechar, children, rodape }: { eyebrow: string; titulo: string; largura?: string; onFechar: () => void; children: ReactNode; rodape: ReactNode }) {
+/**
+ * Janela sobre a lista (o mesmo molde do formulário de lançamento). Um clique fora fecha, salvo com
+ * `fecharAoClicarFora={false}` (ex.: o link de convite, que se perderia): aí só os botões fecham.
+ */
+export function Dialogo({ eyebrow, titulo, largura = "max-w-[640px]", onFechar, children, rodape, fecharAoClicarFora = true }: { eyebrow: string; titulo: string; largura?: string; onFechar: () => void; children: ReactNode; rodape: ReactNode; fecharAoClicarFora?: boolean }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-texto/40 p-4 pt-[6vh]" onClick={onFechar}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-texto/40 p-4 pt-[6vh]" onClick={fecharAoClicarFora ? onFechar : undefined}>
       <div role="dialog" aria-label={titulo} className={`w-full ${largura} rounded-[7px] bg-white shadow-[0_18px_48px_rgba(51,49,50,0.22)]`} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-linha px-6 py-4">
           <div>

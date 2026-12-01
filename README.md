@@ -232,3 +232,5 @@ npx tsx scripts/criar-diretor.ts "<nome>" <email>
 ```
 
 Use o Session pooler também aqui: a Direct connection é só IPv6. O script não envia e-mail: ele mostra o link de convite no terminal, uma vez. Envie o link à pessoa, que o abre, define a senha em `/definir-senha` e entra. Novos usuários são criados pelo Diretor em Usuários e acessos.
+
+Se o link se perder ou expirar, ou se o único Diretor esquecer a senha, gere um link de nova senha pelo terminal, com as mesmas variáveis: `npx tsx scripts/link-nova-senha.ts <email>` (só para usuário ativo; mostra o link uma vez e não grava nada).

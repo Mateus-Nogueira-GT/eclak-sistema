@@ -4,7 +4,7 @@ vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSup
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { supabaseAdmin } from "@/server/supabase";
-import { GET as confirmar } from "@/app/auth/confirmar/route";
+import { GET as abrirLink, POST as confirmarLink } from "@/app/auth/confirmar/route";
 import { definirSenha } from "@/server/actions/senha";
 import { anonClient, comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 
@@ -54,52 +54,87 @@ describe("link do e-mail -> definir senha -> entrar", () => {
 
 describe("rota /auth/confirmar", () => {
   beforeEach(limparBanco);
-  const req = (q: string) => new NextRequest(`http://localhost:3000/auth/confirmar${q}`);
+  const BASE = "http://localhost:3000";
+  const abrir = (q: string, base = BASE) => abrirLink(new NextRequest(`${base}/auth/confirmar${q}`));
+  const clicar = (campos: Record<string, string>, base = BASE) =>
+    confirmarLink(new NextRequest(`${base}/auth/confirmar`, { method: "POST", body: form(campos) }));
 
-  it("token válido de convite redireciona para /definir-senha", async () => {
-    const token = await tokenDe("invite", `rota-${randomUUID()}@eclak.test`);
-    const r = await confirmar(req(`?token_hash=${token}&type=invite`));
+  it("GET só mostra a página com o botão: não valida nem gasta o token", async () => {
+    const token = await tokenDe("invite", `pagina-${randomUUID()}@eclak.test`);
+    const r = await abrir(`?token_hash=${token}&type=invite`);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toContain("text/html");
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(r.headers.get("set-cookie")).toBeNull();
+    const html = await r.text();
+    expect(html).toContain("Criar minha senha");
+    expect(html).toMatch(/<form[^>]*method="post"/);
+    expect(html).toContain(`name="token_hash" value="${token}"`);
+    expect(html).toContain('name="type" value="invite"');
+  });
+
+  it("prévia do WhatsApp: GET duas vezes e depois o POST ainda leva a /definir-senha", async () => {
+    const token = await tokenDe("invite", `previa-${randomUUID()}@eclak.test`);
+    expect((await abrir(`?token_hash=${token}&type=invite`)).status).toBe(200);
+    expect((await abrir(`?token_hash=${token}&type=invite`)).status).toBe(200);
+    const r = await clicar({ token_hash: token, type: "invite" });
     expect(r.status).toBe(303);
+    expect(r.headers.get("location")).toBe("/definir-senha");
+    expect(r.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("POST com token válido de recuperação leva a /definir-senha", async () => {
+    const t = await criarUsuarioTeste("consultor");
+    const token = await tokenDe("recovery", t.email);
+    const r = await clicar({ token_hash: token, type: "recovery" });
     expect(r.headers.get("location")).toBe("/definir-senha");
   });
 
-  it("token válido de recuperação redireciona para /definir-senha", async () => {
-    const t = await criarUsuarioTeste("consultor");
-    const token = await tokenDe("recovery", t.email);
-    const r = await confirmar(req(`?token_hash=${token}&type=recovery`));
-    expect(r.headers.get("location")).toBe("/definir-senha");
+  it.each(["?type=invite", "?token_hash=abc&type=signup", "?token_hash=abc", ""])(
+    "GET com link malformado (%s) volta para /login?erro=link",
+    async (q) => {
+      const r = await abrir(q);
+      expect(r.status).toBe(303);
+      expect(r.headers.get("location")).toBe("/login?erro=link");
+    },
+  );
+
+  it("GET escapa o token na página", async () => {
+    const r = await abrir(`?token_hash=${encodeURIComponent('"><script>alert(1)</script>')}&type=invite`);
+    const html = await r.text();
+    expect(html).not.toContain("<script>alert(1)</script>");
+    expect(html).toContain("&quot;&gt;&lt;script&gt;");
   });
 
   it.each([
-    "?token_hash=invalido&type=invite",
-    "?type=invite",
-    "?token_hash=abc&type=signup",
-    "",
-  ])("link inválido (%s) volta para /login?erro=link", async (q) => {
-    const r = await confirmar(req(q));
+    { token_hash: "invalido", type: "invite" },
+    { type: "invite" },
+    { token_hash: "abc", type: "signup" },
+    {},
+  ])("POST com link inválido (%o) volta para /login?erro=link", async (campos) => {
+    const r = await clicar(campos as Record<string, string>);
     expect(r.status).toBe(303);
     expect(r.headers.get("location")).toBe("/login?erro=link");
   });
 
   it("servidor ligado em 0.0.0.0: Location relativo, sem host", async () => {
     const token = await tokenDe("invite", `bind-${randomUUID()}@eclak.test`);
-    const ok = await confirmar(
-      new NextRequest(`http://0.0.0.0:3995/auth/confirmar?token_hash=${token}&type=invite`),
-    );
-    const erro = await confirmar(
-      new NextRequest("http://0.0.0.0:3995/auth/confirmar?token_hash=x&type=invite"),
-    );
-    for (const r of [ok, erro]) {
+    const bind = "http://0.0.0.0:3995";
+    const ok = await clicar({ token_hash: token, type: "invite" }, bind);
+    const erro = await clicar({ token_hash: "x", type: "invite" }, bind);
+    const malformado = await abrir("?type=invite", bind);
+    expect(ok.headers.get("location")).toBe("/definir-senha");
+    for (const r of [ok, erro, malformado]) {
       const loc = r.headers.get("location")!;
       expect(loc.startsWith("/")).toBe(true);
       expect(loc).not.toContain("0.0.0.0");
     }
   });
 
-  it("o mesmo link não serve duas vezes", async () => {
+  it("o mesmo link não serve duas vezes (segundo POST)", async () => {
     const token = await tokenDe("invite", `duas-${randomUUID()}@eclak.test`);
-    await confirmar(req(`?token_hash=${token}&type=invite`));
-    const r = await confirmar(req(`?token_hash=${token}&type=invite`));
+    expect((await clicar({ token_hash: token, type: "invite" })).headers.get("location")).toBe("/definir-senha");
+    const r = await clicar({ token_hash: token, type: "invite" });
     expect(r.headers.get("location")).toBe("/login?erro=link");
   });
 });
