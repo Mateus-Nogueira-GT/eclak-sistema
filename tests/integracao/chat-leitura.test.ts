@@ -1,4 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
+import { strToU8, zipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
@@ -329,6 +330,30 @@ describe("ferramentas de leitura do Drive", () => {
         size: "500",
         webViewLink: "https://drive.google.com/file/d/img-1/view",
       },
+      "docx-1": {
+        id: "docx-1",
+        name: "contrato.docx",
+        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        parents: ["pub-1"],
+        size: "900",
+        webViewLink: "https://drive.google.com/file/d/docx-1/view",
+      },
+      "docx-ruim": {
+        id: "docx-ruim",
+        name: "falso.docx",
+        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        parents: ["pub-1"],
+        size: "40",
+        webViewLink: "https://drive.google.com/file/d/docx-ruim/view",
+      },
+      "xlsx-ruim": {
+        id: "xlsx-ruim",
+        name: "custos.xlsx",
+        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        parents: ["pub-1"],
+        size: "40",
+        webViewLink: "https://drive.google.com/file/d/xlsx-ruim/view",
+      },
       "arq-fora": {
         id: "arq-fora",
         name: "secreto.txt",
@@ -339,6 +364,14 @@ describe("ferramentas de leitura do Drive", () => {
       },
     };
     const pdfBytes = pdfMinimo("Voucher Hotel Roma passaporte BR987654");
+    const docxBytes = zipSync({
+      "word/document.xml": strToU8(
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+          "<w:p><w:r><w:t>Contrato Roma &amp; Paris</w:t></w:r></w:p>" +
+          "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Passaporte</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>BR987654</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
+          "</w:body></w:document>",
+      ),
+    });
 
     return (async (url: string | URL | Request) => {
       const u = new URL(String(url));
@@ -360,6 +393,9 @@ describe("ferramentas de leitura do Drive", () => {
         const id = decodeURIComponent(mFile[1]);
         if (u.searchParams.get("alt") === "media") {
           if (id === "pdf-1") return new Response(Buffer.from(pdfBytes), { status: 200, headers: { "Content-Type": "application/pdf" } });
+          if (id === "docx-1") return new Response(Buffer.from(docxBytes), { status: 200, headers: { "Content-Type": "application/octet-stream" } });
+          if (id === "docx-ruim") return new Response("%PDF-1.4 não é zip", { status: 200, headers: { "Content-Type": "application/octet-stream" } });
+          if (id === "xlsx-ruim") return new Response("isto não é um zip", { status: 200, headers: { "Content-Type": "application/octet-stream" } });
           if (id === "txt-grande") return new Response("x".repeat(25_000), { status: 200, headers: { "Content-Type": "text/plain" } });
           return new Response(null, { status: 404 });
         }
@@ -437,6 +473,36 @@ describe("ferramentas de leitura do Drive", () => {
     const rFora = resultado(pedidos[1], 4);
     expect(rFora.is_error).toBe(true);
     expect(rFora.content).toContain("Arquivo não encontrado");
+  });
+
+  it("drive_ler_arquivo lê Word (.docx) com máscara e devolve o erro padrão para Excel (.xlsx) corrompido", async () => {
+    definirBuscarDoChatParaTestes(driveBuscar());
+    const pedidos = provedorFalso([
+      {
+        parada: "tool_use",
+        conteudo: [
+          usoDe("o1", "drive_ler_arquivo", { arquivo: "docx-1" }),
+          usoDe("o2", "drive_ler_arquivo", { arquivo: "xlsx-ruim" }),
+          usoDe("o3", "drive_ler_arquivo", { arquivo: "docx-ruim" }),
+        ],
+      },
+      { parada: "end_turn", texto: "Lido.", conteudo: [textoDe("Lido.")] },
+    ]);
+    await comSessao(f.u.id, () => conversar([{ de: "eu", texto: "Ler Word e Excel" }]));
+
+    const rDocx = resultado(pedidos[1], 0);
+    expect(rDocx.is_error).toBeFalsy();
+    const dDocx = JSON.parse(rDocx.content);
+    expect(dDocx.texto).toBe("Contrato Roma & Paris\nPassaporte | [PASSAPORTE]");
+    expect(dDocx.mime).toBe("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+
+    const rXlsx = resultado(pedidos[1], 1);
+    expect(rXlsx.is_error).toBe(true);
+    expect(rXlsx.content).toBe("Este arquivo não tem texto que eu consiga ler; o link é https://drive.google.com/file/d/xlsx-ruim/view");
+
+    const rDocxRuim = resultado(pedidos[1], 2);
+    expect(rDocxRuim.is_error).toBe(true);
+    expect(rDocxRuim.content).toBe("Este arquivo não tem texto que eu consiga ler; o link é https://drive.google.com/file/d/docx-ruim/view");
   });
 
   it("drive_buscar consulta a segunda página quando a primeira só traz arquivo fora da raiz", async () => {

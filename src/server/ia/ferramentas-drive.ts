@@ -5,6 +5,7 @@ import { configDrive } from "@/server/integracoes/config";
 import { clienteDrive, LIMITE_UPLOAD_BYTES, MIME_PASTA, type ItemDrive } from "@/server/integracoes/drive";
 import { ErroIntegracao } from "@/server/integracoes/http";
 import type { FerramentaIA } from "@/server/integracoes/ia";
+import { ErroLeitura, textoDoDocx, textoDoXlsx } from "@/server/integracoes/office";
 import { textoDoPdf } from "@/server/integracoes/pdf";
 import { caminhoAteARaiz, descendeDe, refsDaViagem } from "./alcance";
 import { ERRO_DO_SERVICO } from "./erros-servico";
@@ -26,6 +27,8 @@ const MIME_EXPORT: Record<string, "text/plain" | "text/csv"> = {
   "application/vnd.google-apps.presentation": "text/plain",
 };
 const MIME_TEXTO = new Set(["text/plain", "text/csv", "text/markdown"]);
+const MIME_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 export const FERRAMENTAS_LEITURA_DRIVE: FerramentaIA[] = [
   {
@@ -60,7 +63,7 @@ export const FERRAMENTAS_LEITURA_DRIVE: FerramentaIA[] = [
   {
     name: "drive_ler_arquivo",
     description:
-      "Lê o texto de um arquivo do Google Drive (Google Docs, Planilhas, Apresentações, PDF com texto, TXT, CSV ou Markdown, até 5 MB e 20.000 caracteres).",
+      "Lê o texto de um arquivo do Google Drive (Google Docs, Planilhas, Apresentações, PDF com texto, Word .docx, Excel .xlsx, TXT, CSV ou Markdown, até 5 MB e 20.000 caracteres).",
     input_schema: {
       type: "object",
       properties: {
@@ -262,7 +265,7 @@ export async function executarLeituraDrive(
         }
         throw e;
       }
-    } else if (item.mime === "application/pdf" || MIME_TEXTO.has(item.mime)) {
+    } else if (item.mime === "application/pdf" || item.mime === MIME_DOCX || item.mime === MIME_XLSX || MIME_TEXTO.has(item.mime)) {
       if (item.tamanho !== null && item.tamanho > LIMITE_UPLOAD_BYTES) {
         return { conteudo: msgIlegivel(item.link), erro: true };
       }
@@ -277,6 +280,15 @@ export async function executarLeituraDrive(
       }
       if (item.mime === "application/pdf") {
         bruto = await textoDoPdf(baixado.bytes);
+        if (bruto.trim() === "") return { conteudo: msgIlegivel(item.link), erro: true };
+      } else if (item.mime === MIME_DOCX || item.mime === MIME_XLSX) {
+        // Word/Excel corrompido, que não é zip ou grande demais descompactado: mesma resposta do PDF sem texto.
+        try {
+          bruto = item.mime === MIME_DOCX ? textoDoDocx(baixado.bytes) : textoDoXlsx(baixado.bytes);
+        } catch (e) {
+          if (e instanceof ErroLeitura) return { conteudo: msgIlegivel(item.link), erro: true };
+          throw e;
+        }
         if (bruto.trim() === "") return { conteudo: msgIlegivel(item.link), erro: true };
       } else {
         bruto = new TextDecoder("utf-8").decode(baixado.bytes);
