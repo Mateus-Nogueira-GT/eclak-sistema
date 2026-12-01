@@ -1,8 +1,9 @@
 import "server-only";
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { ResultadoVersao, Snapshot } from "@/domain/aprovacoes";
 import { formatarReais } from "@/domain/dinheiro";
+import { retratoMudou } from "@/domain/faturas";
 import { diferencasEntreVersoes, pagoAcimaHoje, precoPorItemDaVersao, type DiferencaItem, type ResumoAplicacao, type TipoVersao } from "@/domain/negociacao";
 import { PERFIS_FINANCEIRO, veCamadaEstrategica } from "@/domain/perfis";
 import type { FormaPagamento, TipoItem } from "@/domain/precificacao";
@@ -14,6 +15,8 @@ import {
   clientes,
   contasPagar,
   dailies,
+  faturas,
+  faturasVersoes,
   fornecedores,
   negociacoes,
   pagamentosFornecedor,
@@ -26,6 +29,7 @@ import {
   viagemPassageiros,
   viagens,
 } from "@/server/db/schema";
+import { situacaoAtualDasVendas } from "@/server/financeiro/faturas";
 import { regrasDaVersao } from "@/server/queries/regras";
 import { valoresAoClienteDaVersao } from "@/server/queries/viagens";
 import { travarViagem } from "@/server/trava-viagem";
@@ -300,10 +304,17 @@ async function loteDa(ver: VersaoLinha): Promise<VersaoLinha[]> {
  * - passageiro sem documento: os que entraram em qualquer versão, uma vez por pessoa, que ainda viajam e seguem sem
  *   documento hoje;
  * - dailies: uma só, com o limite na aplicação mais recente do lote que mudou os passageiros;
- * - fatura desatualizada: uma só, se alguma versão encontrou a fatura emitida;
+ * - fatura desatualizada: uma só, na linha, se a venda tem hoje fatura ativa desatualizada (`desatualizadas`, de
+ *   `vendasComFaturaDesatualizada`); não vem do `faturaEmitida` gravado no resumo (a fatura pode ter sido cancelada
+ *   ou a versão pode não ter mudado o retrato);
  * - taxa não cobrada: só a da linha (cada aplicação recalcula a taxa contra todas as parcelas).
  */
-async function pendenciasDoLote(lote: VersaoLinha[], linha: VersaoLinha, v: typeof viagens.$inferSelect): Promise<PendenciaConferencia[]> {
+async function pendenciasDoLote(
+  lote: VersaoLinha[],
+  linha: VersaoLinha,
+  v: typeof viagens.$inferSelect,
+  desatualizadas: ReadonlySet<string>,
+): Promise<PendenciaConferencia[]> {
   const versoes = lote
     .filter((x) => x.vendaId !== null && x.aplicacao !== null)
     .map((x) => ({ ver: x, ap: x.aplicacao as ResumoAplicacao }))
@@ -444,16 +455,40 @@ async function pendenciasDoLote(lote: VersaoLinha[], linha: VersaoLinha, v: type
     }
   }
 
-  const fatura = recentes.find(({ ap }) => ap.faturaEmitida);
-  if (fatura) out.push({ tipo: "fatura_desatualizada", ...de(fatura.ver.numero, "Fatura emitida desatualizada: Reemitir") });
+  // Fatura desatualizada: o estado da venda hoje (fatura ativa com o retrato mudado), não o que a aplicação encontrou.
+  if (desatualizadas.has(linha.vendaId)) out.push({ tipo: "fatura_desatualizada", ...de(linha.numero, "Fatura emitida desatualizada: Reemitir") });
   if (daLinha && BigInt(daLinha.taxaNaoCobrada) > 0n) {
     out.push({ tipo: "taxa_nao_cobrada", valor: daLinha.taxaNaoCobrada, ...de(linha.numero, `Taxa de ${formatarReais(BigInt(daLinha.taxaNaoCobrada))} que nenhuma parcela leva`) });
   }
   return out;
 }
 
+/**
+ * Vendas com fatura ativa (`cancelada_em IS NULL`) desatualizada hoje, pela mesma regra do arquivo e da reemissão:
+ * `retratoMudou` do retrato da última versão da fatura sobre `situacaoAtualDasVendas`. Uma leitura para todas as
+ * vendas (a lista não consulta por linha).
+ */
+async function vendasComFaturaDesatualizada(vendaIds: (string | null)[]): Promise<Set<string>> {
+  const ids = [...new Set(vendaIds.filter((x): x is string => x !== null))];
+  if (ids.length === 0) return new Set();
+  const ultimaVersao = sql`${faturasVersoes.versao} = (select max(v2.versao) from faturas_versoes v2 where v2.fatura_id = ${faturas.id})`;
+  const ativas = await db
+    .select({ vendaId: faturas.vendaId, dados: faturasVersoes.dados })
+    .from(faturas)
+    .innerJoin(faturasVersoes, and(eq(faturasVersoes.faturaId, faturas.id), ultimaVersao))
+    .where(and(inArray(faturas.vendaId, ids), isNull(faturas.canceladaEm)));
+  if (ativas.length === 0) return new Set();
+  const atuais = await situacaoAtualDasVendas(db, ativas.map((f) => f.vendaId));
+  const mudou = (f: (typeof ativas)[number]) => {
+    const atual = atuais.get(f.vendaId);
+    return atual !== undefined && retratoMudou(f.dados, atual);
+  };
+  return new Set(ativas.filter(mudou).map((f) => f.vendaId));
+}
+
 /** As pendências da linha: as do lote que a conferência carimba (o mesmo número na lista e no detalhe). */
-const pendenciasDaLinha = async (ver: VersaoLinha, v: typeof viagens.$inferSelect) => pendenciasDoLote(await loteDa(ver), ver, v);
+const pendenciasDaLinha = async (ver: VersaoLinha, v: typeof viagens.$inferSelect, desatualizadas: ReadonlySet<string>) =>
+  pendenciasDoLote(await loteDa(ver), ver, v, desatualizadas);
 
 async function montarLinha(l: LinhaLida, anterior: VersaoLinha | null, pendencias: number): Promise<LinhaConferencia> {
   const { ver, v } = l;
@@ -504,7 +539,10 @@ export async function negociacoesAConferir(aba: "a_conferir" | "conferidas"): Pr
   }
   const ultimas = [...grupos.values()];
   const aprovadas = await anterioresAprovadas([...new Set(ultimas.map((l) => l.ver.viagemId))]);
-  const out = await Promise.all(ultimas.map(async (l) => montarLinha(l, anteriorDe(aprovadas, l.ver), (await pendenciasDaLinha(l.ver, l.v)).length)));
+  const desatualizadas = await vendasComFaturaDesatualizada(ultimas.map((l) => l.ver.vendaId));
+  const out = await Promise.all(
+    ultimas.map(async (l) => montarLinha(l, anteriorDe(aprovadas, l.ver), (await pendenciasDaLinha(l.ver, l.v, desatualizadas)).length)),
+  );
   const t = (iso: string | null | undefined) => (iso ? Date.parse(iso) : 0);
   return aba === "a_conferir"
     ? out.sort((a, b) => t(a.aprovadaEm) - t(b.aprovadaEm) || a.numero - b.numero || a.versaoId.localeCompare(b.versaoId))
@@ -528,7 +566,7 @@ export async function detalheDaConferencia(versaoId: string): Promise<DetalheCon
   );
   if (!l || (l.ver.vendaId !== null && l.ver.aplicadaEm === null)) return null;
   const anterior = anteriorDe(await anterioresAprovadas([l.ver.viagemId]), l.ver);
-  const pendencias = await pendenciasDaLinha(l.ver, l.v);
+  const pendencias = await pendenciasDaLinha(l.ver, l.v, await vendasComFaturaDesatualizada([l.ver.vendaId]));
   let venda: DetalheConferencia["venda"] = null;
   if (l.ver.vendaId !== null) {
     const [vd] = await db.select().from(vendas).where(eq(vendas.id, l.ver.vendaId));

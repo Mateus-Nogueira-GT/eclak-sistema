@@ -34,6 +34,7 @@ import {
   comissoes,
   contasPagar,
   cotacoes,
+  faturas,
   fornecedores,
   itensViagem,
   negociacoes,
@@ -47,6 +48,7 @@ import {
 } from "@/server/db/schema";
 import { aprovar, aprovarComAjuste, devolver, enviarParaAprovacao } from "@/server/actions/aprovacoes";
 import { avisosDaCentral, avisosDeNegociacoes } from "@/server/avisos";
+import { cancelarFatura, emitirFatura } from "@/server/actions/faturas";
 import { MSG_CONTA_CANCELADA, PAGAMENTO_NAO_ENCONTRADO, PARCELA_NAO_ENCONTRADA } from "@/server/financeiro/baixas-viagem";
 import { baixarPagamento, baixarParcela, definirFormaFornecedor, desfazerBaixaPagamento } from "@/server/actions/financeiro-viagem";
 import { obterViagemVendida } from "@/server/queries/vendas";
@@ -71,7 +73,8 @@ import { cartaoCorporativo, contaBancaria, cotacao, cpfDeTeste, fornecedor, item
 
 const MOTIVO = "Cliente quer trocar o passeio do Coliseu";
 const VENDIDA = { ok: false, erro: MSG_VIAGEM_VENDIDA };
-const R1 = "Viagem conciliada: a negociação depende do Diretor desfazer a conciliação.";
+const R1_ESTRATEGICO = "Viagem conciliada: a negociação depende do Diretor desfazer a conciliação.";
+const R1_COMERCIAL = "Esta viagem não aceita mais negociação. Fale com o financeiro.";
 const R2 = "Venda paga no cartão do fornecedor: a negociação depois da venda é feita com o financeiro, fora do sistema.";
 
 const json = (x: unknown) => JSON.stringify(x, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
@@ -202,8 +205,25 @@ describe("abrir a negociação depois da venda", () => {
     await limparBanco();
     const f = await vendida();
     await db.update(viagens).set({ conciliadaEm: new Date() }).where(eq(viagens.id, f.viagemId));
-    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: false, erro: R1 });
+    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: false, erro: R1_COMERCIAL });
     expect(await db.select().from(negociacoes)).toHaveLength(0);
+    // O Diretor (camada estratégica) recebe o texto com a conciliação.
+    expect(await comSessao(f.d.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: false, erro: R1_ESTRATEGICO });
+    expect(await db.select().from(negociacoes)).toHaveLength(0);
+  });
+
+  it("R1 no envio: a viagem conciliada depois de aberta a negociação; o consultor recebe o texto sem a conciliação, nada gravado", async () => {
+    const f = await vendida();
+    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
+    await db.update(viagens).set({ conciliadaEm: new Date() }).where(eq(viagens.id, f.viagemId));
+    const versoes = (await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.viagemId, f.viagemId))).length;
+    const total = (await db.select().from(vendas).where(eq(vendas.id, f.vendaId)))[0].total;
+    const envio = { forma: { tipo: "boleto", parcelas: 2 } as FormaPagamento, alteracao: "Pedido do cliente", valorNegociado: formatarReais(total - 10000n) };
+    expect(await comSessao(f.u.id, () => enviarParaAprovacao(f.viagemId, envio))).toEqual({ ok: false, erro: R1_COMERCIAL });
+    expect(await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.viagemId, f.viagemId))).toHaveLength(versoes);
+    expect(await negociacaoDa(f.viagemId)).toMatchObject({ situacao: "aberta", versaoId: null });
+    // O Diretor (camada estratégica) recebe o texto com a conciliação.
+    expect(await comSessao(f.d.id, () => enviarParaAprovacao(f.viagemId, envio))).toEqual({ ok: false, erro: R1_ESTRATEGICO });
   });
 
   it("C8: com a viagem em andamento, a negociação é aceita", async () => {
@@ -431,14 +451,19 @@ describe("montar a versão depois da venda", () => {
     expect(m.snapshot.itens.filter((i) => i.automatico).map((i) => [i.id, i.escolhida.valorBrl])).toEqual([[taxaVenda.id, valorVenda.toString()]]);
   });
 
-  it("C9: aéreo sem fornecedor ou com fornecedor excluído recusa", async () => {
+  it("C9: aéreo sem fornecedor recusa; fornecedor excluído só é tolerado na cotação da versão da venda", async () => {
     const f = await vendida();
     expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
     const cot = await cotacaoDoItem(f.aereo.itemId);
     await db.update(cotacoes).set({ fornecedorId: null }).where(eq(cotacoes.id, cot.id));
     expect(await montar(f.u.id, f.viagemId)).toEqual({ ok: false, erro: MSG_SEM_FORNECEDOR(["GRU-FCO"]) });
     await db.update(cotacoes).set({ fornecedorId: cot.fornecedorId }).where(eq(cotacoes.id, cot.id));
+    // O fornecedor da cotação vendida excluído do cadastro depois da venda: a mesma cotação, o mesmo fornecedor, passa.
     await db.update(fornecedores).set({ excluidoEm: new Date() }).where(eq(fornecedores.id, cot.fornecedorId!));
+    expect(await montar(f.u.id, f.viagemId)).not.toHaveProperty("ok");
+    // A mesma cotação com outro fornecedor excluído (o do transfer): recusa só o aéreo; o transfer, vendido com ele, passa.
+    await db.update(cotacoes).set({ fornecedorId: f.fornecedores.euro }).where(eq(cotacoes.id, cot.id));
+    await db.update(fornecedores).set({ excluidoEm: new Date() }).where(eq(fornecedores.id, f.fornecedores.euro));
     expect(await montar(f.u.id, f.viagemId)).toEqual({ ok: false, erro: MSG_SEM_FORNECEDOR(["GRU-FCO (fornecedor excluído do cadastro)"]) });
   });
 
@@ -1077,7 +1102,8 @@ describe("leituras: comparação, versões, lista a conferir e prévia (Task 17)
     expect(det.aplicacao).toMatchObject({ totalAntes: total2.toString(), totalDepois: (total2 - 5000n).toString() });
     expect(det.venda).toMatchObject({ aCompletar: false, aceiteEm: "2026-11-20" });
     expect(det.venda!.parcelasEmAberto).toHaveLength(2);
-    expect(det.pendencias.map((p) => p.tipo)).toEqual(["fatura_desatualizada"].filter(() => det.aplicacao!.faturaEmitida));
+    // Sem fatura emitida: nenhuma pendência (a falta de fatura aparece na fila "Para faturar").
+    expect(det.pendencias).toEqual([]);
     expect(det.linha.pendencias).toBe(det.pendencias.length);
     // Versão que não é negociação (a V1) ou id inválido: nulo.
     const v1 = (await versoesDa(f.viagemId))[0].id;
@@ -1089,6 +1115,59 @@ describe("leituras: comparação, versões, lista a conferir e prévia (Task 17)
     const conferidas = await comSessao(f.fin.id, () => negociacoesAConferir("conferidas"));
     expect(conferidas.map((l) => [l.versaoId, l.conferida?.por])).toEqual([[v3, "Teste fin_operacional"]]);
     expect(r2.id).not.toBe(v3);
+  }, 120_000);
+
+  /** A pendência de fatura desatualizada do detalhe da versão e a contagem da linha na lista (têm de bater). */
+  async function pendenciaDeFatura(f: Fixture, versaoId: string, aba: "a_conferir" | "conferidas" = "a_conferir") {
+    const det = (await comSessao(f.fin.id, () => detalheDaConferencia(versaoId)))!;
+    const linha = (await comSessao(f.fin.id, () => negociacoesAConferir(aba))).find((l) => l.versaoId === versaoId)!;
+    expect(linha.pendencias).toBe(det.pendencias.length);
+    expect(det.linha.pendencias).toBe(det.pendencias.length);
+    return { det, fatura: det.pendencias.filter((p) => p.tipo === "fatura_desatualizada") };
+  }
+  const faturaAtiva = async (vendaId: string) => (await db.select().from(faturas).where(and(eq(faturas.vendaId, vendaId), isNull(faturas.canceladaEm))))[0];
+
+  it("fatura desatualizada: segue a fatura ativa de hoje (V2 muda o total → aparece; fatura cancelada → some; nova fatura desatualizada de novo → volta)", async () => {
+    const f = await vendidaComMargem("0.000");
+    expect(await comSessao(f.fin.id, () => emitirFatura(f.vendaId))).toEqual({ ok: true, numero: 1405 });
+    const r2 = await negociar(f, -20000n);
+    expect(r2.situacao).toBe("aprovada");
+    // (a) Fatura ativa e V2 que muda o total: a pendência aparece, na lista e no detalhe.
+    const a = await pendenciaDeFatura(f, r2.id);
+    expect(a.det.aplicacao!.faturaEmitida).toBe(true);
+    expect(a.fatura).toEqual([{ tipo: "fatura_desatualizada", texto: "Fatura emitida desatualizada: Reemitir" }]);
+    // (b) A fatura cancelada antes de conferir: a pendência some (o resumo gravado continua dizendo que havia fatura).
+    const f1 = (await faturaAtiva(f.vendaId))!;
+    expect(await comSessao(f.fin.id, () => cancelarFatura(f1.id, "Emitida antes da negociação"))).toEqual({ ok: true, numero: 1405 });
+    const b = await pendenciaDeFatura(f, r2.id);
+    expect(b.det.aplicacao!.faturaEmitida).toBe(true);
+    expect(b.fatura).toEqual([]);
+    expect(b.det.pendencias.length).toBe(a.det.pendencias.length - 1);
+    // Conferida a V2, uma nova fatura (retrato de hoje) e uma V3 que muda o total: a pendência volta, pela fatura nova.
+    expect(await comSessao(f.fin.id, () => conferirNegociacao(r2.id, {}))).toEqual({ ok: true });
+    expect(await comSessao(f.fin.id, () => emitirFatura(f.vendaId))).toEqual({ ok: true, numero: 1406 });
+    expect((await pendenciaDeFatura(f, r2.id, "conferidas")).fatura).toEqual([]);
+    const r3 = await negociar(f, -10000n);
+    expect(r3.situacao).toBe("aprovada");
+    expect((await pendenciaDeFatura(f, r3.id)).fatura).toEqual([{ tipo: "fatura_desatualizada", texto: "Fatura emitida desatualizada: Reemitir" }]);
+  }, 180_000);
+
+  it("fatura desatualizada: V2 que muda só os passageiros (total, forma e parcelas iguais) não deixa a fatura desatualizada", async () => {
+    const f = await vendidaComMargem("0.000");
+    expect(await comSessao(f.fin.id, () => emitirFatura(f.vendaId))).toEqual({ ok: true, numero: 1405 });
+    const antes = await lerVenda(f.vendaId);
+    const atuais = (await db.select().from(viagemPassageiros).where(eq(viagemPassageiros.viagemId, f.viagemId))).map((p) => p.pessoaId);
+    expect(atuais.length).toBeGreaterThan(1);
+    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
+    expect(await comSessao(f.u.id, () => definirPassageirosDaNegociacao(f.viagemId, atuais.slice(0, -1)))).toEqual({ ok: true });
+    const r = await comSessao(f.u.id, () => enviarParaAprovacao(f.viagemId, { forma: BOLETO2, alteracao: "x", valorNegociado: formatarReais(antes.total) }));
+    expect(r).toMatchObject({ ok: true, situacao: "aprovada" });
+    expect((await lerVenda(f.vendaId)).total).toBe(antes.total);
+    // (c) O resumo gravado diz que havia fatura, mas o retrato não mudou: sem pendência.
+    const c = await pendenciaDeFatura(f, (r as { id: string }).id);
+    expect(c.det.aplicacao!.faturaEmitida).toBe(true);
+    expect(c.det.aplicacao!.passageirosSaem).toHaveLength(1);
+    expect(c.fatura).toEqual([]);
   }, 120_000);
 
   it("pendência da conferência: passeio pago e retirado na negociação → reembolso com a conta pré-escolhida", async () => {

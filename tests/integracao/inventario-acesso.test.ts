@@ -175,6 +175,23 @@ describe("inventário (etapa 4): registrar negociação é dos cinco perfis (C4)
   });
 });
 
+describe("inventário (ajustes da revisão): R1 sem citar a conciliação ao comercial", () => {
+  it("consultor e operacional recebem a recusa genérica na viagem conciliada, sem a palavra conciliação nem dado financeiro", async () => {
+    const antes = await db.select().from(negociacoes).where(eq(negociacoes.viagemId, x.viagemId));
+    await db.update(viagens).set({ conciliadaEm: new Date() }).where(eq(viagens.id, x.viagemId));
+    try {
+      for (const [perfil, uid] of [["consultor", x.u.id], ["operacional", op]] as const) {
+        const r = await comSessao(uid, () => registrarNegociacao(x.viagemId, "Cliente quer trocar o hotel"));
+        expect(r).toEqual({ ok: false, erro: "Esta viagem não aceita mais negociação. Fale com o financeiro." });
+        semDadoFinanceiro(`${perfil}: registrarNegociacao (conciliada)`, r);
+      }
+      expect(json(await db.select().from(negociacoes).where(eq(negociacoes.viagemId, x.viagemId)))).toBe(json(antes));
+    } finally {
+      await db.update(viagens).set({ conciliadaEm: null }).where(eq(viagens.id, x.viagemId));
+    }
+  });
+});
+
 describe("inventário §4: caminhos financeiros recusam os dois perfis", () => {
   it("22: actions e queries de lançamentos, contas, categorias e repasse → 'Sem permissão' ou ErroAcesso, nada gravado", async () => {
     const cb = await contaBancaria(x.fin.id);

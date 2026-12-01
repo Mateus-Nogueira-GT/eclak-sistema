@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import { db } from "@/server/db/client";
-import { auditoria, clientes, pessoas, viagemPassageiros, viagens } from "@/server/db/schema";
+import { auditoria, clientes, parcelasReceber, pessoas, viagemPassageiros, viagens } from "@/server/db/schema";
 import { criarOrcamento, criarViagemComClienteNovo } from "@/server/actions/viagens";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { excluirCliente, salvarCliente, type ClienteEntrada } from "@/server/actions/clientes";
@@ -571,6 +571,29 @@ describe("pré-cadastro: completar e faltas por viagem", () => {
       const e = await comLia(u.id, clienteId);
       expect(await comSessao(u.id, () => salvarCliente(e.dados, clienteId, e.atualizadoEm))).toMatchObject({ ok: true });
       expect((await ficha(u.id, clienteId)).foraDaViagem).toEqual([{ pessoa: "Lia Prado", viagem: "ECL-0001-01" }]);
+    });
+
+    it("viagem conciliada ou venda em cartão direto não entra: a negociação seria recusada", async () => {
+      const x = await vendida();
+      const [v] = await db.select().from(viagens).where(eq(viagens.id, x.viagemId));
+      const clienteId = v.clienteId;
+      const e = await comLia(x.u.id, clienteId);
+      expect(await comSessao(x.u.id, () => salvarCliente(e.dados, clienteId, e.atualizadoEm))).toMatchObject({ ok: true });
+      expect((await ficha(x.u.id, clienteId)).foraDaViagem).toEqual([{ pessoa: "Lia Prado", viagem: "ECL-0001-01" }]);
+
+      // Conciliada (R1).
+      await db.update(viagens).set({ conciliadaEm: new Date() }).where(eq(viagens.id, x.viagemId));
+      expect((await ficha(x.u.id, clienteId)).foraDaViagem).toEqual([]);
+      await db.update(viagens).set({ conciliadaEm: null }).where(eq(viagens.id, x.viagemId));
+      expect((await ficha(x.u.id, clienteId)).foraDaViagem).toHaveLength(1);
+
+      // Cartão direto (R2): parcela cartao_fornecedor não cancelada.
+      await db.update(parcelasReceber).set({ meio: "cartao_fornecedor" }).where(eq(parcelasReceber.vendaId, x.vendaId));
+      expect((await ficha(x.u.id, clienteId)).foraDaViagem).toEqual([]);
+
+      // Parcelas canceladas não contam como cartão direto (mesma regra de vendaCartaoDireto).
+      await db.update(parcelasReceber).set({ status: "cancelada" }).where(eq(parcelasReceber.vendaId, x.vendaId));
+      expect((await ficha(x.u.id, clienteId)).foraDaViagem).toHaveLength(1);
     });
 
     it("sem retrato do cadastro até a venda (ou sem vendida_em), não lista ninguém", async () => {

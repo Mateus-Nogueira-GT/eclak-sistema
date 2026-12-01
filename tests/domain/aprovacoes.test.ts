@@ -286,6 +286,48 @@ describe("itensComCotacaoSemFornecedor", () => {
     expect(itensComCotacaoSemFornecedor([passeio])).toEqual(["Coliseu (fornecedor excluído do cadastro)"]);
   });
 
+  describe("toleradas (negociação depois da venda: pares cotação:fornecedor da versão vigente)", () => {
+    const passeio = (x: Partial<CotacaoLida> = {}) => il("Coliseu", [cl({ id: "c1", fornecedorId: "f1", fornecedorExcluido: true, ...x })]);
+    const tol = (todas: string[], escolhidas: string[] = todas) => ({ todas: new Set(todas), escolhidas: new Set(escolhidas) });
+
+    it("fornecedor excluído com o par tolerado (a escolhida que já era a escolhida) não conta", () => {
+      expect(itensComCotacaoSemFornecedor([passeio()], tol(["c1:f1"]))).toEqual([]);
+    });
+
+    it("a mesma cotação com outro fornecedor, ou o par ausente, conta com o sufixo", () => {
+      expect(itensComCotacaoSemFornecedor([passeio({ fornecedorId: "f2" })], tol(["c1:f1"]))).toEqual(["Coliseu (fornecedor excluído do cadastro)"]);
+      expect(itensComCotacaoSemFornecedor([passeio()], tol(["c2:f1"]))).toEqual(["Coliseu (fornecedor excluído do cadastro)"]);
+      expect(itensComCotacaoSemFornecedor([passeio()], tol([]))).toEqual(["Coliseu (fornecedor excluído do cadastro)"]);
+    });
+
+    it("cotação sem fornecedor continua recusada mesmo com toleradas", () => {
+      expect(itensComCotacaoSemFornecedor([passeio({ fornecedorId: null, fornecedorExcluido: false })], tol(["c1:f1", "c1:null"]))).toEqual(["Coliseu"]);
+    });
+
+    it("o tolerado não esconde outra cotação do item com fornecedor excluído", () => {
+      const item = il("Coliseu", [cl({ id: "c1", fornecedorId: "f1", fornecedorExcluido: true }), cl({ id: "c2", fornecedorId: "f3", fornecedorExcluido: true, escolhida: false })]);
+      expect(itensComCotacaoSemFornecedor([item], tol(["c1:f1"]))).toEqual(["Coliseu (fornecedor excluído do cadastro)"]);
+    });
+
+    it("alternativa da vigente com fornecedor excluído: tolerada enquanto não escolhida; escolhida agora, conta", () => {
+      const t = tol(["c1:f1", "c2:f2"], ["c1:f1"]);
+      const vendida = cl({ id: "c1", fornecedorId: "f1", fornecedorExcluido: false, escolhida: true });
+      const alternativa = cl({ id: "c2", fornecedorId: "f2", fornecedorExcluido: true, escolhida: false });
+      expect(itensComCotacaoSemFornecedor([il("Coliseu", [vendida, alternativa])], t)).toEqual([]);
+      const trocada = il("Coliseu", [{ ...vendida, escolhida: false }, { ...alternativa, escolhida: true }]);
+      expect(itensComCotacaoSemFornecedor([trocada], t)).toEqual(["Coliseu (fornecedor excluído do cadastro)"]);
+    });
+
+    it("a escolhida da vigente com fornecedor excluído que deixou de ser escolhida continua tolerada", () => {
+      const t = tol(["c1:f1", "c2:f2"], ["c1:f1"]);
+      const item = il("Coliseu", [
+        cl({ id: "c1", fornecedorId: "f1", fornecedorExcluido: true, escolhida: false }),
+        cl({ id: "c2", fornecedorId: "f2", fornecedorExcluido: false, escolhida: true }),
+      ]);
+      expect(itensComCotacaoSemFornecedor([item], t)).toEqual([]);
+    });
+  });
+
   it("item sem cotação não conta; item com fornecedor não conta; ordem preservada", () => {
     const itens = [il("Sem cotação", []), il("Ok", [cl()]), il("A", [cl(), cl({ fornecedorId: null })]), il("B", [cl({ fornecedorId: null })])];
     expect(itensComCotacaoSemFornecedor(itens)).toEqual(["A", "B"]);

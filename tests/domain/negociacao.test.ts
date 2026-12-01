@@ -1269,6 +1269,11 @@ describe("mensagemDaRecusa (§6.7, N12)", () => {
   };
   const todas: Recusa[] = Object.values(porCodigo);
 
+  it("R1: genérica para o comercial (sem citar a conciliação); a explicação só na camada estratégica", () => {
+    expect(mensagemDaRecusa({ codigo: "R1" }, false)).toBe("Esta viagem não aceita mais negociação. Fale com o financeiro.");
+    expect(mensagemDaRecusa({ codigo: "R1" }, true)).toBe("Viagem conciliada: a negociação depende do Diretor desfazer a conciliação.");
+  });
+
   it("R3: sem valores para o consultor; detalhada com formatarReais", () => {
     const r: Recusa = { codigo: "R3", total: 900000n, minimo: 950000n };
     expect(mensagemDaRecusa(r, false)).toBe("O novo valor não cabe na venda como está. Fale com o financeiro.");
@@ -1305,7 +1310,7 @@ describe("mensagemDaRecusa (§6.7, N12)", () => {
 
   it("R1, R2, R10 e R13: os textos do §6.7", () => {
     const conciliada = "Viagem conciliada: a negociação depende do Diretor desfazer a conciliação.";
-    expect(mensagemDaRecusa({ codigo: "R1" }, false)).toBe(conciliada);
+    expect(mensagemDaRecusa({ codigo: "R1" }, false)).toBe("Esta viagem não aceita mais negociação. Fale com o financeiro.");
     expect(mensagemDaRecusa({ codigo: "R1" }, true)).toBe(conciliada);
     expect(mensagemDaRecusa({ codigo: "R2" }, false)).toBe(
       "Venda paga no cartão do fornecedor: a negociação depois da venda é feita com o financeiro, fora do sistema.",

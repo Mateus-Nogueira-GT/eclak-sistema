@@ -80,14 +80,16 @@ async function fotoDosItens(tx: Transacao, viagemId: string): Promise<FotoNegoci
  * uma versão `aguardando` sem negociação. Grava a negociação `aberta` com a foto dos itens e cotações ativos e `notaCliente` = motivo, auditadas.
  */
 export async function abrirNegociacaoNa(tx: Transacao, usuarioId: string, v: ViagemLinha, motivo: string): Promise<{ ok: true } | Falha> {
-  if (v.conciliadaEm) return { ok: false, erro: mensagemDaRecusa({ codigo: "R1" }, false) };
+  // O perfil de quem pede decide o texto das recusas R1 e R2 (N12): lido uma vez, antes da primeira recusa.
+  const [quem] = await tx.select({ perfil: usuarios.perfil }).from(usuarios).where(eq(usuarios.id, usuarioId));
+  const estrategico = quem ? veCamadaEstrategica(quem.perfil) : false;
+  if (v.conciliadaEm) return { ok: false, erro: mensagemDaRecusa({ codigo: "R1" }, estrategico) };
   const vigente = await versaoVigenteNa(tx, v);
   const [venda] = await tx.select({ id: vendas.id }).from(vendas).where(eq(vendas.viagemId, v.id)).for("update");
   if (!vigente || !venda) return { ok: false, erro: "Venda não encontrada" };
   if (await vendaCartaoDireto(tx, v.id)) {
     // O texto detalhado da R2 (sem valores) só para quem vê a camada estratégica (N12).
-    const [quem] = await tx.select({ perfil: usuarios.perfil }).from(usuarios).where(eq(usuarios.id, usuarioId));
-    return { ok: false, erro: mensagemDaRecusa({ codigo: "R2" }, quem ? veCamadaEstrategica(quem.perfil) : false) };
+    return { ok: false, erro: mensagemDaRecusa({ codigo: "R2" }, estrategico) };
   }
   // R6 antes do `aguardando`: a negociação enviada sempre tem a versão aguardando (§6.4).
   const andamento = await negociacaoEmAndamentoNa(tx, v.id);
