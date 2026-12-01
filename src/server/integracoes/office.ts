@@ -67,7 +67,7 @@ type Atributos = Record<string, string>;
 
 function atributos(tag: string): Atributos {
   // Tag real de célula, aba ou relacionamento tem poucas centenas de caracteres; uma tag enorme é arquivo forjado
-  // (e faria a regex abaixo retroceder demais).
+  // (e custaria uma varredura longa por tag, multiplicada pelo número de tags).
   if (tag.length > MAX_TAG) throw new ErroLeitura("Tag grande demais.");
   const out: Atributos = {};
   // Varredura à mão, em uma passada: nome=, espaços opcionais e valor entre aspas simples ou duplas.
@@ -330,11 +330,107 @@ function lerTextosCompartilhados(xml: string): string[] {
   return out;
 }
 
-function lerAba(xml: string, compartilhados: string[], saida: Saida): void {
+/** Como a célula numérica sai: data (com hora se o formato tem e a fração não é zero) ou só hora. */
+type FormatoData = "data" | "dataHora" | "hora";
+
+// Formatos embutidos de data e hora (ECMA-376, 18.8.30): 14–17 data, 22 data e hora, 18–21 e 45–47 só hora.
+const EMBUTIDOS_DATA: Record<number, FormatoData> = {
+  14: "data", 15: "data", 16: "data", 17: "data", 22: "dataHora",
+  18: "hora", 19: "hora", 20: "hora", 21: "hora", 45: "hora", 46: "hora", 47: "hora",
+};
+
+/**
+ * Formato próprio (`formatCode`) é de data se tem d, m ou y fora de aspas, colchetes (cor, moeda, condição) e
+ * caracteres escapados (\x, _x, *x). Com h ou s e sem d nem y, o m é minuto: h:mm é só hora, não data.
+ */
+function formatoProprio(codigo: string): FormatoData | null {
+  let limpo = "";
+  for (let i = 0; i < codigo.length; i++) {
+    const c = codigo[i];
+    if (c === '"') {
+      const fim = codigo.indexOf('"', i + 1);
+      i = fim < 0 ? codigo.length : fim;
+    } else if (c === "[") {
+      const fim = codigo.indexOf("]", i + 1);
+      i = fim < 0 ? codigo.length : fim;
+    } else if (c === "\\" || c === "_" || c === "*") i++;
+    else limpo += c.toLowerCase();
+  }
+  // Só a primeira seção (números positivos) decide.
+  const secao = limpo.split(";")[0];
+  const temData = /[dy]/.test(secao);
+  const temHora = /[hs]/.test(secao);
+  const temM = secao.includes("m");
+  if (temData || (temM && !temHora)) return temHora ? "dataHora" : "data";
+  return temHora ? "hora" : null;
+}
+
+/** Estilos de `xl/styles.xml`: o formato de data de cada índice de `cellXfs` (o atributo `s` da célula). */
+function lerEstilos(xml: string): (FormatoData | null)[] {
+  const proprios = new Map<number, string>();
+  const ids: number[] = [];
+  let emNumFmts = 0;
+  let emCellXfs = 0;
+  varrerXml(xml, {
+    abrir(nome, tag, autoFecha) {
+      const l = semPrefixo(nome);
+      if (l === "numFmts" && !autoFecha) emNumFmts++;
+      else if (l === "cellXfs" && !autoFecha) emCellXfs++;
+      else if (l === "numFmt" && emNumFmts > 0) {
+        const a = atributos(tag);
+        const id = Number.parseInt(a.numFmtId ?? "", 10);
+        if (Number.isFinite(id) && a.formatCode !== undefined) proprios.set(id, a.formatCode);
+      } else if (l === "xf" && emCellXfs > 0) {
+        ids.push(Number.parseInt(atributos(tag).numFmtId ?? "0", 10));
+      }
+    },
+    fechar(nome) {
+      const l = semPrefixo(nome);
+      if (l === "numFmts" && emNumFmts > 0) emNumFmts--;
+      else if (l === "cellXfs" && emCellXfs > 0) emCellXfs--;
+    },
+    texto() {},
+  });
+  return ids.map((id) => {
+    const proprio = proprios.get(id);
+    if (proprio !== undefined) return formatoProprio(proprio);
+    return EMBUTIDOS_DATA[id] ?? null;
+  });
+}
+
+const dois = (n: number) => String(n).padStart(2, "0");
+const MAX_SERIE = 2_958_465; // 31/12/9999
+const NUMERO = /^-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
+
+/**
+ * Número de série do Excel → "dd/mm/aaaa", "dd/mm/aaaa hh:mm" ou "hh:mm". Base 30/12/1899 (ou 01/01/1904 com
+ * `date1904`); antes de 01/03/1900 soma um dia (o Excel conta um 29/02/1900 que não existe). Valor que não é número,
+ * negativo ou fora do intervalo fica como está.
+ */
+function dataDaSerie(bruto: string, formato: FormatoData, base1904: boolean): string {
+  const t = bruto.trim();
+  if (!NUMERO.test(t)) return bruto;
+  const v = Number(t);
+  if (!Number.isFinite(v) || v < 0 || v > MAX_SERIE) return bruto;
+  const minutosTotais = Math.round(v * 1440);
+  const minutos = minutosTotais % 1440;
+  const hora = `${dois(Math.floor(minutos / 60))}:${dois(minutos % 60)}`;
+  if (formato === "hora") return v < 1 ? hora : bruto;
+  let dias = Math.floor(minutosTotais / 1440);
+  if (base1904) dias += 1462;
+  else if (dias < 61) dias += 1;
+  const d = new Date(Date.UTC(1899, 11, 30) + dias * 86_400_000);
+  const data = `${dois(d.getUTCDate())}/${dois(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`;
+  return formato === "dataHora" && minutos !== 0 ? `${data} ${hora}` : data;
+}
+
+type Datas = { estilos: (FormatoData | null)[]; base1904: boolean };
+
+function lerAba(xml: string, compartilhados: string[], datas: Datas, saida: Saida): void {
   let linha: string[] | null = null;
   let ultimaCheia = 0; // maior coluna com valor na linha atual (célula vazia não é guardada)
   let coluna = 0;
-  let celula: { col: number; tipo: string; v: string; is: string } | null = null;
+  let celula: { col: number; tipo: string; estilo: number; v: string; is: string } | null = null;
   let dentroV = 0;
   let dentroIs = 0;
   let dentroT = 0;
@@ -342,14 +438,15 @@ function lerAba(xml: string, compartilhados: string[], saida: Saida): void {
 
   const fecharCelula = () => {
     if (!linha || !celula) return;
-    const { col, tipo, v, is } = celula;
+    const { col, tipo, estilo, v, is } = celula;
     celula = null;
     if (col < 1 || col > MAX_COLUNA) return;
     let valor: string;
     if (tipo === "s") valor = compartilhados[Number.parseInt(v.trim(), 10)] ?? "";
     else if (tipo === "inlineStr") valor = is;
     else if (tipo === "b") valor = v.trim() === "" ? "" : v.trim() === "1" ? "VERDADEIRO" : "FALSO";
-    else valor = v; // número, data (número de série), fórmula (valor em cache), "str" e erro ("e") saem como estão.
+    else if (tipo === "n" && datas.estilos[estilo]) valor = dataDaSerie(v, datas.estilos[estilo]!, datas.base1904);
+    else valor = v; // número, fórmula (valor em cache), "str" e erro ("e") saem como estão.
     if (valor === "") return;
     linha[col - 1] = valor;
     if (col > ultimaCheia) ultimaCheia = col;
@@ -380,7 +477,8 @@ function lerAba(xml: string, compartilhados: string[], saida: Saida): void {
         const a = atributos(tag);
         const col = (a.r ? indiceColuna(a.r) : null) ?? coluna + 1;
         coluna = col;
-        celula = { col, tipo: a.t ?? "n", v: "", is: "" };
+        const estilo = a.s !== undefined ? Number.parseInt(a.s, 10) : 0;
+        celula = { col, tipo: a.t ?? "n", estilo: Number.isFinite(estilo) && estilo >= 0 ? estilo : 0, v: "", is: "" };
         if (autoFecha) fecharCelula();
       } else if (!autoFecha && celula) {
         if (l === "v") dentroV++;
@@ -412,14 +510,17 @@ function lerAba(xml: string, compartilhados: string[], saida: Saida): void {
  * em CSV; abas separadas por uma linha em branco. A aba é achada pelos relacionamentos (`xl/_rels/workbook.xml.rels`).
  * Valores: texto compartilhado (`t="s"`), texto direto (`inlineStr`), booleano como VERDADEIRO/FALSO, fórmula pelo
  * valor em cache (`<v>`), célula vazia fica vazia e a coluna vem da letra da referência (`C1` antes de `A1` funciona).
- * Datas saem como o número de série guardado no arquivo (ex.: 46357), sem converter: o formato da data fica no
- * estilo da célula e não é lido aqui. Linhas sem valor não geram linha vazia. Lança `ErroLeitura` se não der.
+ * Célula numérica com formato de data no estilo (`xl/styles.xml`) sai como dd/mm/aaaa (com hh:mm quando o formato
+ * tem hora e a fração não é zero; só hh:mm nos formatos só de hora), respeitando `date1904`; sem `styles.xml`, sai o
+ * número. Assim a data chega à máscara de nascimento (`protegerTexto`) no formato que ela conhece. Linhas sem valor
+ * não geram linha vazia. Lança `ErroLeitura` se não der.
  */
 export function textoDoXlsx(bytes: Uint8Array): string {
   const orc: Orcamento = { total: 0 };
   const base = abrirZip(
     bytes,
-    (nome) => nome === "xl/workbook.xml" || nome === "xl/_rels/workbook.xml.rels" || nome === "xl/sharedStrings.xml",
+    (nome) =>
+      nome === "xl/workbook.xml" || nome === "xl/_rels/workbook.xml.rels" || nome === "xl/sharedStrings.xml" || nome === "xl/styles.xml",
     orc,
   );
   const workbook = base["xl/workbook.xml"];
@@ -428,9 +529,16 @@ export function textoDoXlsx(bytes: Uint8Array): string {
   const saida = new Saida();
   try {
     const abas: { nome: string; rid: string | null }[] = [];
+    let base1904 = false;
     varrerXml(utf8(workbook), {
       abrir(nome, tag) {
-        if (semPrefixo(nome) !== "sheet") return;
+        const l = semPrefixo(nome);
+        if (l === "workbookPr") {
+          const v = atributos(tag).date1904;
+          base1904 = v === "1" || v === "true";
+          return;
+        }
+        if (l !== "sheet") return;
         const a = atributos(tag);
         const chaveRid = Object.keys(a).find((k) => k.endsWith(":id"));
         abas.push({ nome: a.name ?? "", rid: chaveRid ? a[chaveRid] : null });
@@ -457,12 +565,13 @@ export function textoDoXlsx(bytes: Uint8Array): string {
     const desejados = new Set(caminhos);
     const planilhas = abrirZip(bytes, (nome) => desejados.has(nome), orc);
     const compartilhados = base["xl/sharedStrings.xml"] ? lerTextosCompartilhados(utf8(base["xl/sharedStrings.xml"])) : [];
+    const datas: Datas = { estilos: base["xl/styles.xml"] ? lerEstilos(utf8(base["xl/styles.xml"])) : [], base1904 };
 
     abas.forEach((aba, k) => {
       if (k > 0) saida.add("");
       saida.add(`Aba: ${aba.nome}`);
       const xml = planilhas[caminhos[k]];
-      if (xml) lerAba(utf8(xml), compartilhados, saida);
+      if (xml) lerAba(utf8(xml), compartilhados, datas, saida);
     });
   } catch (e) {
     if (!(e instanceof LimiteTexto)) throw e instanceof ErroLeitura ? e : new ErroLeitura("XML ilegível.");

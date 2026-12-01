@@ -112,6 +112,8 @@ const SHEET2 = `<?xml version="1.0"?><worksheet><cols><col min="1" max="3"/></co
 <row r="5"><c r="A5"/><c r="B5" t="str"><f>"x"&amp;"y"</f><v>xy</v></c><c t="e"><v>#DIV/0!</v></c></row>
 </sheetData></worksheet>`;
 const SHEET1 = `<?xml version="1.0"?><worksheet><sheetData/></worksheet>`;
+// cellXfs: 0 geral, 1 data embutida (14). O xf de cellStyleXfs vem antes e não conta.
+const STYLES = `<?xml version="1.0"?><styleSheet><cellStyleXfs count="1"><xf numFmtId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" xfId="0"/><xf numFmtId="14" xfId="0" applyNumberFormat="1"/></cellXfs></styleSheet>`;
 
 describe("textoDoXlsx", () => {
   it("abas pelo workbook e pelos relacionamentos; valores de célula; CSV com aspas", () => {
@@ -119,6 +121,7 @@ describe("textoDoXlsx", () => {
       "xl/workbook.xml": WORKBOOK,
       "xl/_rels/workbook.xml.rels": RELS,
       "xl/sharedStrings.xml": SHARED,
+      "xl/styles.xml": STYLES,
       "xl/worksheets/sheet1.xml": SHEET1,
       "xl/worksheets/sheet2.xml": SHEET2,
     });
@@ -127,12 +130,72 @@ describe("textoDoXlsx", () => {
         "Aba: Custos & Margem",
         '"Hotel, Roma","Parte ""2""",Total',
         "1234.5,VERDADEIRO,FALSO",
-        "46357,2469,,texto <direto>",
+        "01/12/2026,2469,,texto <direto>",
         ",xy,#DIV/0!",
         "",
         "Aba: Vazia",
       ].join("\n"),
     );
+  });
+
+  describe("datas pelo estilo da célula (xl/styles.xml)", () => {
+    // cellXfs (índice = atributo s): 0 geral, 1 embutido 14, 2 próprio data+hora, 3 próprio "dias" entre aspas,
+    // 4 próprio [Red], 5 embutido 22, 6 embutido 20 (só hora), 7 próprio texto escapado, 8 moeda com [$R$-416],
+    // 9 próprio mmm/yy, 10 próprio só hora (h:mm), 11 id sem numFmt (fica como número).
+    // Iscas: o xf de cellStyleXfs vem antes e o numFmt de dxfs (fora de numFmts) reusa o id 165 com formato de data.
+    const ESTILOS = `<styleSheet>
+<numFmts count="6"><numFmt numFmtId="164" formatCode="dd/mm/yyyy\\ hh:mm"/><numFmt numFmtId="165" formatCode="0.00&quot; dias&quot;"/><numFmt numFmtId="166" formatCode="[Red]0.00"/><numFmt numFmtId="167" formatCode="\\d0"/><numFmt numFmtId="168" formatCode="[$R$-416]\\ #,##0.00"/><numFmt numFmtId="169" formatCode="mmm/yy"/><numFmt numFmtId="170" formatCode="h:mm"/></numFmts>
+<cellStyleXfs count="2"><xf numFmtId="14"/><xf numFmtId="14"/></cellStyleXfs>
+<cellXfs count="12"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="22"/><xf numFmtId="20"/><xf numFmtId="167"/><xf numFmtId="168"/><xf numFmtId="169"/><xf numFmtId="170"/><xf numFmtId="999"/></cellXfs>
+<dxfs count="1"><dxf><numFmt numFmtId="165" formatCode="yyyy-mm-dd"/></dxf></dxfs>
+</styleSheet>`;
+    const umaAba = (linhas: string, workbook = `<workbook><sheets><sheet name="A" r:id="rId1"/></sheets></workbook>`) =>
+      xlsx({
+        "xl/workbook.xml": workbook,
+        "xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
+        "xl/styles.xml": ESTILOS,
+        "xl/worksheets/sheet1.xml": `<worksheet><sheetData>${linhas}</sheetData></worksheet>`,
+      });
+    const c = (s: number | null, v: string, t?: string) =>
+      `<c${s === null ? "" : ` s="${s}"`}${t ? ` t="${t}"` : ""}><v>${v}</v></c>`;
+
+    it("formatos de data embutidos e próprios saem dd/mm/aaaa; hora só quando o formato tem e a fração não é zero", () => {
+      const bytes = umaAba(
+        `<row>${c(1, "46357")}${c(2, "46357.75")}${c(2, "46357")}${c(5, "30117.5")}${c(9, "46357")}${c(1, "46357.999999")}</row>`,
+      );
+      expect(textoDoXlsx(bytes)).toBe("Aba: A\n01/12/2026,01/12/2026 18:00,01/12/2026,15/06/1982 12:00,01/12/2026,02/12/2026");
+    });
+
+    it("formatos que não são data ficam como número (aspas, colchetes, escape, moeda, geral, id desconhecido, sem estilo)", () => {
+      const bytes = umaAba(`<row>${c(3, "2.5")}${c(4, "46357")}${c(7, "46357")}${c(8, "46357")}${c(0, "46357")}${c(11, "46357")}${c(null, "46357")}${c(42, "46357")}</row>`);
+      expect(textoDoXlsx(bytes)).toBe("Aba: A\n2.5,46357,46357,46357,46357,46357,46357,46357");
+    });
+
+    it("só hora (embutido 20 e h:mm próprio) sai hh:mm; texto, booleano, erro e valor inválido com estilo de data não mudam", () => {
+      const bytes = umaAba(`<row>${c(6, "0.5")}${c(10, "0.75")}${c(1, "1", "s")}${c(1, "1", "b")}${c(1, "#N/A", "e")}${c(1, "-3")}${c(1, "abc")}${c(1, "x", "str")}</row>`);
+      expect(textoDoXlsx(bytes)).toBe("Aba: A\n12:00,18:00,,VERDADEIRO,#N/A,-3,abc,x");
+    });
+
+    it("sistema de datas 1904 (workbookPr date1904)", () => {
+      for (const flag of ["1", "true"]) {
+        const wb = `<workbook><workbookPr date1904="${flag}"/><sheets><sheet name="A" r:id="rId1"/></sheets></workbook>`;
+        expect(textoDoXlsx(umaAba(`<row>${c(1, "44895")}${c(2, "44895.25")}</row>`, wb))).toBe("Aba: A\n01/12/2026,01/12/2026 06:00");
+      }
+      const wb0 = `<workbook><workbookPr date1904="0"/><sheets><sheet name="A" r:id="rId1"/></sheets></workbook>`;
+      expect(textoDoXlsx(umaAba(`<row>${c(1, "46357")}</row>`, wb0))).toBe("Aba: A\n01/12/2026");
+    });
+
+    it("datas antes de 01/03/1900 (bug do ano bissexto de 1900 do Excel)", () => {
+      expect(textoDoXlsx(umaAba(`<row>${c(1, "1")}${c(1, "59")}${c(1, "61")}</row>`))).toBe("Aba: A\n01/01/1900,28/02/1900,01/03/1900");
+    });
+
+    it("styles.xml entra no teto de 20 MB descompactados", () => {
+      const bomba = zipSync({
+        "xl/workbook.xml": strToU8(WORKBOOK),
+        "xl/styles.xml": new Uint8Array(21 * 1024 * 1024),
+      });
+      expect(() => textoDoXlsx(bomba)).toThrow(ErroLeitura);
+    });
   });
 
   it("índice de texto compartilhado fora do intervalo fica vazio", () => {
