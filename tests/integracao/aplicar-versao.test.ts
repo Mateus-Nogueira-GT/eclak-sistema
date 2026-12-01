@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
-import type { ResultadoVersao, Snapshot } from "@/domain/aprovacoes";
+import { MSG_SEM_FORNECEDOR, type ResultadoVersao, type Snapshot } from "@/domain/aprovacoes";
 import { converter } from "@/domain/cambio";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { arredondar } from "@/domain/decimal";
@@ -1165,6 +1165,45 @@ describe("aplicar a V2: fornecedor excluído na cotação já vendida", () => {
     expect(r.ok).toBe(true);
     expect(await lerConta(f.hotel.id)).toEqual(contaAntes);
     await ponteFecha(f);
+  });
+
+  it("alternativa da versão vigente com fornecedor excluído: escolhida na negociação, o envio recusa e nada é aplicado", async () => {
+    const { f } = await vendidaCom(false);
+    // V2: o hotel ganha uma alternativa (não escolhida) de outro fornecedor, ativo; a V2 passa a ser a vigente.
+    const outro = await fornecedor(f.u.id, "Hotéis Roma", "comissionado", ["Hotelaria"]);
+    let alternativa = "";
+    const v2 = await negociada(f, async () => {
+      const c = await comSessao(f.u.id, () =>
+        salvarCotacao(f.hotel.itemId, { moeda: "BRL", valor: "3.106,00", comissao: "4", descontoAVista: "4", fornecedorId: outro }),
+      );
+      if (!c.ok) throw new Error(c.erro);
+      alternativa = c.id;
+    });
+    expect((await aplicar(f, v2.versaoId)).ok).toBe(true);
+    const vendidaHotel = await escolhida(f.hotel.itemId);
+    expect(vendidaHotel.fornecedorId).toBe(f.fornecedores.palazzo);
+
+    // O Diretor exclui o fornecedor da alternativa; a negociação nova escolhe a alternativa.
+    expect(await comSessao(f.d.id, () => excluirFornecedor(outro))).toEqual({ ok: true });
+    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
+    expect(await comSessao(f.u.id, () => escolherCotacao(alternativa))).toEqual({ ok: true });
+    const versoesAntes = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.viagemId, f.viagemId));
+    const contasAntes = json(await contasDaViagem(f.viagemId));
+    const vendaAntes = json(await lerVenda(f.vendaId));
+    const total = (await lerVenda(f.vendaId)).total;
+    const enviar = (valor = total) =>
+      comSessao(f.u.id, () => enviarParaAprovacao(f.viagemId, { forma: BOLETO2, alteracao: "Troca de hotel", valorNegociado: formatarReais(valor) }));
+    expect(await enviar()).toEqual({ ok: false, erro: MSG_SEM_FORNECEDOR(["Palazzo Barocci (fornecedor excluído do cadastro)"]) });
+    expect(await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.viagemId, f.viagemId))).toHaveLength(versoesAntes.length);
+    expect(json(await contasDaViagem(f.viagemId))).toBe(contasAntes);
+    expect(json(await lerVenda(f.vendaId))).toBe(vendaAntes);
+    // A negociação desta rodada (a da V2 está aplicada) continua aberta, sem versão.
+    const abertas = await db.select().from(negociacoes).where(and(eq(negociacoes.viagemId, f.viagemId), eq(negociacoes.situacao, "aberta")));
+    expect(abertas.map((n) => n.versaoId)).toEqual([null]);
+
+    // De volta à cotação vendida, a alternativa excluída (não escolhida) não trava o envio (com um desconto, para mudar algo).
+    expect(await comSessao(f.u.id, () => escolherCotacao(vendidaHotel.id))).toEqual({ ok: true });
+    expect(await enviar(total - 10000n)).toEqual({ ok: true, id: expect.any(String), numero: expect.any(Number), situacao: expect.any(String) });
   });
 
   it("na mesma negociação: cotação nova ou troca para um fornecedor excluído continua recusada", async () => {

@@ -185,15 +185,24 @@ export const MSG_SEM_FORNECEDOR = (servicos: string[]) => `Escolha o fornecedor 
 /**
  * Serviços (itens não automáticos, aéreo incluído) com cotação ativa sem fornecedor cadastrado: sem `fornecedorId`
  * ou com o fornecedor excluído do cadastro (esse sai com o sufixo). Item sem cotação não entra (já tem recusa própria).
- * `toleradas`: pares `${cotacaoId}:${fornecedorId}` que aceitam o fornecedor excluído (na negociação depois da venda,
- * as cotações da versão vigente com o mesmo fornecedor). Cotação sem fornecedor nunca é tolerada.
+ * `toleradas` (na negociação depois da venda): pares `${cotacaoId}:${fornecedorId}` da versão vigente que aceitam o
+ * fornecedor excluído. `todas`: as cotações da vigente, toleradas enquanto não escolhidas (alternativas não travam a
+ * negociação); `escolhidas`: as escolhidas da vigente, as únicas toleradas como a escolhida de hoje (escolher uma
+ * alternativa de fornecedor excluído é trocar para ele: recusado). Cotação sem fornecedor nunca é tolerada.
  */
-export function itensComCotacaoSemFornecedor(itens: ItemLido[], toleradas?: ReadonlySet<string>): string[] {
+export function itensComCotacaoSemFornecedor(
+  itens: ItemLido[],
+  toleradas?: { todas: ReadonlySet<string>; escolhidas: ReadonlySet<string> },
+): string[] {
+  const tolerada = (c: CotacaoLida) => {
+    const par = `${c.id}:${c.fornecedorId}`;
+    return c.escolhida ? (toleradas?.escolhidas.has(par) ?? false) : (toleradas?.todas.has(par) ?? false);
+  };
   const r: string[] = [];
   for (const i of itens) {
     if (i.automatico) continue;
     if (i.cotacoes.some((c) => !c.fornecedorId)) r.push(i.servico);
-    else if (i.cotacoes.some((c) => c.fornecedorExcluido && !toleradas?.has(`${c.id}:${c.fornecedorId}`))) {
+    else if (i.cotacoes.some((c) => c.fornecedorExcluido && !tolerada(c))) {
       r.push(`${i.servico} (fornecedor excluído do cadastro)`);
     }
   }

@@ -212,6 +212,20 @@ describe("abrir a negociação depois da venda", () => {
     expect(await db.select().from(negociacoes)).toHaveLength(0);
   });
 
+  it("R1 no envio: a viagem conciliada depois de aberta a negociação; o consultor recebe o texto sem a conciliação, nada gravado", async () => {
+    const f = await vendida();
+    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
+    await db.update(viagens).set({ conciliadaEm: new Date() }).where(eq(viagens.id, f.viagemId));
+    const versoes = (await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.viagemId, f.viagemId))).length;
+    const total = (await db.select().from(vendas).where(eq(vendas.id, f.vendaId)))[0].total;
+    const envio = { forma: { tipo: "boleto", parcelas: 2 } as FormaPagamento, alteracao: "Pedido do cliente", valorNegociado: formatarReais(total - 10000n) };
+    expect(await comSessao(f.u.id, () => enviarParaAprovacao(f.viagemId, envio))).toEqual({ ok: false, erro: R1_COMERCIAL });
+    expect(await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.viagemId, f.viagemId))).toHaveLength(versoes);
+    expect(await negociacaoDa(f.viagemId)).toMatchObject({ situacao: "aberta", versaoId: null });
+    // O Diretor (camada estratégica) recebe o texto com a conciliação.
+    expect(await comSessao(f.d.id, () => enviarParaAprovacao(f.viagemId, envio))).toEqual({ ok: false, erro: R1_ESTRATEGICO });
+  });
+
   it("C8: com a viagem em andamento, a negociação é aceita", async () => {
     const f = await vendida();
     await db.update(viagens).set({ inicio: somarDias(hojeEmCuiaba(), -3) }).where(eq(viagens.id, f.viagemId));
