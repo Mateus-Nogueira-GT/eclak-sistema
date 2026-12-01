@@ -16,7 +16,7 @@ import { vendida, type Fixture } from "../helpers/venda";
 
 // O ambiente da máquina pode ter uma chave de verdade: todo teste começa com a IA desligada.
 beforeEach(() => {
-  vi.stubEnv("ANTHROPIC_API_KEY", "");
+  vi.stubEnv("OPENROUTER_API_KEY", "");
   vi.stubEnv("IA_MODELO", "");
   vi.stubEnv("TRELLO_API_KEY", "");
   vi.stubEnv("TRELLO_TOKEN", "");
@@ -34,11 +34,11 @@ afterEach(() => {
 type Bloco = RespostaIA["conteudo"][number];
 type Volta = Partial<RespostaIA> | Error;
 
-const pensamento = (n: number): Bloco => ({ type: "thinking", thinking: `pensando ${n}`, signature: `assinatura-${n}` }) as Bloco;
+const pensamento = (n: number): Bloco => ({ type: "raciocinio", detalhes: [{ type: "reasoning.encrypted", data: `pensando ${n}`, index: 0 }] });
 const usoDe = (id: string, name: string, input: Record<string, unknown>): Bloco => ({ type: "tool_use", id, name, input, caller: { type: "direct" } }) as Bloco;
 const textoDe = (text: string): Bloco => ({ type: "text", text, citations: null }) as Bloco;
 
-/** Pedido de ferramenta (com o bloco de pensamento antes, como o modelo devolve). */
+/** Pedido de ferramenta (com o bloco de raciocínio antes, como o adaptador devolve). */
 function pedeFerramenta(n: number, ...usos: Bloco[]): Partial<RespostaIA> {
   return { parada: "tool_use", texto: "", conteudo: [pensamento(n), ...usos] };
 }
@@ -53,12 +53,12 @@ function responde(texto: string): Partial<RespostaIA> {
 function provedorFalso(voltas: Volta[]) {
   const pedidos: PedidoIA[] = [];
   const p: ProvedorIA = {
-    modelo: "claude-opus-5-5",
+    modelo: "openai/gpt-6.2-sol",
     async responder(x) {
       pedidos.push(structuredClone(x));
       const v = voltas[Math.min(pedidos.length - 1, voltas.length - 1)];
       if (v instanceof Error) throw v;
-      return { parada: "end_turn", texto: "", conteudo: [], modelo: "claude-opus-5-5", tokensEntrada: 100, tokensSaida: 10, ...v };
+      return { parada: "end_turn", texto: "", conteudo: [], modelo: "openai/gpt-6.2-sol", tokensEntrada: 100, tokensSaida: 10, ...v };
     },
   };
   definirProvedorIAParaTestes(p);
@@ -111,7 +111,7 @@ describe("conversar: resumo_da_viagem e o perfil", () => {
 
     const usos = await db.select().from(iaUsos);
     expect(usos).toHaveLength(1);
-    expect(usos[0]).toMatchObject({ usuarioId: f.u.id, recurso: "chat", modelo: "claude-opus-5-5", tokensEntrada: 200, tokensSaida: 20 });
+    expect(usos[0]).toMatchObject({ usuarioId: f.u.id, recurso: "chat", modelo: "openai/gpt-6.2-sol", tokensEntrada: 200, tokensSaida: 20 });
     expect(Object.keys(usos[0]).sort()).toEqual(["em", "id", "modelo", "recurso", "tokensEntrada", "tokensSaida", "usuarioId"]);
   });
 

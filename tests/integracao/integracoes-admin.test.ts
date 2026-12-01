@@ -38,7 +38,7 @@ const TODAS = [
   "GOOGLE_SA_EMAIL",
   "GOOGLE_SA_CHAVE",
   "GOOGLE_DRIVE_PASTA_RAIZ_ID",
-  "ANTHROPIC_API_KEY",
+  "OPENROUTER_API_KEY",
   "IA_MODELO",
   "CRON_SECRET",
 ];
@@ -119,7 +119,7 @@ describe("obterIntegracoes", () => {
     const por = Object.fromEntries(r.cartoes.map((c) => [c.integracao, c]));
     expect(por.trello.estado).toEqual({ configurada: false, faltam: ["TRELLO_API_KEY", "TRELLO_TOKEN", "TRELLO_LISTA_ID"] });
     expect(por.drive.estado.faltam).toEqual(["GOOGLE_SA_EMAIL", "GOOGLE_SA_CHAVE", "GOOGLE_DRIVE_PASTA_RAIZ_ID"]);
-    expect(por.ia.estado.faltam).toEqual(["ANTHROPIC_API_KEY"]);
+    expect(por.ia.estado.faltam).toEqual(["OPENROUTER_API_KEY"]);
     expect(por.hotelaria.estado).toEqual({ configurada: false, faltam: [] });
     expect(por.agendador.estado.faltam).toEqual(["CRON_SECRET"]);
     for (const c of r.cartoes) {

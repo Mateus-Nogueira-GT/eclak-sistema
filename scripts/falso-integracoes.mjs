@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Servidor falso local para verificação visual do agente do chat (Trello, Google Drive, Token do Google e Anthropic).
+// Servidor falso local para verificação visual do agente do chat (Trello, Google Drive, Token do Google e OpenRouter).
 // Fora do build. Escuta só em 127.0.0.1 (porta padrão 4010). Nunca chama serviços reais.
 
 import { createServer } from "node:http";
@@ -55,102 +55,23 @@ function json(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-function responderAnthropic(body) {
-  const msgs = Array.isArray(body.messages) ? body.messages : [];
-  const ultima = msgs[msgs.length - 1];
-  const ehToolResult = Array.isArray(ultima?.content) && ultima.content.some((b) => b.type === "tool_result");
-
-  if (ehToolResult) {
-    const erro = ultima.content.find((b) => b.is_error);
-    const texto = erro
-      ? `Não consegui registrar a ação: ${erro.content}`
-      : "Registrei a proposta acima. Confira os dados e clique em Confirmar e executar para aplicar.";
-    return {
-      id: "msg_falso_2",
-      type: "message",
-      role: "assistant",
-      model: body.model ?? "claude-opus-5-5",
-      stop_reason: "end_turn",
-      content: [{ type: "text", text: texto }],
-      usage: { input_tokens: 120, output_tokens: 24 },
-    };
-  }
-
-  const textoUser = typeof ultima?.content === "string" ? ultima.content : "";
-  const codigoMatch = /ECL-\d{4}-\d{2}/i.exec(textoUser);
-  const codigo = codigoMatch ? codigoMatch[0].toUpperCase() : CODIGO_PADRAO;
-  const anexoMatch = /referência\s+([0-9a-f-]{36})/i.exec(textoUser);
-
-  if (anexoMatch) {
-    return {
-      id: "msg_falso_upload",
-      type: "message",
-      role: "assistant",
-      model: body.model ?? "claude-opus-5-5",
-      stop_reason: "tool_use",
-      content: [
-        {
-          type: "tool_use",
-          id: "tool_upload_1",
-          name: "drive_enviar_arquivo",
-          input: { viagem: codigo, anexo: anexoMatch[1], destino: "publico", nome: "" },
-        },
-      ],
-      usage: { input_tokens: 150, output_tokens: 30 },
-    };
-  }
-
-  if (/erro/i.test(textoUser)) {
-    return {
-      id: "msg_falso_erro",
-      type: "message",
-      role: "assistant",
-      model: body.model ?? "claude-opus-5-5",
-      stop_reason: "tool_use",
-      content: [
-        {
-          type: "tool_use",
-          id: "tool_comentar_erro",
-          name: "trello_comentar",
-          input: { cartao: codigo, texto: "FORCAR_ERRO voucher pendente de confirmação" },
-        },
-      ],
-      usage: { input_tokens: 140, output_tokens: 28 },
-    };
-  }
-
-  if (/coment|trello|voucher|cancela/i.test(textoUser)) {
-    return {
-      id: "msg_falso_comentar",
-      type: "message",
-      role: "assistant",
-      model: body.model ?? "claude-opus-5-5",
-      stop_reason: "tool_use",
-      content: [
-        {
-          type: "tool_use",
-          id: "tool_comentar_1",
-          name: "trello_comentar",
-          input: { cartao: codigo, texto: "Voucher do hotel de Roma recebido e conferido pela equipe." },
-        },
-      ],
-      usage: { input_tokens: 140, output_tokens: 28 },
-    };
-  }
-
+/** OpenRouter (chat completions, formato da OpenAI): um texto fixo, sem pedir ferramenta. */
+function responderOpenRouter(body) {
   return {
-    id: "msg_falso_texto",
-    type: "message",
-    role: "assistant",
-    model: body.model ?? "claude-opus-5-5",
-    stop_reason: "end_turn",
-    content: [
+    id: "gen-falso",
+    object: "chat.completion",
+    model: body.model ?? "openai/gpt-6.2-sol",
+    choices: [
       {
-        type: "text",
-        text: `Cartão da viagem ${codigo}: https://trello.com/c/${CARTAO_ID} e pasta no Drive: https://drive.google.com/drive/folders/${PASTA_VIAGEM_ID}`,
+        index: 0,
+        finish_reason: "stop",
+        message: {
+          role: "assistant",
+          content: `Resposta do OpenRouter falso. Cartão da viagem ${CODIGO_PADRAO}: https://trello.com/c/${CARTAO_ID} e pasta no Drive: https://drive.google.com/drive/folders/${PASTA_VIAGEM_ID}`,
+        },
       },
     ],
-    usage: { input_tokens: 100, output_tokens: 25 },
+    usage: { prompt_tokens: 100, completion_tokens: 25, total_tokens: 125 },
   };
 }
 
@@ -160,10 +81,10 @@ const server = createServer(async (req, res) => {
   const raw = await lerCorpo(req);
   const path = url.pathname;
 
-  // 1) Anthropic Messages API
-  if (metodo === "POST" && path.endsWith("/v1/messages")) {
+  // 1) OpenRouter (OPENROUTER_API_URL=http://127.0.0.1:4010/api/v1/chat/completions)
+  if (metodo === "POST" && path === "/api/v1/chat/completions") {
     const body = raw.length ? JSON.parse(raw.toString("utf8")) : {};
-    return json(res, 200, responderAnthropic(body));
+    return json(res, 200, responderOpenRouter(body));
   }
 
   // 2) Google OAuth Token

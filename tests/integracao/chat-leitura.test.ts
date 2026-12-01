@@ -64,11 +64,11 @@ const textoDe = (text: string): Bloco => ({ type: "text", text, citations: null 
 function provedorFalso(voltas: Partial<RespostaIA>[]) {
   const pedidos: PedidoIA[] = [];
   const p: ProvedorIA = {
-    modelo: "claude-opus-5-5",
+    modelo: "openai/gpt-6.2-sol",
     async responder(x) {
       pedidos.push(structuredClone(x));
       const v = voltas[Math.min(pedidos.length - 1, voltas.length - 1)];
-      return { parada: "end_turn", texto: "", conteudo: [], modelo: "claude-opus-5-5", tokensEntrada: 100, tokensSaida: 10, ...v };
+      return { parada: "end_turn", texto: "", conteudo: [], modelo: "openai/gpt-6.2-sol", tokensEntrada: 100, tokensSaida: 10, ...v };
     },
   };
   definirProvedorIAParaTestes(p);
@@ -88,7 +88,7 @@ beforeEach(async () => {
   await limparBanco();
   esquecerQuadrosTrello();
   esquecerTokensGoogle();
-  vi.stubEnv("ANTHROPIC_API_KEY", "");
+  vi.stubEnv("OPENROUTER_API_KEY", "");
   vi.stubEnv("TRELLO_API_KEY", "");
   vi.stubEnv("TRELLO_TOKEN", "");
   vi.stubEnv("TRELLO_LISTA_ID", "");
