@@ -1245,6 +1245,24 @@ describe("leituras: comparação, versões, lista a conferir e prévia (Task 17)
     expect(conferidas.map((l) => [l.versaoId, l.pendencias])).toEqual([[v3, det.pendencias.length]]);
   }, 120_000);
 
+  it("I1: pago acima de uma V2 não conferida aparece na linha da V3 (só desconto) pelo excesso de hoje, uma vez", async () => {
+    const f = await vendidaComMargem("0.000");
+    const cb = await contaBancaria(f.fin.id);
+    expect(await comSessao(f.fin.id, () => baixarPagamento(f.pagPasseio.id, { pagoEm: "2026-11-21", valorOriginalPago: "500,00", contaBancariaId: cb }))).toEqual({ ok: true });
+    await negociar(f, -20000n); // V2: passeio 450,00 com 500,00 já pagos
+    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
+    const total = (await lerVenda(f.vendaId)).total;
+    const r3 = await comSessao(f.u.id, () => enviarParaAprovacao(f.viagemId, { forma: BOLETO2, alteracao: "x", valorNegociado: formatarReais(total - 5000n) }));
+    expect(r3).toMatchObject({ ok: true, numero: 3, situacao: "aprovada" });
+    const v3 = (r3 as { id: string }).id;
+    const det = (await comSessao(f.fin.id, () => detalheDaConferencia(v3)))!;
+    expect(det.pendencias.filter((p) => p.tipo === "pago_acima")).toEqual([
+      { tipo: "pago_acima", versao: 2, fornecedor: "Roma Tours", valor: "5000", texto: `V2 · Roma Tours: pago ${formatarReais(5000n)} acima do novo valor` },
+    ]);
+    const lista = await comSessao(f.fin.id, () => negociacoesAConferir("a_conferir"));
+    expect(lista.map((l) => [l.versaoId, l.pendencias])).toEqual([[v3, det.pendencias.length]]);
+  }, 120_000);
+
   it("M3: duas contas retiradas do mesmo fornecedor → dois reembolsos com a conta certa em cada link; resumo antigo sem contaId cai no nome", async () => {
     const f = await vendidaComMargem("0.000");
     const cb = await contaBancaria(f.fin.id);
