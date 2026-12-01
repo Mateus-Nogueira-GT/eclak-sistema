@@ -183,7 +183,8 @@ export async function criarContaDaVendaNa(
  * "depois" de `bases.depois` (na action, o mesmo snapshot da venda; na aplicação, o da versão antiga e o da nova).
  * `motivo` nulo: o motivo gravado fica (a aplicação da negociação que não mexeu no previsto).
  *
- * `aplicacao` (só a aplicação da negociação, com o plano de `planejarContas`): o previsto novo na moeda, o
+ * `aplicacao` (só a aplicação da negociação, com o plano de `planejarContas`): a base da reprevisão das linhas em
+ * aberto (o previsto novo na moeda e em reais, no desconto à vista da versão nova), o
  * complemento já calculado (na moeda e em reais, pelo câmbio novo) e o excesso do piso a gravar. Em moeda
  * estrangeira o piso é na moeda, então o previsto em reais pode ficar abaixo do pago em reais (câmbio da baixa).
  * Sem `aplicacao` (o financeiro grava o previsto): tudo como antes, e um previsto diferente zera o excesso do piso
@@ -198,7 +199,8 @@ export async function atualizarPrevistoNa(
   motivo: string | null,
   bases: { antes: Snapshot; depois: Snapshot },
   aplicacao?: {
-    previstoOriginal: bigint;
+    /** O "depois" da reprevisão das linhas em aberto (o previsto novo no desconto à vista novo). */
+    reprevisao: { original: bigint; brl: bigint };
     complemento: { valorOriginal: bigint; valorBrl: bigint } | null;
     excesso: bigint;
     cambioNovo: string | null;
@@ -215,7 +217,7 @@ export async function atualizarPrevistoNa(
     usuarioId,
     linhas,
     { original: previstoNaMoeda(baseAntes, conta, conta.previstoBrl), brl: conta.previstoBrl },
-    { original: aplicacao ? aplicacao.previstoOriginal : previstoNaMoeda(baseDepois, conta, novo), brl: novo },
+    aplicacao ? aplicacao.reprevisao : { original: previstoNaMoeda(baseDepois, conta, novo), brl: novo },
     aplicacao && estrangeira ? (aplicacao.cambioNovo ?? undefined) : undefined,
   );
   // Sem linha em aberto e o previsto subiu acima do já pago: o aumento vira uma linha nova em aberto

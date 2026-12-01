@@ -25,7 +25,7 @@ import {
   type PlanoConta,
   type PlanoParcelas,
 } from "@/domain/negociacao";
-import { contasDoSnapshot, type ContaGerada } from "@/domain/venda";
+import { contasDoSnapshot, reprevisarLinhas, type ContaGerada } from "@/domain/venda";
 import type { FormaPagamento } from "@/domain/precificacao";
 import type { CotacaoSnapshot, ItemSnapshot, ResultadoVersao, Snapshot } from "@/domain/aprovacoes";
 import { margemDaAprovacao } from "@/domain/precificacao";
@@ -559,6 +559,7 @@ describe("contas a pagar na V2", () => {
         previstoVendaBrl: 280000n,
         previstoBrl: 281000n,
         previstoOriginal: 281000n,
+        reprevisao: { original: 281000n, brl: 281000n },
         excesso: 0n,
         pagoAcima: 0n,
         complemento: null,
@@ -792,6 +793,54 @@ describe("contas a pagar na V2", () => {
         const c = comDesconto({ forma: "parcelado", pagamentos: [pag("p1", { status: "pago", valorBrlPrevisto: 310600n, valorBrlPago: 310600n })] });
         const [p] = doHotel(planejar([c], comD("280000"), comD("310600")));
         expect(p).toMatchObject({ acao: "ajustar", previstoBrl: 310600n, excesso: 30600n, pagoAcima: 30600n, complemento: null });
+      });
+    });
+
+    describe("desconto à vista que muda com a linha em aberto (r6 I-1)", () => {
+      const sem = (valor: string) => snap([hotel(hotelCot(valor)), traslado()]);
+      const com = (valor: string) => snap([hotel(hotelCot(valor, { descontoAVistaPct: "4.000" })), traslado()]);
+      /** As linhas depois da aplicação: a reprevisão do plano sobre as linhas em aberto (como `atualizarPrevistoNa`). */
+      const linhasDepois = (c: ContaEstado, p: PlanoConta) => {
+        if (p.acao !== "ajustar") throw new Error(p.acao);
+        const novas = reprevisarLinhas(
+          c.pagamentos.map((l) => ({ valorOriginal: l.valorOriginal, valorBrlPrevisto: l.valorBrlPrevisto, pago: l.status === "pago" })),
+          { original: c.previstoBrl, brl: c.previstoBrl },
+          p.reprevisao,
+        );
+        const pagas = c.pagamentos.filter((l) => l.status === "pago").reduce((t, l) => t + (l.valorBrlPago ?? 0n), 0n);
+        const abertas = novas.filter((_, i) => c.pagamentos[i].status !== "pago").reduce((t, l) => t + l.valorBrlPrevisto, 0n);
+        return pagas + abertas + (p.complemento?.valorBrl ?? 0n);
+      };
+
+      it("4% sai (mesmo valor 310.600): a linha aberta vai a 310.600, o mesmo devido do caminho com a linha paga", () => {
+        const aberta = contaHotel({ descontoAVistaPct: "4.000", pagamentos: [pag("p1", { valorOriginal: 298176n, valorBrlPrevisto: 298176n })] });
+        const paga = contaHotel({
+          status: "paga",
+          descontoAVistaPct: "4.000",
+          pagamentos: [pag("p1", { status: "pago", valorOriginal: 298176n, valorBrlPrevisto: 298176n, valorBrlPago: 298176n })],
+        });
+        const [pa] = doHotel(planejar([aberta], sem("310600"), com("310600")));
+        const [pp] = doHotel(planejar([paga], sem("310600"), com("310600")));
+        expect(pa).toMatchObject({ previstoBrl: 310600n, reprevisao: { original: 323542n, brl: 323542n } });
+        expect(linhasDepois(aberta, pa)).toBe(310600n);
+        expect(linhasDepois(paga, pp)).toBe(310600n);
+      });
+
+      it("4% entra (mesmo valor 310.600): a linha aberta vai a 298.176, o mesmo devido do caminho com a linha paga", () => {
+        const aberta = contaHotel({ pagamentos: [pag("p1")] });
+        const paga = contaHotel({ status: "paga", pagamentos: [pag("p1", { status: "pago", valorBrlPago: 310600n })] });
+        const [pa] = doHotel(planejar([aberta], com("310600"), sem("310600")));
+        const [pp] = doHotel(planejar([paga], com("310600"), sem("310600")));
+        expect(pa).toMatchObject({ previstoBrl: 310600n, reprevisao: { original: 298176n, brl: 298176n } });
+        expect(linhasDepois(aberta, pa)).toBe(298176n);
+        // Pago 310.600 com o devido de 298.176: o pago acima é a diferença.
+        expect(pp).toMatchObject({ pagoAcima: 12424n, complemento: null });
+        expect(linhasDepois(paga, pp) - (pp.acao === "ajustar" ? pp.pagoAcima : 0n)).toBe(298176n);
+      });
+
+      it("desconto igual: a reprevisão é o próprio previsto novo", () => {
+        const [p] = doHotel(planejar([contaHotel({ descontoAVistaPct: "4.000", pagamentos: [pag("p1", { valorBrlPrevisto: 298176n })] })], com("280000"), com("310600")));
+        expect(p).toMatchObject({ previstoBrl: 280000n, reprevisao: { original: 280000n, brl: 280000n } });
       });
     });
 

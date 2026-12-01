@@ -373,8 +373,13 @@ export type PlanoConta =
       campos: { cotacaoId: string; valorOriginal: bigint; cambioAplicado: string | null; comissaoPct: string; descontoAVistaPct: string | null; descricao: string };
       previstoVendaBrl: bigint;
       previstoBrl: bigint;
-      /** O previsto novo na moeda da conta (em reais, igual a `previstoBrl`): a base da reprevisão das linhas. */
+      /** O previsto novo na moeda da conta (em reais, igual a `previstoBrl`). */
       previstoOriginal: bigint;
+      /**
+       * O "depois" da reprevisão das linhas em aberto (`reprevisarLinhas`): o previsto novo, na moeda e em reais, vezes
+       * fator novo ÷ fator antigo do desconto à vista (Ruling D8). Com o desconto igual, é o próprio previsto novo.
+       */
+      reprevisao: { original: bigint; brl: bigint };
       /**
        * Parte do previsto novo que é só o piso do já pago (bruto, na base do previsto): fica gravada na conta
        * (`excesso_pago_brl`) e a próxima aplicação a desconta (C1).
@@ -460,6 +465,14 @@ const noDescontoNovo = (previsto: bigint, fAntigo: bigint, fNovo: bigint): bigin
   fAntigo === fNovo ? previsto : arredondar(previsto * fAntigo, fNovo);
 
 /**
+ * O previsto novo como base da reprevisão das linhas em aberto (D8): `reprevisarLinhas` mantém a razão linhas ÷
+ * previsto (o desconto antigo); multiplicar o "depois" por fator novo ÷ fator antigo faz as abertas irem ao desconto
+ * da versão nova. É o inverso de `noDescontoNovo`.
+ */
+const comDesconto = (previsto: bigint, fAntigo: bigint, fNovo: bigint): bigint =>
+  fAntigo === fNovo ? previsto : arredondar(previsto * fNovo, fAntigo);
+
+/**
  * Previsto novo da conta que continua com valores mudados (spec §6.5.3, com os Rulings C1, C2 e D1):
  * - alvo em reais = novo + (previsto atual − excesso do piso − previsto antigo no tipo atual): a diferença do
  *   financeiro se mantém, o piso de uma aplicação anterior não (C1);
@@ -479,6 +492,7 @@ function previstoAjustado(
 ): {
   previstoBrl: bigint;
   previstoOriginal: bigint;
+  reprevisao: { original: bigint; brl: bigint };
   excesso: bigint;
   pagoAcima: bigint;
   complemento: { valorOriginal: bigint; valorBrl: bigint } | null;
@@ -493,9 +507,11 @@ function previstoAjustado(
     const previstoBrl = maxBig(b.piso, alvo);
     const atual = noDescontoNovo(c.previstoBrl, fAntigo, fNovo);
     const comp = semAberta ? minBig(previstoBrl - atual, previstoBrl - b.piso) : 0n;
+    const previstoOriginal = previstoNaMoeda(depois, c, previstoBrl);
     return {
       previstoBrl,
-      previstoOriginal: previstoNaMoeda(depois, c, previstoBrl),
+      previstoOriginal,
+      reprevisao: { original: comDesconto(previstoOriginal, fAntigo, fNovo), brl: comDesconto(previstoBrl, fAntigo, fNovo) },
       excesso: previstoBrl - alvo,
       pagoAcima: b.acima(alvo),
       complemento: comp > 0n ? { valorOriginal: c.moeda === "BRL" ? comp : previstoNaMoeda(depois, c, comp), valorBrl: comp } : null,
@@ -507,9 +523,11 @@ function previstoAjustado(
   const previstoMoeda = maxBig(b.piso, alvoMoeda);
   const excesso = converter(previstoMoeda - alvoMoeda, cambio);
   const comp = semAberta ? minBig(previstoMoeda - atualMoeda, previstoMoeda - b.piso) : 0n;
+  const previstoBrl = maxBig(0n, alvo + excesso);
   return {
-    previstoBrl: maxBig(0n, alvo + excesso),
+    previstoBrl,
     previstoOriginal: previstoMoeda,
+    reprevisao: { original: comDesconto(previstoMoeda, fAntigo, fNovo), brl: comDesconto(previstoBrl, fAntigo, fNovo) },
     excesso,
     pagoAcima: converter(b.acima(alvoMoeda), cambio),
     complemento: comp > 0n ? { valorOriginal: comp, valorBrl: converter(comp, cambio) } : null,
@@ -546,7 +564,7 @@ export function pagoAcimaHoje(c: {
 
 /** Conta que continua com valores mudados: campos novos, previsto com a diferença do financeiro, plano da comissão. */
 function ajustar(c: ContaEstado, depois: ContaGerada, e: { antes: Snapshot; depois: Snapshot; fim: string }): PlanoConta | RecusaContas {
-  const { previstoBrl, previstoOriginal, excesso, pagoAcima, complemento } = previstoAjustado(
+  const { previstoBrl, previstoOriginal, reprevisao, excesso, pagoAcima, complemento } = previstoAjustado(
     c,
     noTipo(e.antes, c, c.comissaoTipo, e.fim),
     noTipo(e.depois, c, c.comissaoTipo, e.fim),
@@ -582,6 +600,7 @@ function ajustar(c: ContaEstado, depois: ContaGerada, e: { antes: Snapshot; depo
     previstoVendaBrl: noTipo(e.depois, c, c.comissaoTipoVenda, e.fim).previstoBrl,
     previstoBrl,
     previstoOriginal,
+    reprevisao,
     excesso,
     pagoAcima,
     complemento,

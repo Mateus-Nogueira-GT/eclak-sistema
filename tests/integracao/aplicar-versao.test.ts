@@ -921,6 +921,58 @@ describe("aplicar a V2: o piso do pago não vira diferença do financeiro (C1)",
     await ponteFecha(f);
   });
 
+  it("r6: o desconto de 4% do hotel sai (mesmo valor): linha aberta → 3.106,00; linha paga antes → complemento de 124,24; o mesmo devido", async () => {
+    const semDesconto = async (f: Fixture) => {
+      const cot = await escolhida(f.hotel.itemId);
+      const c = await comSessao(f.u.id, () =>
+        salvarCotacao(f.hotel.itemId, { moeda: "BRL", valor: "3.106,00", comissao: "4", fornecedorId: f.fornecedores.palazzo }, cot.id),
+      );
+      if (!c.ok) throw new Error(c.erro);
+    };
+    const devido = async (f: Fixture) => soma((await linhasDa(f.hotel.id)).map((l) => (l.status === "pago" ? l.valorBrlPago! : l.valorBrlPrevisto)));
+
+    // Linha em aberto na V2.
+    const a = await vendidaCom(false);
+    expect((await aplicar(a.f, (await negociada(a.f, semDesconto)).versaoId)).ok).toBe(true);
+    expect((await linhasDa(a.f.hotel.id)).map((l) => [l.status, l.valorBrlPrevisto])).toEqual([["a_pagar", 310600n]]);
+    expect(await devido(a.f)).toBe(310600n);
+    await ponteFecha(a.f);
+
+    // Linha paga antes da V2.
+    await limparBanco();
+    const b = await vendidaCom(false);
+    expect(await comSessao(b.f.fin.id, () => baixarPagamento(b.f.pagHotel.id, { pagoEm: "2026-11-21", valorOriginalPago: "2.981,76", contaBancariaId: b.cb }))).toEqual({ ok: true });
+    expect((await aplicar(b.f, (await negociada(b.f, semDesconto)).versaoId)).ok).toBe(true);
+    expect((await linhasDa(b.f.hotel.id)).map((l) => [l.status, l.valorBrlPrevisto])).toEqual([["pago", 298176n], ["a_pagar", 12424n]]);
+    expect(await devido(b.f)).toBe(310600n);
+    await ponteFecha(b.f);
+  });
+
+  it("r6: o desconto de 4% entra no passeio (mesmo valor): linha aberta → 480,00; linha paga antes → pago acima 20,00; o mesmo devido", async () => {
+    const comDesconto = async (f: Fixture) => {
+      const cot = await escolhida(f.passeio.itemId);
+      const c = await comSessao(f.u.id, () =>
+        salvarCotacao(f.passeio.itemId, { moeda: "BRL", valor: "500,00", descontoAVista: "4", fornecedorId: f.fornecedores.roma }, cot.id),
+      );
+      if (!c.ok) throw new Error(c.erro);
+    };
+
+    const a = await vendidaCom(false);
+    expect((await aplicar(a.f, (await negociada(a.f, comDesconto)).versaoId)).ok).toBe(true);
+    expect((await linhasDa(a.f.passeio.id)).map((l) => [l.status, l.valorBrlPrevisto])).toEqual([["a_pagar", 48000n]]);
+    await ponteFecha(a.f);
+
+    await limparBanco();
+    const b = await vendidaCom(false);
+    expect(await pagarPasseio(b.f, b.cb)).toEqual({ ok: true });
+    const r = await aplicar(b.f, (await negociada(b.f, comDesconto)).versaoId);
+    expect(r.ok).toBe(true);
+    // Pago 500,00 com o devido de 480,00: 20,00 acima, nenhuma linha nova.
+    expect(resumoDe(r).pagoAcima).toEqual([{ fornecedor: "Roma Tours", valor: "2000", contaId: b.f.passeio.id }]);
+    expect(await linhasDa(b.f.passeio.id)).toHaveLength(1);
+    await ponteFecha(b.f);
+  });
+
   it("o piso sobrevive a uma versão em que a conta fica igual: V2 piso, V3 só no hotel, V4 no passeio", async () => {
     const { f, cb } = await vendidaCom(false);
     expect(await pagarPasseio(f, cb)).toEqual({ ok: true });
