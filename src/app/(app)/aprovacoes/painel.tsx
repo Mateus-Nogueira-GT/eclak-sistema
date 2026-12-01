@@ -173,7 +173,8 @@ export function Painel({ pedido: p, nomes }: { pedido: Pedido; nomes: Record<str
 
   const resp = `Responsável: ${p.consultor}.`;
   function decidirAprovar() {
-    a.executar(() => aprovar(p.versaoId), () => setFeito(`Versão ${p.numero} aprovada. Próximo passo: gerar o PDF e enviar ao cliente. ${resp}`));
+    const proximo = p.depoisDaVenda ? "Aplicada à venda; o financeiro confere em Negociações." : "Próximo passo: gerar o PDF e enviar ao cliente.";
+    a.executar(() => aprovar(p.versaoId), () => setFeito(`Versão ${p.numero} aprovada. ${proximo} ${resp}`));
   }
   function decidirAjuste() {
     const itensAjuste = linhas
@@ -191,7 +192,7 @@ export function Painel({ pedido: p, nomes }: { pedido: Pedido; nomes: Record<str
         rateio,
         ...(itensAjuste.length > 0 ? { itens: itensAjuste } : {}),
       });
-      if (r.ok) setFeito(`Versão ${r.numero} criada com os valores simulados e aprovada. Próximo passo: gerar o PDF e enviar ao cliente. ${resp}`);
+      if (r.ok) setFeito(`Versão ${r.numero} criada com os valores simulados e aprovada. ${p.depoisDaVenda ? "Aplicada à venda; o financeiro confere em Negociações." : "Próximo passo: gerar o PDF e enviar ao cliente."} ${resp}`);
       return r;
     });
   }
