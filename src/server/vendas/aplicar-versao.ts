@@ -338,7 +338,7 @@ async function aplicarContasNa(
         p.previstoBrl,
         motivo,
         { antes: estado.versao.snapshot, depois: a.snapshot },
-        { previstoOriginal: p.previstoOriginal, complemento: p.complemento, excesso: p.pagoAcima, cambioNovo: p.campos.cambioAplicado },
+        { previstoOriginal: p.previstoOriginal, complemento: p.complemento, excesso: p.excesso, cambioNovo: p.campos.cambioAplicado },
       );
       if (ehFalha(r)) throw new Desfazer(r);
       const depois = { ...p.campos, previstoVendaBrl: p.previstoVendaBrl };

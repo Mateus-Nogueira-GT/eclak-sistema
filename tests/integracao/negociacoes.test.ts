@@ -48,7 +48,7 @@ import {
 import { aprovar, aprovarComAjuste, devolver, enviarParaAprovacao } from "@/server/actions/aprovacoes";
 import { avisosDaCentral, avisosDeNegociacoes } from "@/server/avisos";
 import { MSG_CONTA_CANCELADA, PAGAMENTO_NAO_ENCONTRADO, PARCELA_NAO_ENCONTRADA } from "@/server/financeiro/baixas-viagem";
-import { baixarPagamento, baixarParcela, definirFormaFornecedor } from "@/server/actions/financeiro-viagem";
+import { baixarPagamento, baixarParcela, definirFormaFornecedor, desfazerBaixaPagamento } from "@/server/actions/financeiro-viagem";
 import { obterViagemVendida } from "@/server/queries/vendas";
 import { salvarCliente } from "@/server/actions/clientes";
 import { conferirNegociacao, definirPassageirosDaNegociacao, desistirNegociacao } from "@/server/actions/negociacoes";
@@ -1261,6 +1261,20 @@ describe("leituras: comparação, versões, lista a conferir e prévia (Task 17)
     ]);
     const lista = await comSessao(f.fin.id, () => negociacoesAConferir("a_conferir"));
     expect(lista.map((l) => [l.versaoId, l.pendencias])).toEqual([[v3, det.pendencias.length]]);
+  }, 120_000);
+
+  it("M-2: baixa desfeita depois do piso da V2 → a linha da V3 não mostra pago acima que não existe mais", async () => {
+    const f = await vendidaComMargem("0.000");
+    const cb = await contaBancaria(f.fin.id);
+    expect(await comSessao(f.fin.id, () => baixarPagamento(f.pagPasseio.id, { pagoEm: "2026-11-21", valorOriginalPago: "500,00", contaBancariaId: cb }))).toEqual({ ok: true });
+    await negociar(f, -20000n); // V2: passeio 450,00 com 500,00 já pagos
+    expect(await comSessao(f.fin.id, () => desfazerBaixaPagamento(f.pagPasseio.id))).toEqual({ ok: true });
+    expect(await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, MOTIVO))).toEqual({ ok: true });
+    const total = (await lerVenda(f.vendaId)).total;
+    const r3 = await comSessao(f.u.id, () => enviarParaAprovacao(f.viagemId, { forma: BOLETO2, alteracao: "x", valorNegociado: formatarReais(total - 5000n) }));
+    expect(r3).toMatchObject({ ok: true, numero: 3, situacao: "aprovada" });
+    const det = (await comSessao(f.fin.id, () => detalheDaConferencia((r3 as { id: string }).id)))!;
+    expect(det.pendencias.filter((p) => p.tipo === "pago_acima")).toEqual([]);
   }, 120_000);
 
   it("M3: duas contas retiradas do mesmo fornecedor → dois reembolsos com a conta certa em cada link; resumo antigo sem contaId cai no nome", async () => {

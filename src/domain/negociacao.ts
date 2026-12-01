@@ -2,6 +2,7 @@
 
 import { calcDe, piorCotacao, type CotacaoLida, type CotacaoSnapshot, type ItemLido, type ItemSnapshot, type ResultadoVersao, type Snapshot } from "./aprovacoes";
 import { converter, type Moeda } from "./cambio";
+import { arredondar, lerDecimal } from "./decimal";
 import { formatarReais } from "./dinheiro";
 import { FORMA_REFERENCIA, precificar, type FormaPagamento } from "./precificacao";
 import type { Regras } from "./regras";
@@ -370,9 +371,11 @@ export type PlanoConta =
       /** O previsto novo na moeda da conta (em reais, igual a `previstoBrl`): a base da reprevisão das linhas. */
       previstoOriginal: bigint;
       /**
-       * Já pago acima do novo previsto (pendência "pago acima do novo valor"), em reais. É também o excesso do piso que
-       * fica gravado na conta (`excesso_pago_brl`) para a próxima aplicação.
+       * Parte do previsto novo que é só o piso do já pago (bruto, na base do previsto): fica gravada na conta
+       * (`excesso_pago_brl`) e a próxima aplicação a desconta (C1).
        */
+      excesso: bigint;
+      /** Dinheiro já pago acima da dívida do novo previsto (líquido; pendência "pago acima do novo valor"), em reais. */
       pagoAcima: bigint;
       /** Linha nova em aberto quando não há linha em aberto e o previsto passou do já pago (na moeda e em reais). */
       complemento: { valorOriginal: bigint; valorBrl: bigint } | null;
@@ -418,55 +421,105 @@ function noTipo(s: Snapshot, c: ContaEstado, tipo: ComissaoTipo, fim: string): C
 }
 
 /** Pago na moeda da conta: o pago informado na baixa, senão o valor da linha. */
-const pagoNaMoedaDe = (c: ContaEstado): bigint =>
+const pagoNaMoedaDe = (c: { pagamentos: Pick<PagamentoEstado, "status" | "valorOriginalPago" | "valorOriginal">[] }): bigint =>
   somaBig(c.pagamentos.filter((p) => p.status === "pago").map((p) => p.valorOriginalPago ?? p.valorOriginal));
 
 /**
- * Previsto novo da conta que continua com valores mudados (spec §6.5.3, com os Rulings C1 e C2):
+ * O piso e o pago acima na base do previsto (Ruling D1). As linhas de pagamento são o previsto na razão
+ * `Σ linhas ÷ previsto` (à vista com desconto: o líquido; a mesma razão que `reprevisarLinhas` mantém), e o pago sai
+ * das linhas. Então:
+ * - `piso` = o previsto (bruto) que o pago cobre = pago × previsto ÷ Σ linhas;
+ * - `acima(alvo)` = o pago acima do alvo, em dinheiro (líquido) = pago − alvo × Σ linhas ÷ previsto.
+ * Sem linhas ou sem previsto, a razão é 1.
+ */
+function naBaseDoPrevisto(pago: bigint, linhas: bigint, previsto: bigint) {
+  const razao = linhas > 0n && previsto > 0n;
+  return {
+    piso: razao ? arredondar(pago * previsto, linhas) : pago,
+    acima: (alvo: bigint): bigint => maxBig(0n, pago - (razao ? arredondar(alvo * linhas, previsto) : alvo)),
+  };
+}
+
+/**
+ * Previsto novo da conta que continua com valores mudados (spec §6.5.3, com os Rulings C1, C2 e D1):
  * - alvo em reais = novo + (previsto atual − excesso do piso − previsto antigo no tipo atual): a diferença do
  *   financeiro se mantém, o piso de uma aplicação anterior não (C1);
- * - em reais: previsto = max(pago, alvo); o excesso do piso é o pago acima;
- * - em moeda estrangeira (C2): o piso e o complemento saem da moeda (o pago em reais carrega o câmbio da baixa, que
- *   não é dívida com o fornecedor); previsto = alvo + o pago acima na moeda pelo câmbio novo;
- * - complemento (sem linha em aberto): min(previsto novo − previsto atual, previsto novo − pago), na moeda; em reais
- *   pelo câmbio novo.
+ * - previsto = max(alvo, piso), com o piso = o previsto bruto que o pago cobre (D1: o pago à vista com desconto quita
+ *   o bruto); `excesso` = previsto − alvo (bruto, gravado na conta); `pagoAcima` = o pago acima da dívida líquida do
+ *   alvo (o dinheiro a mais, a pendência);
+ * - em moeda estrangeira (C2): o mesmo na moeda (o pago em reais carrega o câmbio da baixa, que não é dívida com o
+ *   fornecedor); os reais pelo câmbio novo; previsto em reais = alvo + excesso;
+ * - complemento (sem linha em aberto): min(previsto novo − previsto atual, previsto novo − piso), bruto, como em
+ *   `atualizarPrevisto` (só o aumento); na moeda, e em reais pelo câmbio novo.
  */
 function previstoAjustado(
   c: ContaEstado,
   antes: ContaGerada,
   depois: ContaGerada,
-): { previstoBrl: bigint; previstoOriginal: bigint; pagoAcima: bigint; complemento: { valorOriginal: bigint; valorBrl: bigint } | null } {
+): {
+  previstoBrl: bigint;
+  previstoOriginal: bigint;
+  excesso: bigint;
+  pagoAcima: bigint;
+  complemento: { valorOriginal: bigint; valorBrl: bigint } | null;
+} {
   const alvo = depois.previstoBrl + (c.previstoBrl - c.excessoPagoBrl - antes.previstoBrl);
   const semAberta = !c.pagamentos.some((p) => p.status !== "pago");
   const cambio = depois.cambioAplicado;
   if (c.moeda === "BRL" || !cambio) {
-    const pago = pagoDe(c);
-    const previstoBrl = maxBig(pago, alvo);
-    const comp = semAberta ? minBig(previstoBrl - c.previstoBrl, previstoBrl - pago) : 0n;
+    const b = naBaseDoPrevisto(pagoDe(c), somaBig(c.pagamentos.map((p) => p.valorBrlPrevisto)), c.previstoBrl);
+    const previstoBrl = maxBig(b.piso, alvo);
+    const comp = semAberta ? minBig(previstoBrl - c.previstoBrl, previstoBrl - b.piso) : 0n;
     return {
       previstoBrl,
       previstoOriginal: previstoNaMoeda(depois, c, previstoBrl),
-      pagoAcima: previstoBrl - alvo,
+      excesso: previstoBrl - alvo,
+      pagoAcima: b.acima(alvo),
       complemento: comp > 0n ? { valorOriginal: c.moeda === "BRL" ? comp : previstoNaMoeda(depois, c, comp), valorBrl: comp } : null,
     };
   }
   const alvoMoeda = previstoNaMoeda(depois, { moeda: c.moeda, cambioAplicado: cambio }, alvo);
-  const pagoMoeda = pagoNaMoedaDe(c);
-  const previstoMoeda = maxBig(pagoMoeda, alvoMoeda);
-  const pagoAcima = converter(previstoMoeda - alvoMoeda, cambio);
   const atualMoeda = previstoNaMoeda(antes, c, c.previstoBrl);
-  const comp = semAberta ? minBig(previstoMoeda - atualMoeda, previstoMoeda - pagoMoeda) : 0n;
+  const b = naBaseDoPrevisto(pagoNaMoedaDe(c), somaBig(c.pagamentos.map((p) => p.valorOriginal)), atualMoeda);
+  const previstoMoeda = maxBig(b.piso, alvoMoeda);
+  const excesso = converter(previstoMoeda - alvoMoeda, cambio);
+  const comp = semAberta ? minBig(previstoMoeda - atualMoeda, previstoMoeda - b.piso) : 0n;
   return {
-    previstoBrl: maxBig(0n, alvo + pagoAcima),
+    previstoBrl: maxBig(0n, alvo + excesso),
     previstoOriginal: previstoMoeda,
-    pagoAcima,
+    excesso,
+    pagoAcima: converter(b.acima(alvoMoeda), cambio),
     complemento: comp > 0n ? { valorOriginal: comp, valorBrl: converter(comp, cambio) } : null,
   };
 }
 
+/**
+ * O pago acima que uma conta ainda tem hoje, pelo excesso do piso gravado (`excesso_pago_brl`) e pelo pago de hoje:
+ * a conferência o mostra para versões anteriores. Sem excesso, ou com a baixa desfeita (nada pago acima do alvo), 0.
+ * O alvo é `previsto − excesso`; em moeda estrangeira, convertido pelo câmbio da conta (o da última aplicação).
+ */
+export function pagoAcimaHoje(c: {
+  moeda: Moeda;
+  cambioAplicado: string | null;
+  previstoBrl: bigint;
+  excessoPagoBrl: bigint;
+  pagamentos: Pick<PagamentoEstado, "status" | "valorOriginal" | "valorBrlPrevisto" | "valorBrlPago" | "valorOriginalPago">[];
+}): bigint {
+  if (c.excessoPagoBrl <= 0n) return 0n;
+  const alvo = c.previstoBrl - c.excessoPagoBrl;
+  if (c.moeda === "BRL" || !c.cambioAplicado) {
+    const pago = somaBig(c.pagamentos.filter((p) => p.status === "pago").map((p) => p.valorBrlPago ?? 0n));
+    return naBaseDoPrevisto(pago, somaBig(c.pagamentos.map((p) => p.valorBrlPrevisto)), c.previstoBrl).acima(alvo);
+  }
+  const cambio = lerDecimal(c.cambioAplicado, 4);
+  const naMoeda = (brl: bigint) => arredondar(brl * 10_000n, cambio);
+  const b = naBaseDoPrevisto(pagoNaMoedaDe(c), somaBig(c.pagamentos.map((p) => p.valorOriginal)), naMoeda(c.previstoBrl));
+  return converter(b.acima(naMoeda(alvo)), c.cambioAplicado);
+}
+
 /** Conta que continua com valores mudados: campos novos, previsto com a diferença do financeiro, plano da comissão. */
 function ajustar(c: ContaEstado, depois: ContaGerada, e: { antes: Snapshot; depois: Snapshot; fim: string }): PlanoConta | RecusaContas {
-  const { previstoBrl, previstoOriginal, pagoAcima, complemento } = previstoAjustado(
+  const { previstoBrl, previstoOriginal, excesso, pagoAcima, complemento } = previstoAjustado(
     c,
     noTipo(e.antes, c, c.comissaoTipo, e.fim),
     noTipo(e.depois, c, c.comissaoTipo, e.fim),
@@ -502,6 +555,7 @@ function ajustar(c: ContaEstado, depois: ContaGerada, e: { antes: Snapshot; depo
     previstoVendaBrl: noTipo(e.depois, c, c.comissaoTipoVenda, e.fim).previstoBrl,
     previstoBrl,
     previstoOriginal,
+    excesso,
     pagoAcima,
     complemento,
     comissaoPlano,

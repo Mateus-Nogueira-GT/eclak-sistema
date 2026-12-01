@@ -867,6 +867,25 @@ describe("aplicar a V2: o piso do pago não vira diferença do financeiro (C1)",
     await ponteFecha(f);
   });
 
+  it("hotel com 4% à vista pago pela linha (2.981,76 sobre 3.106,00) → V2 2.800 → V3 3.000: nenhuma linha nova, pago acima líquido", async () => {
+    const { f, cb } = await vendidaCom(false);
+    expect(await comSessao(f.fin.id, () => baixarPagamento(f.pagHotel.id, { pagoEm: "2026-11-21", valorOriginalPago: "2.981,76", contaBancariaId: cb }))).toEqual({ ok: true });
+    const r2 = await aplicar(f, (await negociada(f, novaCotacaoHotel("2.800,00"))).versaoId);
+    expect(r2.ok).toBe(true);
+    // Dívida líquida da V2: 280.000 × 0,96 = 268.800; pagos 298.176 → 29.376 acima. O piso é o bruto que o pago cobre.
+    expect(resumoDe(r2).pagoAcima).toEqual([{ fornecedor: "Palazzo Hotels", valor: "29376", contaId: f.hotel.id }]);
+    expect(await lerConta(f.hotel.id)).toMatchObject({ previstoBrl: 310600n, excessoPagoBrl: 30600n, status: "paga" });
+    await ponteFecha(f);
+
+    const r3 = await aplicar(f, (await negociada(f, novaCotacaoHotel("3.000,00"))).versaoId);
+    expect(r3.ok).toBe(true);
+    expect(await linhasDa(f.hotel.id)).toHaveLength(1);
+    // Dívida líquida da V3: 288.000; pagos 298.176 → 10.176 acima.
+    expect(resumoDe(r3).pagoAcima).toEqual([{ fornecedor: "Palazzo Hotels", valor: "10176", contaId: f.hotel.id }]);
+    expect(await lerConta(f.hotel.id)).toMatchObject({ previstoBrl: 310600n, excessoPagoBrl: 10600n, status: "paga" });
+    await ponteFecha(f);
+  });
+
   it("o piso sobrevive a uma versão em que a conta fica igual: V2 piso, V3 só no hotel, V4 no passeio", async () => {
     const { f, cb } = await vendidaCom(false);
     expect(await pagarPasseio(f, cb)).toEqual({ ok: true });

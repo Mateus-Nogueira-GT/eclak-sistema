@@ -3,7 +3,7 @@ import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte } from "drizzl
 import { alias } from "drizzle-orm/pg-core";
 import type { ResultadoVersao, Snapshot } from "@/domain/aprovacoes";
 import { formatarReais } from "@/domain/dinheiro";
-import { diferencasEntreVersoes, precoPorItemDaVersao, type DiferencaItem, type ResumoAplicacao, type TipoVersao } from "@/domain/negociacao";
+import { diferencasEntreVersoes, pagoAcimaHoje, precoPorItemDaVersao, type DiferencaItem, type ResumoAplicacao, type TipoVersao } from "@/domain/negociacao";
 import { PERFIS_FINANCEIRO, veCamadaEstrategica } from "@/domain/perfis";
 import type { FormaPagamento, TipoItem } from "@/domain/precificacao";
 import { formatarCodigoViagem } from "@/domain/viagens";
@@ -16,6 +16,7 @@ import {
   dailies,
   fornecedores,
   negociacoes,
+  pagamentosFornecedor,
   parcelasReceber,
   pessoas,
   roteiros,
@@ -291,9 +292,9 @@ async function loteDa(ver: VersaoLinha): Promise<VersaoLinha[]> {
  * da linha (a mais recente do lote); a pendência que vem de outra versão leva `versao` e o texto começa com "V{n} · ".
  * Por tipo (Rulings do I1):
  * - reembolso e estorno no cartão: de todas as versões (cada retirada é um dinheiro distinto);
- * - pago acima: o da linha como gravado; o das anteriores só se a conta ainda guarda o excesso do piso
- *   (`excesso_pago_brl` > 0), com o valor de hoje e uma vez por conta (resumo antigo sem `contaId`: como gravado, uma
- *   vez por fornecedor);
+ * - pago acima: o da linha como gravado; o das anteriores só se a conta ainda tem pago acima hoje (`pagoAcimaHoje`:
+ *   excesso do piso gravado e o pago de hoje), com o valor de hoje e uma vez por conta (resumo antigo sem `contaId`:
+ *   como gravado, uma vez por fornecedor);
  * - vencimento provisório: o da linha como gravado; o das anteriores só se a parcela com o número ainda está em aberto,
  *   com o vencimento de hoje, uma vez por número;
  * - passageiro sem documento: os que entraram em qualquer versão, uma vez por pessoa, que ainda viajam e seguem sem
@@ -365,9 +366,10 @@ async function pendenciasDoLote(lote: VersaoLinha[], linha: VersaoLinha, v: type
   const vistosRotulos = new Set<string>();
   const anterioresAcima = recentes.filter((x) => x.ver.id !== linha.id).flatMap((x) => x.ap.pagoAcima.map((p) => ({ ...p, numero: x.ver.numero })));
   const ids = [...new Set(anterioresAcima.map((p) => p.contaId).filter((x): x is string => !!x))];
-  const excesso = new Map(
-    ids.length ? (await db.select({ id: contasPagar.id, excesso: contasPagar.excessoPagoBrl }).from(contasPagar).where(inArray(contasPagar.id, ids))).map((c) => [c.id, c.excesso]) : [],
-  );
+  // O pago acima de hoje (`pagoAcimaHoje`): pelo excesso do piso e pelo pago atual (baixa desfeita: some).
+  const contasAcima = ids.length ? await db.select().from(contasPagar).where(inArray(contasPagar.id, ids)) : [];
+  const linhasAcima = ids.length ? await db.select().from(pagamentosFornecedor).where(inArray(pagamentosFornecedor.contaId, ids)) : [];
+  const excesso = new Map(contasAcima.map((c) => [c.id, pagoAcimaHoje({ ...c, pagamentos: linhasAcima.filter((l) => l.contaId === c.id) })]));
   for (const p of daLinha?.pagoAcima ?? []) {
     pagoAcima(p.fornecedor, BigInt(p.valor), linha.numero);
     if (p.contaId) vistasContas.add(p.contaId);
