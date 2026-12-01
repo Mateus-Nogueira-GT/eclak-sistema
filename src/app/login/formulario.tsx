@@ -3,19 +3,16 @@
 import { useActionState, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { Campo, inputCls } from "@/components/ui";
-import { pedirNovaSenha, type EstadoPedido } from "@/server/actions/senha";
 import { entrar, type EstadoLogin } from "./actions";
 
 const campo = inputCls + " !py-3 !text-[15px]";
 const inicial: EstadoLogin = { erro: null };
-const inicialPedido: EstadoPedido = { mensagem: null };
 const linkCls = "cursor-pointer font-semibold text-verde underline decoration-verde/30 underline-offset-[3px] hover:decoration-verde";
 
 export function FormularioLogin({ aviso }: { aviso: string | null }) {
   const [verSenha, setVerSenha] = useState(false);
   const [esqueci, setEsqueci] = useState(false);
   const [estado, acao, enviando] = useActionState(entrar, inicial);
-  const [pedido, acaoPedido, pedindo] = useActionState(pedirNovaSenha, inicialPedido);
 
   return (
     <div className="flex min-h-screen flex-col bg-white">
@@ -40,24 +37,13 @@ export function FormularioLogin({ aviso }: { aviso: string | null }) {
             <p role="alert" className="mb-6 rounded-[5px] border border-ouro bg-ouro/15 px-4 py-3 text-[14px] text-texto">{aviso}</p>
           )}
           {esqueci ? (
-            <form action={acaoPedido}>
+            <div>
               <h2 className="text-[20px] font-bold text-texto">Esqueci minha senha</h2>
-              <p className="mt-1 text-[14.5px] text-cinza">Informe o seu e-mail para receber um link de nova senha.</p>
-              <div className="mt-6">
-                <Campo label="E-mail">
-                  <input name="email" type="email" required autoComplete="username" className={campo} />
-                </Campo>
-              </div>
-              {pedido.mensagem && (
-                <p role="status" className="mt-4 text-[14px] text-texto">{pedido.mensagem}</p>
-              )}
-              <button type="submit" disabled={pedindo} className="mt-7 w-full cursor-pointer rounded-[5px] bg-terracota py-3.5 text-[15px] font-bold text-white hover:brightness-95 disabled:opacity-60">
-                {pedindo ? "Enviando..." : "Enviar link"}
-              </button>
+              <p role="status" className="mt-3 text-[15px] text-texto">Peça ao Diretor um link de nova senha.</p>
               <p className="mt-5 text-[13.5px] text-cinza">
                 <button type="button" onClick={() => setEsqueci(false)} className={linkCls}>Voltar para entrar</button>
               </p>
-            </form>
+            </div>
           ) : (
             <form action={acao}>
               <h2 className="text-[20px] font-bold text-texto">Entrar</h2>

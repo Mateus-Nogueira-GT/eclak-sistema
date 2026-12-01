@@ -5,7 +5,13 @@ import { Plus } from "lucide-react";
 import { Badge, Botao, Campo, Card, CardHeader, Select, inputCls } from "@/components/ui";
 import { Grade } from "@/components/kit";
 import { FILIAIS, PERFIS, PERFIS_VALORES, type Filial, type Perfil } from "@/domain/perfis";
-import { alterarUsuario, criarUsuario, reenviarConvite } from "@/server/actions/usuarios";
+import {
+  alterarUsuario,
+  criarUsuario,
+  gerarLinkNovaSenha,
+  reenviarConvite,
+} from "@/server/actions/usuarios";
+import { Dialogo } from "../../financeiro/lancamentos/baixa";
 
 type Linha = {
   id: string;
@@ -23,6 +29,53 @@ const niveis = PERFIS_VALORES.map((p) => (
 ));
 const filiais = FILIAIS.map((f) => <option key={f} value={f}>{f}</option>);
 
+const AVISO_LINK =
+  "Envie este link para a pessoa (por exemplo, pelo WhatsApp). Ele vale por tempo limitado e só uma vez; se expirar, gere outro aqui.";
+
+type LinkGerado = { eyebrow: string; titulo: string; link: string };
+
+/** Link de convite ou de nova senha, só na tela do Diretor (não é gravado em lugar nenhum). */
+function DialogoLink({ dados, onFechar }: { dados: LinkGerado; onFechar: () => void }) {
+  const [copiado, setCopiado] = useState(false);
+  const [falhou, setFalhou] = useState(false);
+  async function copiar() {
+    try {
+      await navigator.clipboard.writeText(dados.link);
+      setCopiado(true);
+      setFalhou(false);
+    } catch {
+      setFalhou(true);
+    }
+  }
+  return (
+    <Dialogo
+      eyebrow={dados.eyebrow}
+      titulo={dados.titulo}
+      onFechar={onFechar}
+      rodape={<Botao variante="secundario" onClick={onFechar}>Fechar</Botao>}
+    >
+      <div className="px-6 py-5">
+        <p className="text-[14px] text-texto">{AVISO_LINK}</p>
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+          <input
+            readOnly
+            aria-label="Link"
+            value={dados.link}
+            onFocus={(e) => e.currentTarget.select()}
+            className={`${inputCls} min-w-0 flex-1 font-mono !text-[12.5px]`}
+          />
+          <Botao onClick={copiar}>{copiado ? "Copiado" : "Copiar"}</Botao>
+        </div>
+        {falhou && (
+          <p role="alert" className="mt-3 text-[13px] text-cinza">
+            Não foi possível copiar. Selecione o link e copie manualmente.
+          </p>
+        )}
+      </div>
+    </Dialogo>
+  );
+}
+
 export function Equipe({ usuarios }: { usuarios: Linha[] }) {
   const [novo, setNovo] = useState(false);
   const [nome, setNome] = useState("");
@@ -36,6 +89,7 @@ export function Equipe({ usuarios }: { usuarios: Linha[] }) {
     ativo: true,
   });
   const [msg, setMsg] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
+  const [link, setLink] = useState<LinkGerado | null>(null);
   const [pendente, iniciar] = useTransition();
 
   function enviarConvite() {
@@ -43,7 +97,8 @@ export function Equipe({ usuarios }: { usuarios: Linha[] }) {
     iniciar(async () => {
       const r = await criarUsuario({ nome, email, perfil, filial });
       if (r.ok) {
-        setMsg({ tipo: "ok", texto: "Convite enviado. Próximo passo: o usuário cria a senha pelo link do e-mail" });
+        setMsg({ tipo: "ok", texto: `Usuário criado. Próximo passo: envie o link de convite para ${email}` });
+        setLink({ eyebrow: "Link de convite", titulo: nome.trim() || email, link: r.link });
         setNovo(false);
         setNome("");
         setEmail("");
@@ -59,15 +114,19 @@ export function Equipe({ usuarios }: { usuarios: Linha[] }) {
     setEd({ perfil: u.perfil, filial: u.filial, ativo: u.ativo });
   }
 
-  function reenviar(u: Linha) {
+  function gerarLink(u: Linha, tipo: "convite" | "senha") {
     setMsg(null);
     iniciar(async () => {
-      const r = await reenviarConvite(u.id);
-      setMsg(
-        r.ok
-          ? { tipo: "ok", texto: `Convite reenviado para ${u.email}` }
-          : { tipo: "erro", texto: r.erro },
-      );
+      const r = tipo === "convite" ? await reenviarConvite(u.id) : await gerarLinkNovaSenha(u.id);
+      if (r.ok) {
+        setLink({
+          eyebrow: tipo === "convite" ? "Novo link de convite" : "Link de nova senha",
+          titulo: u.nome,
+          link: r.link,
+        });
+      } else {
+        setMsg({ tipo: "erro", texto: r.erro });
+      }
     });
   }
 
@@ -116,7 +175,7 @@ export function Equipe({ usuarios }: { usuarios: Linha[] }) {
             <Campo label="FILIAL">
               <Select value={filial} onChange={(v) => setFilial(v as Filial)} className="w-full">{filiais}</Select>
             </Campo>
-            <Botao onClick={enviarConvite} disabled={pendente}>Enviar convite</Botao>
+            <Botao onClick={enviarConvite} disabled={pendente}>Criar e gerar convite</Botao>
           </div>
         </Card>
       )}
@@ -153,13 +212,18 @@ export function Equipe({ usuarios }: { usuarios: Linha[] }) {
                   <span key="b" className="flex gap-1">
                     <Botao variante="fantasma" onClick={() => editar(u)} className="!px-2 !py-1 !text-[13px]">Editar</Botao>
                     {u.convitePendente && u.ativo && (
-                      <Botao variante="fantasma" onClick={() => reenviar(u)} disabled={pendente} className="!px-2 !py-1 !text-[13px]">Reenviar convite</Botao>
+                      <Botao variante="fantasma" onClick={() => gerarLink(u, "convite")} disabled={pendente} className="!px-2 !py-1 !text-[13px]">Gerar novo link de convite</Botao>
+                    )}
+                    {!u.convitePendente && u.ativo && (
+                      <Botao variante="fantasma" onClick={() => gerarLink(u, "senha")} disabled={pendente} className="!px-2 !py-1 !text-[13px]">Gerar link de nova senha</Botao>
                     )}
                   </span>,
                 ],
           )}
         />
       </Card>
+
+      {link && <DialogoLink dados={link} onFechar={() => setLink(null)} />}
     </>
   );
 }

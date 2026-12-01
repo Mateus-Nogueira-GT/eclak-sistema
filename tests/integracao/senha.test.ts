@@ -5,10 +5,8 @@ import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { supabaseAdmin } from "@/server/supabase";
 import { GET as confirmar } from "@/app/auth/confirmar/route";
-import { definirSenha, pedirNovaSenha } from "@/server/actions/senha";
+import { definirSenha } from "@/server/actions/senha";
 import { anonClient, comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
-
-const MAILPIT = "http://127.0.0.1:54324";
 
 function form(campos: Record<string, string>) {
   const f = new FormData();
@@ -137,40 +135,9 @@ describe("definirSenha", () => {
   });
 });
 
-describe("pedirNovaSenha", () => {
-  beforeEach(limparBanco);
-  const MSG = "Se o e-mail estiver cadastrado, você receberá um link para criar uma nova senha.";
-
-  async function emailsPara(email: string) {
-    const r = await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:"${email}"`)}`);
-    return ((await r.json()) as { messages: { ID: string }[] }).messages;
-  }
-
-  it("mesma resposta para e-mail cadastrado e não cadastrado (sem enumeração)", async () => {
-    const t = await criarUsuarioTeste("consultor");
-    const a = await pedirNovaSenha({ mensagem: null }, form({ email: t.email }));
-    const b = await pedirNovaSenha({ mensagem: null }, form({ email: `ninguem-${randomUUID()}@eclak.test` }));
-    expect(a).toEqual({ mensagem: MSG });
-    expect(b).toEqual({ mensagem: MSG });
-  });
-
-  it("e-mail de recuperação aponta para /auth/confirmar com token_hash e type=recovery", async () => {
-    const t = await criarUsuarioTeste("consultor");
-    await pedirNovaSenha({ mensagem: null }, form({ email: t.email }));
-    let msgs: { ID: string }[] = [];
-    for (let i = 0; i < 20 && msgs.length === 0; i++) {
-      msgs = await emailsPara(t.email);
-      if (msgs.length === 0) await new Promise((r) => setTimeout(r, 250));
-    }
-    expect(msgs.length).toBeGreaterThan(0);
-    const corpo = (await (await fetch(`${MAILPIT}/api/v1/message/${msgs[0].ID}`)).json()) as {
-      HTML: string;
-    };
-    const link = corpo.HTML.match(/href="([^"]+)"/)![1].replaceAll("&amp;", "&");
-    const url = new URL(link);
-    expect(url.pathname).toBe("/auth/confirmar");
-    expect(url.searchParams.get("type")).toBe("recovery");
-    const r = await confirmar(new NextRequest(`http://localhost:3000${url.pathname}${url.search}`));
-    expect(r.headers.get("location")).toBe("/definir-senha");
+describe("Esqueci minha senha", () => {
+  it("o login não pede mais o e-mail: pedirNovaSenha não existe", async () => {
+    const mod = await import("@/server/actions/senha");
+    expect("pedirNovaSenha" in mod).toBe(false);
   });
 });
