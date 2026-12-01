@@ -12,7 +12,7 @@ import { comPerfil, ehUuid } from "@/server/acesso";
 import type { UsuarioAtual } from "@/server/auth";
 import { db } from "@/server/db/client";
 import { chatAnexos, iaUsos } from "@/server/db/schema";
-import { ERRO_DA_CLASSE } from "@/server/ia/erros";
+import { ERRO_DA_CLASSE, mensagemDoErroIA } from "@/server/ia/erros";
 import { conhecidosDoSistema } from "@/server/ia/alcance";
 import { buscarDoChat, executarFerramenta, ferramentasDoChat } from "@/server/ia/ferramentas";
 import { configDrive, configTrello } from "@/server/integracoes/config";
@@ -212,7 +212,7 @@ export async function conversar(
           prazoMs: restante,
         });
       } catch (e) {
-        if (e instanceof ErroIntegracao) return fim({ ok: false, erro: ERRO_DA_CLASSE[e.classe] });
+        if (e instanceof ErroIntegracao) return fim({ ok: false, erro: mensagemDoErroIA(e) });
         console.error("Falha na IA", { classe: "desconhecida" });
         return fim({ ok: false, erro: ERRO_DA_CLASSE.servidor });
       }

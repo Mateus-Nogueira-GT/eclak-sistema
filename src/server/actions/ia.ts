@@ -9,7 +9,7 @@ import { db } from "@/server/db/client";
 import { iaUsos, pessoas, roteiros, viagemPassageiros, viagens } from "@/server/db/schema";
 import { ErroIntegracao } from "@/server/integracoes/http";
 import { provedorIA } from "@/server/integracoes/ia";
-import { ERRO_DA_CLASSE } from "@/server/ia/erros";
+import { ERRO_DA_CLASSE, mensagemDoErroIA } from "@/server/ia/erros";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint). Qualquer usuário ativo.
 // "Reescrever com IA": nada é gravado no roteiro nem no daily (a pessoa decide usar e depois salva). O texto sai daqui
@@ -121,7 +121,7 @@ export async function reescreverTexto(dados: {
         esforco: "low",
       });
     } catch (e) {
-      if (e instanceof ErroIntegracao) return { ok: false as const, erro: ERRO_DA_CLASSE[e.classe] };
+      if (e instanceof ErroIntegracao) return { ok: false as const, erro: mensagemDoErroIA(e) };
       console.error("Falha na IA", { classe: "desconhecida" });
       return { ok: false as const, erro: ERRO_DA_CLASSE.servidor };
     }

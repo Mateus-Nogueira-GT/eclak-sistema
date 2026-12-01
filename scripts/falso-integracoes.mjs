@@ -55,24 +55,44 @@ function json(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-/** OpenRouter (chat completions, formato da OpenAI): um texto fixo, sem pedir ferramenta. */
-function responderOpenRouter(body) {
+/** Resposta no formato da OpenAI (chat completions). */
+function respostaOpenRouter(body, finish, message) {
   return {
     id: "gen-falso",
     object: "chat.completion",
     model: body.model ?? "openai/gpt-6.2-sol",
-    choices: [
-      {
-        index: 0,
-        finish_reason: "stop",
-        message: {
-          role: "assistant",
-          content: `Resposta do OpenRouter falso. Cartão da viagem ${CODIGO_PADRAO}: https://trello.com/c/${CARTAO_ID} e pasta no Drive: https://drive.google.com/drive/folders/${PASTA_VIAGEM_ID}`,
-        },
-      },
-    ],
+    choices: [{ index: 0, finish_reason: finish, message: { role: "assistant", ...message } }],
     usage: { prompt_tokens: 100, completion_tokens: 25, total_tokens: 125 },
   };
+}
+
+/**
+ * OpenRouter (chat completions, formato da OpenAI). Uma volta de ferramenta, para a passada no navegador:
+ * - a última mensagem é do usuário e contém "minhas tarefas": pede a ferramenta `minhas_tarefas` ({});
+ * - a última mensagem é `role: "tool"` (o resultado da ferramenta): responde com um texto curto com o tamanho do resultado;
+ * - o resto: um texto fixo, sem pedir ferramenta.
+ * Decide só pela última mensagem, então a mesma pergunta funciona de novo na mesma conversa.
+ */
+function responderOpenRouter(body) {
+  const mensagens = Array.isArray(body.messages) ? body.messages : [];
+  const ultima = mensagens[mensagens.length - 1];
+  if (ultima?.role === "tool") {
+    const tamanho = typeof ultima.content === "string" ? ultima.content.length : 0;
+    return respostaOpenRouter(body, "stop", {
+      content: `Consultei as suas tarefas pela ferramenta minhas_tarefas (resultado com ${tamanho} caracteres).`,
+    });
+  }
+  const texto = ultima?.role === "user" && typeof ultima.content === "string" ? ultima.content.toLowerCase() : "";
+  if (texto.includes("minhas tarefas")) {
+    return respostaOpenRouter(body, "tool_calls", {
+      content: null,
+      tool_calls: [{ id: `call-falso-${Date.now()}`, type: "function", function: { name: "minhas_tarefas", arguments: "{}" } }],
+      reasoning_details: [{ type: "reasoning.text", text: "O usuário pediu as tarefas dele.", index: 0 }],
+    });
+  }
+  return respostaOpenRouter(body, "stop", {
+    content: `Resposta do OpenRouter falso. Cartão da viagem ${CODIGO_PADRAO}: https://trello.com/c/${CARTAO_ID} e pasta no Drive: https://drive.google.com/drive/folders/${PASTA_VIAGEM_ID}`,
+  });
 }
 
 const server = createServer(async (req, res) => {

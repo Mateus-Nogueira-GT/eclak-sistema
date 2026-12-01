@@ -57,8 +57,8 @@ function ligarDrive() {
 
 type Bloco = RespostaIA["conteudo"][number];
 const usoDe = (id: string, name: string, input: Record<string, unknown>): Bloco =>
-  ({ type: "tool_use", id, name, input, caller: { type: "direct" } }) as Bloco;
-const textoDe = (text: string): Bloco => ({ type: "text", text, citations: null }) as Bloco;
+  ({ type: "tool_use", id, name, input });
+const textoDe = (text: string): Bloco => ({ type: "text", text });
 
 function provedorFalso(voltas: Partial<RespostaIA>[]) {
   const pedidos: PedidoIA[] = [];

@@ -35,8 +35,8 @@ type Bloco = RespostaIA["conteudo"][number];
 type Volta = Partial<RespostaIA> | Error;
 
 const pensamento = (n: number): Bloco => ({ type: "raciocinio", detalhes: [{ type: "reasoning.encrypted", data: `pensando ${n}`, index: 0 }] });
-const usoDe = (id: string, name: string, input: Record<string, unknown>): Bloco => ({ type: "tool_use", id, name, input, caller: { type: "direct" } }) as Bloco;
-const textoDe = (text: string): Bloco => ({ type: "text", text, citations: null }) as Bloco;
+const usoDe = (id: string, name: string, input: Record<string, unknown>): Bloco => ({ type: "tool_use", id, name, input });
+const textoDe = (text: string): Bloco => ({ type: "text", text });
 
 /** Pedido de ferramenta (com o bloco de raciocínio antes, como o adaptador devolve). */
 function pedeFerramenta(n: number, ...usos: Bloco[]): Partial<RespostaIA> {
@@ -247,6 +247,15 @@ describe("conversar: o laço", () => {
     const usos = await db.select().from(iaUsos);
     expect(usos).toHaveLength(1);
     expect(usos[0]).toMatchObject({ tokensEntrada: 100, tokensSaida: 10 });
+  });
+
+  it("402 (sem crédito no OpenRouter): mensagem para avisar o Diretor", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    provedorFalso([new ErroIntegracao("limite", 402)]);
+    expect(await comSessao(f.u.id, () => conversar(pergunta("x")))).toEqual({
+      ok: false,
+      erro: "Crédito da IA esgotado. Avise o Diretor.",
+    });
   });
 
   it("erro do serviço na primeira volta: nada gravado", async () => {

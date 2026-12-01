@@ -636,6 +636,11 @@ describe("reescreverTexto", () => {
       ok: false,
       erro: "Limite de uso da IA atingido. Tente de novo em alguns minutos.",
     });
+    provedorFalso(new ErroIntegracao("limite", 402));
+    expect(await comSessao(op.id, () => reescreverTexto({ texto: "Texto.", finalidade: "porque", idioma: "italiano" }))).toEqual({
+      ok: false,
+      erro: "Crédito da IA esgotado. Avise o Diretor.",
+    });
     provedorFalso(new ErroIntegracao("autenticacao", 401));
     expect(await comSessao(op.id, () => reescreverTexto({ texto: "Texto.", finalidade: "porque", idioma: "italiano" }))).toEqual({
       ok: false,
