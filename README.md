@@ -12,7 +12,7 @@ Sistema financeiro e operacional da ECLAK Viagens (Next.js, TypeScript, Tailwind
 6. `npm run seed:local` (usuários e fornecedores fictícios)
 7. `npm run dev` e abra http://127.0.0.1:3000.
 
-E-mails enviados localmente (convite, nova senha) chegam no Mailpit: http://127.0.0.1:54324.
+O sistema não envia e-mail: o link de convite e o de nova senha aparecem na tela do Diretor (veja "Convite e senha"). O Mailpit local (http://127.0.0.1:54324) só recebe algo se alguém pedir e-mail direto ao Supabase.
 
 ## Scripts
 
@@ -34,13 +34,17 @@ As variáveis locais ficam em `.env.local`: é o arquivo lido pelos scripts, pel
 3. Crie `.env.local` (ignorado pelo git) com `DATABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` e `NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3000` (nomes em `.env.example`). Os testes de integração leem `.env.local`.
 4. `npm run db:migrate`.
 
-Os modelos de e-mail de convite e de nova senha ficam em `supabase/templates/` e são ligados em `supabase/config.toml`. Ao alterá-los, reinicie o Supabase local (`npx supabase stop && npm run db:local`).
+Os modelos de e-mail de convite e de nova senha ficam em `supabase/templates/` e são ligados em `supabase/config.toml`. São opcionais: o sistema entrega o link pela tela, sem e-mail. Ao alterá-los, reinicie o Supabase local (`npx supabase stop && npm run db:local`).
 
 ## Convite e senha
 
-- O Diretor cria o usuário em Admin › Usuários; o Supabase envia o convite. O link do e-mail abre `/auth/confirmar`, que valida o token e leva a `/definir-senha`, onde a pessoa cria a senha (mínimo 8 caracteres) e entra.
-- Se o convite expirar, o Diretor usa **Reenviar convite** na linha do usuário (aparece enquanto a pessoa nunca entrou).
-- Na tela de login, **Esqueci minha senha** envia um link de nova senha, que segue o mesmo caminho (`/auth/confirmar` e `/definir-senha`).
+Não há e-mail (sem SMTP). O link aparece na tela do Diretor, com o botão **Copiar**, e ele envia à pessoa (por exemplo, pelo WhatsApp).
+
+- O Diretor cria o usuário em Admin › Usuários e recebe o link de convite: `<NEXT_PUBLIC_SITE_URL>/auth/confirmar?token_hash=…&type=invite`. O link abre `/auth/confirmar`, que valida o token e leva a `/definir-senha`, onde a pessoa cria a senha (mínimo 8 caracteres) e entra.
+- O link vale uma vez só e por tempo limitado (a validade do OTP no Supabase; 24 h em produção). Se expirar, o Diretor usa **Gerar novo link de convite** na linha do usuário (aparece enquanto a pessoa nunca entrou). Se o e-mail já estiver confirmado sem nunca ter havido login, sai um link de nova senha (`type=recovery`), que leva ao mesmo lugar.
+- Para quem já entrou, o Diretor usa **Gerar link de nova senha** (`type=recovery`), com o mesmo caminho (`/auth/confirmar` e `/definir-senha`).
+- Na tela de login, **Esqueci minha senha** só orienta a pedir ao Diretor um link de nova senha.
+- O link é uma credencial: só o Diretor o vê, e ele não é gravado em banco, auditoria nem log. A auditoria registra apenas que um link foi gerado (`conviteReenviadoEm` ou `linkNovaSenhaGeradoEm`).
 
 ## Regra de RLS
 
@@ -109,7 +113,7 @@ Trello, Google Drive, IA (chat e "Reescrever com IA") e o agendador (cron). Cada
 | Agendador | `CRON_SECRET` | Gere um valor aleatório longo (por exemplo `openssl rand -hex 32`). O serviço cron do Railway chama `POST /api/cron/integracoes` (a cada 10 min) e `POST /api/cron/dailies` (07:00 em Cuiabá). |
 | Trello | `TRELLO_API_KEY`, `TRELLO_TOKEN`, `TRELLO_LISTA_ID` | No Power-Up admin do Trello, com a chave e o token da conta da ECLAK. O id da lista "Operações" está no `.json` do quadro. |
 | Drive | `GOOGLE_SA_EMAIL`, `GOOGLE_SA_CHAVE`, `GOOGLE_DRIVE_PASTA_RAIZ_ID` | Crie uma conta de serviço no Google Cloud, com a Drive API ativa, e adicione-a como editora do drive compartilhado. `GOOGLE_SA_CHAVE` é a chave privada PEM do JSON da conta e aceita `\n` literais. |
-| IA | `ANTHROPIC_API_KEY`, `IA_MODELO` (opcional, padrão `claude-opus-5-5`) | No Console da Anthropic, com a chave da organização da ECLAK. |
+| IA (pelo OpenRouter) | `OPENROUTER_API_KEY`, `IA_MODELO` (opcional, padrão `openai/gpt-6.2-sol`; deixe vazio, salvo para trocar de modelo) | Crie a chave em openrouter.ai › Keys, com um **limite de crédito** na própria chave, e configure um aviso de saldo. O custo é pago pela ECLAK ao OpenRouter. O Trello não usa a IA: continua desligado enquanto as variáveis `TRELLO_*` estiverem vazias. |
 
 Todas as variáveis estão em `.env.example`, vazias e comentadas.
 
@@ -159,14 +163,14 @@ Permissões exigidas:
 
 - **Trello e Drive:** nos envios automáticos, só o código, o sobrenome do titular, o destino e as datas (no nome do cartão e da pasta), o link da viagem no sistema e os nomes das tarefas. No agente do chat, todo texto livre que vai para o Trello ou vira nome no Drive passa por `protegerTexto`; custo, preço do pacote, margem e comissão nunca devem ir para o Trello nem para nomes no Drive (regra no prompt + revisão humana no cartão de confirmação).
 - **IA:** antes de cada envio, CPF e CNPJ (com ou sem máscara, com ponto, hífen, barra ou espaço), passaporte (`FZ123456`, `FZ 123456`, `FZ-123456`), RG com máscara, telefone com DDD (`(66) 99999-1234`, `+55 66 99999-1234`, `6634211234`), as datas de nascimento conhecidas (em `d/m/aaaa`, `dd-mm-aaaa`, `dd.mm.aaaa` ou ISO) e os documentos conhecidos de todas as pessoas ativas (com ou sem separadores) viram marcadores (`[CPF]`, `[TELEFONE]`, `[PASSAPORTE]`, `[NASCIMENTO]`, `[DOCUMENTO]`…). Datas de viagem, horários, valores e códigos ECL ficam. Qualquer sequência de 11 dígitos sem separador é tratada como CPF, o que pode mascarar um celular escrito sem máscara (vira `[CPF]`, o lado seguro). Para dados do próprio sistema, o chat continua só leitura (custo, margem e pagamentos a fornecedores só aparecem para quem já os vê). A conversa não é guardada no banco e some ao recarregar. O "Reescrever com IA" mostra a sugestão ao lado, e nada é gravado sem o clique.
-- **Custo da IA:** é pago pela ECLAK direto à Anthropic (conta da `ANTHROPIC_API_KEY`). Cada uso fica em `ia_usos`: quem, quando, recurso, modelo e tokens de entrada e saída, sem o texto da conversa.
+- **Custo da IA:** é pago pela ECLAK ao OpenRouter (conta da `OPENROUTER_API_KEY`). Cada uso fica em `ia_usos`: quem, quando, recurso, modelo e tokens de entrada e saída, sem o texto da conversa.
 - **Segredos:** ficam só nas variáveis de ambiente. Não vão para o código, o banco, os logs, a auditoria nem a tela. Um erro de serviço externo é registrado só com a integração, a classe do erro e o status HTTP, nunca com o corpo da resposta.
 
 ### Testado só contra serviços falsos
 
-Tudo foi testado contra `fetch` falso e provedores de IA falsos: formato exato das chamadas, erros 401, 403, 429 e 500, timeout, repetição, idempotência e confirmação de ações. Para a verificação visual local (`scripts/falso-integracoes.mjs`), existem três variáveis opcionais de teste (`TRELLO_API_URL`, `DRIVE_API_URL` e `GOOGLE_TOKEN_URL`), **aceitas apenas quando apontam para loopback HTTP (`127.0.0.1`, `localhost` ou `[::1]`)**; qualquer outro valor é ignorado e prevalece o endereço oficial. **Nenhuma chamada real foi feita ao Trello, ao Google ou à Anthropic, e nenhuma conta, chave ou token foi criado.** "Só preencher as variáveis e ligar" fica provado apenas quando o primeiro **Testar conexão** real de cada integração der certo em Admin › Integrações, seguido de uma venda de teste, um comentário de teste num cartão de viagem de teste e um arquivo de teste na pasta dela no Drive.
+Tudo foi testado contra `fetch` falso e provedores de IA falsos: formato exato das chamadas, erros 401, 403, 429 e 500, timeout, repetição, idempotência e confirmação de ações. Para a verificação visual local (`scripts/falso-integracoes.mjs`, que também faz o papel do OpenRouter falso; uma mensagem com "minhas tarefas" dispara a volta de ferramenta), existem quatro variáveis opcionais de teste (`TRELLO_API_URL`, `DRIVE_API_URL`, `GOOGLE_TOKEN_URL` e `OPENROUTER_API_URL`, esta com o endereço completo de chat completions), **aceitas apenas quando apontam para loopback HTTP (`127.0.0.1`, `localhost` ou `[::1]`)**; qualquer outro valor é ignorado e prevalece o endereço oficial. **Nenhuma chamada real foi feita ao Trello, ao Google ou ao OpenRouter, e nenhuma conta, chave ou token foi criado.** "Só preencher as variáveis e ligar" fica provado apenas quando o primeiro **Testar conexão** real de cada integração der certo em Admin › Integrações, seguido de uma venda de teste, um comentário de teste num cartão de viagem de teste e um arquivo de teste na pasta dela no Drive.
 
-Em desenvolvimento local: se o seu terminal exporta uma `ANTHROPIC_API_KEY` de verdade, suba o servidor com `ANTHROPIC_API_KEY= npm run dev`. Senão, cada clique no chat ou no "Reescrever" é uma chamada cobrada. Os testes já forçam a variável vazia.
+Em desenvolvimento local: se o seu terminal exporta uma `OPENROUTER_API_KEY` de verdade, suba o servidor com `OPENROUTER_API_KEY= npm run dev`. Senão, cada clique no chat ou no "Reescrever" é uma chamada cobrada. Os testes já forçam a variável vazia.
 
 ## Deploy (produção)
 
@@ -177,12 +181,10 @@ Um único ambiente: um projeto Supabase e um serviço no Railway. Dados fictíci
 1. Crie o projeto no Supabase (região mais próxima do Brasil) e guarde a senha do banco.
 2. Authentication > Sign In / Providers > Email: desligue **Allow new users to sign up** (sem auto-cadastro; só o Diretor cria usuários).
 3. Authentication > URL Configuration: **Site URL** = domínio do Railway (por exemplo `https://eclak-sistema.up.railway.app`); em Redirect URLs, inclua `https://<domínio>/auth/confirmar`.
-4. Authentication > Email Templates: cole os modelos do repositório, que levam o link para `/auth/confirmar`:
+4. (Opcional) Authentication > Email Templates: os modelos do repositório levam o link para `/auth/confirmar`. O sistema não envia e-mail (o Diretor copia o link na tela), então só servem se alguém pedir e-mail direto ao Supabase:
    - **Invite user**: assunto `Convite para o sistema da ECLAK`, corpo = conteúdo de `supabase/templates/invite.html`;
    - **Reset password**: assunto `Crie uma nova senha no sistema da ECLAK`, corpo = conteúdo de `supabase/templates/recovery.html`.
-
-   Sem esses modelos o link do e-mail não abre a tela de definir senha.
-5. Convites e redefinição de senha enviam e-mail: o SMTP padrão do Supabase tem limite baixo e só entrega a membros da equipe; configure um SMTP próprio em Authentication > SMTP Settings antes de convidar a equipe.
+5. Authentication > Email > validade do link (OTP expiry): 86400 (24 h). Não é preciso configurar SMTP: o link de convite e o de nova senha aparecem na tela do Diretor.
 6. Database > Backups: confirme que os backups diários estão ativos.
 7. Em Connect (ou Project Settings > Database) > Connection string, copie:
    - **Transaction pooler** (porta 6543) para `DATABASE_URL`, acrescentando `?sslmode=require`;
@@ -229,4 +231,6 @@ NEXT_PUBLIC_SITE_URL="https://<domínio do Railway>" \
 npx tsx scripts/criar-diretor.ts "<nome>" <email>
 ```
 
-Use o Session pooler também aqui: a Direct connection é só IPv6. A pessoa recebe o convite por e-mail, abre o link, define a senha em `/definir-senha` e entra. Novos usuários são criados pelo Diretor em Usuários e acessos.
+Use o Session pooler também aqui: a Direct connection é só IPv6. O script não envia e-mail: ele mostra o link de convite no terminal, uma vez. Envie o link à pessoa, que o abre, define a senha em `/definir-senha` e entra. Novos usuários são criados pelo Diretor em Usuários e acessos.
+
+Se o link se perder ou expirar, ou se o único Diretor esquecer a senha, gere um link de nova senha pelo terminal, com as mesmas variáveis: `npx tsx scripts/link-nova-senha.ts <email>` (só para usuário ativo; mostra o link uma vez e não grava nada).

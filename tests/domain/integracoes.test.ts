@@ -90,8 +90,8 @@ describe("estadoIntegracao", () => {
   });
   it("drive, ia e agendador", () => {
     expect(estadoIntegracao("drive", {}).faltam).toEqual(["GOOGLE_SA_EMAIL", "GOOGLE_SA_CHAVE", "GOOGLE_DRIVE_PASTA_RAIZ_ID"]);
-    expect(estadoIntegracao("ia", {}).faltam).toEqual(["ANTHROPIC_API_KEY"]);
-    expect(estadoIntegracao("ia", { ANTHROPIC_API_KEY: "x" })).toEqual({ configurada: true, faltam: [] });
+    expect(estadoIntegracao("ia", {}).faltam).toEqual(["OPENROUTER_API_KEY"]);
+    expect(estadoIntegracao("ia", { OPENROUTER_API_KEY: "x" })).toEqual({ configurada: true, faltam: [] });
     expect(estadoIntegracao("agendador", {}).faltam).toEqual(["CRON_SECRET"]);
   });
   it("faltam só tem nomes, nunca valores", () => {
@@ -132,11 +132,17 @@ describe("leitores de configuração", () => {
       pastaRaizId: "raiz",
     });
   });
-  it("ia: modelo padrão claude-opus-5-5, IA_MODELO troca", () => {
+  it("ia: OpenRouter, modelo padrão openai/gpt-6.2-sol, IA_MODELO troca; OPENROUTER_API_URL só em loopback HTTP", () => {
+    const oficial = "https://openrouter.ai/api/v1/chat/completions";
     expect(configIA({})).toBeNull();
-    expect(configIA({ ANTHROPIC_API_KEY: "a" })).toEqual({ apiKey: "a", modelo: "claude-opus-5-5" });
-    expect(configIA({ ANTHROPIC_API_KEY: "a", IA_MODELO: " outro " })).toEqual({ apiKey: "a", modelo: "outro" });
-    expect(configIA({ ANTHROPIC_API_KEY: "a", IA_MODELO: "  " })).toEqual({ apiKey: "a", modelo: "claude-opus-5-5" });
+    expect(configIA({ ANTHROPIC_API_KEY: "a" })).toBeNull();
+    expect(configIA({ OPENROUTER_API_KEY: "a" })).toEqual({ apiKey: "a", modelo: "openai/gpt-6.2-sol", url: oficial });
+    expect(configIA({ OPENROUTER_API_KEY: "a", IA_MODELO: " outro " })).toEqual({ apiKey: "a", modelo: "outro", url: oficial });
+    expect(configIA({ OPENROUTER_API_KEY: "a", IA_MODELO: "  " })).toEqual({ apiKey: "a", modelo: "openai/gpt-6.2-sol", url: oficial });
+    expect(configIA({ OPENROUTER_API_KEY: "a", OPENROUTER_API_URL: "https://outro.io/api/v1/chat/completions" })?.url).toBe(oficial);
+    expect(configIA({ OPENROUTER_API_KEY: "a", OPENROUTER_API_URL: "http://localhost:4010/api/v1/chat/completions/" })?.url).toBe(
+      "http://localhost:4010/api/v1/chat/completions",
+    );
   });
 });
 

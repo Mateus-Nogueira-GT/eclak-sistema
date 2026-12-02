@@ -2,14 +2,9 @@
 
 import { redirect } from "next/navigation";
 import { comPerfil } from "@/server/acesso";
-import { urlConfirmacao } from "@/server/site";
-import { supabaseAnonimo, supabaseServidor } from "@/server/supabase";
+import { supabaseServidor } from "@/server/supabase";
 
 export type EstadoSenha = { erro: string | null };
-export type EstadoPedido = { mensagem: string | null };
-
-const MSG_PEDIDO =
-  "Se o e-mail estiver cadastrado, você receberá um link para criar uma nova senha.";
 
 /** Define a senha do usuário logado (depois do link de convite ou de redefinição). */
 export async function definirSenha(_: EstadoSenha, form: FormData): Promise<EstadoSenha> {
@@ -36,16 +31,4 @@ export async function definirSenha(_: EstadoSenha, form: FormData): Promise<Esta
   if ("ok" in r) return { erro: r.erro };
   if (r.erro) return r;
   redirect("/");
-}
-
-/** "Esqueci minha senha": sempre a mesma resposta, exista ou não o e-mail. */
-export async function pedirNovaSenha(_: EstadoPedido, form: FormData): Promise<EstadoPedido> {
-  const email = String(form.get("email") ?? "").trim().toLowerCase();
-  if (email) {
-    const { error } = await supabaseAnonimo().auth.resetPasswordForEmail(email, {
-      redirectTo: urlConfirmacao(),
-    });
-    if (error) console.error("Falha ao pedir nova senha", error.message);
-  }
-  return { mensagem: MSG_PEDIDO };
 }

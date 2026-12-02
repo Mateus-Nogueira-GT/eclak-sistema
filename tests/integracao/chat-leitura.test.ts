@@ -1,8 +1,10 @@
 import { generateKeyPairSync } from "node:crypto";
+import { strToU8, zipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
+import { MARCADORES } from "@/domain/ia-privacidade";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { db } from "@/server/db/client";
 import { clientes, integracaoEnvios, pessoas, viagens } from "@/server/db/schema";
@@ -58,17 +60,17 @@ function ligarDrive() {
 
 type Bloco = RespostaIA["conteudo"][number];
 const usoDe = (id: string, name: string, input: Record<string, unknown>): Bloco =>
-  ({ type: "tool_use", id, name, input, caller: { type: "direct" } }) as Bloco;
-const textoDe = (text: string): Bloco => ({ type: "text", text, citations: null }) as Bloco;
+  ({ type: "tool_use", id, name, input });
+const textoDe = (text: string): Bloco => ({ type: "text", text });
 
 function provedorFalso(voltas: Partial<RespostaIA>[]) {
   const pedidos: PedidoIA[] = [];
   const p: ProvedorIA = {
-    modelo: "claude-opus-5-5",
+    modelo: "openai/gpt-6.2-sol",
     async responder(x) {
       pedidos.push(structuredClone(x));
       const v = voltas[Math.min(pedidos.length - 1, voltas.length - 1)];
-      return { parada: "end_turn", texto: "", conteudo: [], modelo: "claude-opus-5-5", tokensEntrada: 100, tokensSaida: 10, ...v };
+      return { parada: "end_turn", texto: "", conteudo: [], modelo: "openai/gpt-6.2-sol", tokensEntrada: 100, tokensSaida: 10, ...v };
     },
   };
   definirProvedorIAParaTestes(p);
@@ -88,7 +90,7 @@ beforeEach(async () => {
   await limparBanco();
   esquecerQuadrosTrello();
   esquecerTokensGoogle();
-  vi.stubEnv("ANTHROPIC_API_KEY", "");
+  vi.stubEnv("OPENROUTER_API_KEY", "");
   vi.stubEnv("TRELLO_API_KEY", "");
   vi.stubEnv("TRELLO_TOKEN", "");
   vi.stubEnv("TRELLO_LISTA_ID", "");
@@ -153,8 +155,7 @@ describe("ferramentas de leitura do Trello", () => {
     });
   });
 
-  function trelloBuscar(opcoes: { status?: number } = {}): typeof fetch {
-    return (async (url: string | URL | Request) => {
+  function trelloBuscar(opcoes: { status?: number } = {}): typeof fetch {    return (async (url: string | URL | Request) => {
       if (opcoes.status) return new Response("err", { status: opcoes.status });
       const u = new URL(String(url));
       if (u.pathname === "/1/lists/lista-op") return Response.json({ id: "lista-op", idBoard: "b1", name: "Operações" });
@@ -329,6 +330,38 @@ describe("ferramentas de leitura do Drive", () => {
         size: "500",
         webViewLink: "https://drive.google.com/file/d/img-1/view",
       },
+      "docx-1": {
+        id: "docx-1",
+        name: "contrato.docx",
+        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        parents: ["pub-1"],
+        size: "900",
+        webViewLink: "https://drive.google.com/file/d/docx-1/view",
+      },
+      "docx-ruim": {
+        id: "docx-ruim",
+        name: "falso.docx",
+        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        parents: ["pub-1"],
+        size: "40",
+        webViewLink: "https://drive.google.com/file/d/docx-ruim/view",
+      },
+      "xlsx-ruim": {
+        id: "xlsx-ruim",
+        name: "custos.xlsx",
+        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        parents: ["pub-1"],
+        size: "40",
+        webViewLink: "https://drive.google.com/file/d/xlsx-ruim/view",
+      },
+      "xlsx-1": {
+        id: "xlsx-1",
+        name: "passageiros.xlsx",
+        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        parents: ["pub-1"],
+        size: "900",
+        webViewLink: "https://drive.google.com/file/d/xlsx-1/view",
+      },
       "arq-fora": {
         id: "arq-fora",
         name: "secreto.txt",
@@ -339,6 +372,27 @@ describe("ferramentas de leitura do Drive", () => {
       },
     };
     const pdfBytes = pdfMinimo("Voucher Hotel Roma passaporte BR987654");
+    const docxBytes = zipSync({
+      "word/document.xml": strToU8(
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+          "<w:p><w:r><w:t>Contrato Roma &amp; Paris</w:t></w:r></w:p>" +
+          "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Passaporte</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>BR987654</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
+          "</w:body></w:document>",
+      ),
+    });
+    // Lista de passageiros com o nascimento do titular (15/06/1982 = série 30117) numa célula com formato de data.
+    const xlsxBytes = zipSync({
+      "xl/workbook.xml": strToU8('<workbook><sheets><sheet name="Passageiros" r:id="rId1"/></sheets></workbook>'),
+      "xl/_rels/workbook.xml.rels": strToU8('<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>'),
+      "xl/styles.xml": strToU8('<styleSheet><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>'),
+      "xl/worksheets/sheet1.xml": strToU8(
+        "<worksheet><sheetData>" +
+          '<row r="1"><c r="A1" t="inlineStr"><is><t>Passageiro</t></is></c><c r="B1" t="inlineStr"><is><t>Nascimento</t></is></c><c r="C1" t="inlineStr"><is><t>Embarque</t></is></c><c r="D1" t="inlineStr"><is><t>Obs</t></is></c></row>' +
+          '<row r="2"><c r="A2" t="inlineStr"><is><t>Titular</t></is></c><c r="B2" s="1"><v>30117</v></c><c r="C2" s="1"><v>46357</v></c><c r="D2" t="inlineStr"><is><t>janela</t></is></c></row>' +
+          "</sheetData></worksheet>",
+      ),
+    });
+
 
     return (async (url: string | URL | Request) => {
       const u = new URL(String(url));
@@ -360,6 +414,10 @@ describe("ferramentas de leitura do Drive", () => {
         const id = decodeURIComponent(mFile[1]);
         if (u.searchParams.get("alt") === "media") {
           if (id === "pdf-1") return new Response(Buffer.from(pdfBytes), { status: 200, headers: { "Content-Type": "application/pdf" } });
+          if (id === "docx-1") return new Response(Buffer.from(docxBytes), { status: 200, headers: { "Content-Type": "application/octet-stream" } });
+          if (id === "xlsx-1") return new Response(Buffer.from(xlsxBytes), { status: 200, headers: { "Content-Type": "application/octet-stream" } });
+          if (id === "docx-ruim") return new Response("%PDF-1.4 não é zip", { status: 200, headers: { "Content-Type": "application/octet-stream" } });
+          if (id === "xlsx-ruim") return new Response("isto não é um zip", { status: 200, headers: { "Content-Type": "application/octet-stream" } });
           if (id === "txt-grande") return new Response("x".repeat(25_000), { status: 200, headers: { "Content-Type": "text/plain" } });
           return new Response(null, { status: 404 });
         }
@@ -437,6 +495,53 @@ describe("ferramentas de leitura do Drive", () => {
     const rFora = resultado(pedidos[1], 4);
     expect(rFora.is_error).toBe(true);
     expect(rFora.content).toContain("Arquivo não encontrado");
+  });
+
+  it("drive_ler_arquivo lê Word (.docx) com máscara e devolve o erro padrão para Excel (.xlsx) corrompido", async () => {
+    definirBuscarDoChatParaTestes(driveBuscar());
+    const pedidos = provedorFalso([
+      {
+        parada: "tool_use",
+        conteudo: [
+          usoDe("o1", "drive_ler_arquivo", { arquivo: "docx-1" }),
+          usoDe("o2", "drive_ler_arquivo", { arquivo: "xlsx-ruim" }),
+          usoDe("o3", "drive_ler_arquivo", { arquivo: "docx-ruim" }),
+        ],
+      },
+      { parada: "end_turn", texto: "Lido.", conteudo: [textoDe("Lido.")] },
+    ]);
+    await comSessao(f.u.id, () => conversar([{ de: "eu", texto: "Ler Word e Excel" }]));
+
+    const rDocx = resultado(pedidos[1], 0);
+    expect(rDocx.is_error).toBeFalsy();
+    const dDocx = JSON.parse(rDocx.content);
+    expect(dDocx.texto).toBe("Contrato Roma & Paris\nPassaporte | [PASSAPORTE]");
+    expect(dDocx.mime).toBe("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+
+    const rXlsx = resultado(pedidos[1], 1);
+    expect(rXlsx.is_error).toBe(true);
+    expect(rXlsx.content).toBe("Este arquivo não tem texto que eu consiga ler; o link é https://drive.google.com/file/d/xlsx-ruim/view");
+
+    const rDocxRuim = resultado(pedidos[1], 2);
+    expect(rDocxRuim.is_error).toBe(true);
+    expect(rDocxRuim.content).toBe("Este arquivo não tem texto que eu consiga ler; o link é https://drive.google.com/file/d/docx-ruim/view");
+  });
+
+  it("drive_ler_arquivo lê Excel (.xlsx) com a data de nascimento em célula de data e a mascara", async () => {
+    definirBuscarDoChatParaTestes(driveBuscar());
+    const pedidos = provedorFalso([
+      { parada: "tool_use", conteudo: [usoDe("x1", "drive_ler_arquivo", { arquivo: "xlsx-1" })] },
+      { parada: "end_turn", texto: "Lido.", conteudo: [textoDe("Lido.")] },
+    ]);
+    await comSessao(f.u.id, () => conversar([{ de: "eu", texto: "Ler a planilha" }]));
+    const r = resultado(pedidos[1], 0);
+    expect(r.content).toContain("Aba: Passageiros");
+    expect(r.is_error).toBeFalsy();
+    const d = JSON.parse(r.content);
+    // A data de embarque logo depois do nascimento (vírgula e dígito) não impede a máscara.
+    expect(d.texto).toBe(`Aba: Passageiros\nPassageiro,Nascimento,Embarque,Obs\nTitular,${MARCADORES.nascimento},01/12/2026,janela`);
+    expect(d.texto).not.toContain("30117");
+    expect(d.texto).not.toContain("1982");
   });
 
   it("drive_buscar consulta a segunda página quando a primeira só traz arquivo fora da raiz", async () => {

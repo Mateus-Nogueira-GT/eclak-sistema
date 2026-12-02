@@ -33,7 +33,7 @@ export function supabaseAdmin(): SupabaseClient {
   );
 }
 
-/** Cliente anônimo sem sessão (pedidos públicos, como "esqueci minha senha"). Não grava cookies. */
+/** Cliente anônimo sem sessão, para pedidos públicos feitos pelo servidor (hoje sem uso no app). Não grava cookies. */
 export function supabaseAnonimo(): SupabaseClient {
   return createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,

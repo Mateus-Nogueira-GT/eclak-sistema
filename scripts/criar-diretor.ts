@@ -3,7 +3,8 @@
  * Lê DATABASE_URL, NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY e NEXT_PUBLIC_SITE_URL do
  * ambiente ou de .env.local. Variáveis passadas na linha de comando têm prioridade: o dotenv
  * não sobrescreve o que já está definido.
- * Recusa se já existir Diretor ativo. Envia convite por e-mail (a pessoa define a senha pelo link).
+ * Recusa se já existir Diretor ativo. Não envia e-mail: mostra o link de convite no terminal, uma vez, para ser
+ * enviado à pessoa (que define a senha pelo link). O link é uma credencial: não é gravado em lugar nenhum.
  */
 import { config } from "dotenv";
 import { createClient } from "@supabase/supabase-js";
@@ -30,7 +31,7 @@ async function main() {
     );
     process.exit(1);
   }
-  const redirectTo = `${NEXT_PUBLIC_SITE_URL.replace(/\/+$/, "")}/auth/confirmar`;
+  const confirmar = `${NEXT_PUBLIC_SITE_URL.replace(/\/+$/, "")}/auth/confirmar`;
 
   const sql = postgres(DATABASE_URL, { prepare: false, max: 1 });
   const admin = createClient(NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
@@ -43,9 +44,14 @@ async function main() {
       console.error("Já existe um Diretor ativo. Novos usuários são criados pelo Diretor, na tela Usuários.");
       process.exit(1);
     }
-    const { data, error } = await admin.auth.admin.inviteUserByEmail(email, { redirectTo });
-    if (error || !data.user) {
-      console.error(`Falha ao enviar o convite: ${error?.message}`);
+    const { data, error } = await admin.auth.admin.generateLink({
+      type: "invite",
+      email,
+      options: { redirectTo: confirmar },
+    });
+    const token = data?.properties?.hashed_token;
+    if (error || !data.user || !token) {
+      console.error(`Falha ao gerar o convite: ${error?.message}`);
       process.exit(1);
     }
     try {
@@ -69,7 +75,8 @@ async function main() {
       }
       throw e;
     }
-    console.log(`Diretor criado. Convite enviado para ${email}.`);
+    console.log(`Diretor criado (${email}). Envie este link para a pessoa; ele vale por tempo limitado e só uma vez:`);
+    console.log(`${confirmar}?token_hash=${token}&type=invite`);
   } finally {
     await sql.end();
   }

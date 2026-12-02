@@ -118,6 +118,14 @@ describe("protegerTexto", () => {
       "total R$ 1.234,56, R$ 12.345.678,00 e R$ 123.456.789,00; 1234,56; USD 120000; pedido 123456789012; 14/08/2027 10:30.";
     expect(protegerTexto(t, { nascimentos: ["1980-03-07"], documentos: ["YA1234567"] })).toBe(t);
   });
+  it("nascimento numa linha CSV de planilha, seguido de célula numérica ou de data, vira [NASCIMENTO]", () => {
+    const conhecidos = { nascimentos: ["1982-06-15"] };
+    expect(protegerTexto("Titular,15/06/1982,123", conhecidos)).toBe("Titular,[NASCIMENTO],123");
+    expect(protegerTexto("Titular,15/06/1982,01/12/2026,1234.5", conhecidos)).toBe("Titular,[NASCIMENTO],01/12/2026,1234.5");
+    expect(protegerTexto("1982-06-15,7", conhecidos)).toBe("[NASCIMENTO],7");
+    // Documento conhecido seguido de vírgula e dígito continua sem troca (pode ser parte de um número maior).
+    expect(protegerTexto("ref ABC12345,5", { documentos: ["ABC12345"] })).toBe("ref ABC12345,5");
+  });
   it("data seguida de número não vira telefone pela metade", () => {
     expect(protegerTexto("07.03.1980 1980-03-07", { nascimentos: ["1980-03-07"] })).toBe("[NASCIMENTO] [NASCIMENTO]");
     expect(protegerTexto("Chegada 14-08-2027 1030")).toBe("Chegada 14-08-2027 1030");

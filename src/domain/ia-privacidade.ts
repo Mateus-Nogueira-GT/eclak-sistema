@@ -61,10 +61,21 @@ function padraoDoDocumento(d: string): string | null {
   return `${escapar(d)}|${alfanum.split("").join(S)}`;
 }
 
-function trocar(texto: string, padroes: (string | null)[], marcador: string, recusar?: (trecho: string) => boolean): string {
+/**
+ * `virgulaSepara`: uma vírgula logo depois do trecho é separador (linha CSV de planilha: "15/06/1982,123"), então
+ * não impede a troca. Vale para datas de nascimento; para documentos, ",<dígito>" pode ser parte de um número maior.
+ */
+function trocar(
+  texto: string,
+  padroes: (string | null)[],
+  marcador: string,
+  recusar?: (trecho: string) => boolean,
+  virgulaSepara = false,
+): string {
   const validos = [...new Set(padroes.filter((p): p is string => p !== null))].sort((a, b) => b.length - a.length);
   if (validos.length === 0) return texto;
-  const re = new RegExp(`(?<![A-Za-z0-9])(?<!\\d[.\\-/])(?:${validos.join("|")})(?![A-Za-z0-9])(?![.,/\\-]\\d)`, "gi");
+  const depois = virgulaSepara ? "[./\\-]" : "[.,/\\-]";
+  const re = new RegExp(`(?<![A-Za-z0-9])(?<!\\d[.\\-/])(?:${validos.join("|")})(?![A-Za-z0-9])(?!${depois}\\d)`, "gi");
   return texto.replace(re, (trecho) => (recusar?.(trecho) ? trecho : marcador));
 }
 
@@ -77,7 +88,7 @@ function trocar(texto: string, padroes: (string | null)[], marcador: string, rec
 export function protegerTexto(texto: string, conhecidos: { nascimentos?: string[]; documentos?: string[] } = {}): string {
   let t = texto;
   for (const [re, marcador] of PADROES) t = t.replace(re, marcador);
-  t = trocar(t, (conhecidos.nascimentos ?? []).map(padraoDaData), MARCADORES.nascimento);
+  t = trocar(t, (conhecidos.nascimentos ?? []).map(padraoDaData), MARCADORES.nascimento, undefined, true);
   const documentos = (conhecidos.documentos ?? []).map((d) => d.trim()).map(padraoDoDocumento);
   return trocar(t, documentos, MARCADORES.documento, (trecho) => PARECE_DATA.test(trecho));
 }

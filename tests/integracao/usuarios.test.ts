@@ -1,11 +1,19 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
+import { NextRequest } from "next/server";
 import { supabaseAdmin } from "@/server/supabase";
 import { db } from "@/server/db/client";
 import { auditoria, usuarios } from "@/server/db/schema";
-import { alterarUsuario, criarUsuario, reenviarConvite } from "@/server/actions/usuarios";
+import { PERFIS_VALORES } from "@/domain/perfis";
+import { GET as abrirLink, POST as confirmarLink } from "@/app/auth/confirmar/route";
+import {
+  alterarUsuario,
+  criarUsuario,
+  gerarLinkNovaSenha,
+  reenviarConvite,
+} from "@/server/actions/usuarios";
 import { listarUsuarios } from "@/server/queries/usuarios";
 import { anonClient, comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 
@@ -15,6 +23,47 @@ const novo = (email: string) => ({
   perfil: "consultor" as const,
   filial: "Rondonópolis" as const,
 });
+
+const SITE = "http://localhost:3999";
+const PREFIXO = `${SITE}/auth/confirmar?token_hash=`;
+const MAILPIT = "http://127.0.0.1:54324";
+
+beforeEach(() => {
+  vi.stubEnv("NEXT_PUBLIC_SITE_URL", SITE);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+/**
+ * Abre o link como a pessoa: o GET mostra a página com o botão (sem gastar o token) e o clique em "Criar minha
+ * senha" faz o POST com `token_hash` e `type`, que valida e leva a /definir-senha.
+ */
+async function abrir(link: string) {
+  const url = new URL(link);
+  const pagina = await abrirLink(new NextRequest(`http://localhost:3000${url.pathname}${url.search}`));
+  expect(pagina.status).toBe(200);
+  const corpo = new FormData();
+  corpo.set("token_hash", url.searchParams.get("token_hash")!);
+  corpo.set("type", url.searchParams.get("type")!);
+  return confirmarLink(new NextRequest(`http://localhost:3000${url.pathname}`, { method: "POST", body: corpo }));
+}
+
+/** Nada da auditoria do usuário contém o token do link. */
+async function auditoriaSemLink(registroId: string, link: string) {
+  const token = new URL(link).searchParams.get("token_hash")!;
+  expect(token.length).toBeGreaterThan(10);
+  const linhas = JSON.stringify(await db.select().from(auditoria).where(eq(auditoria.registroId, registroId)));
+  expect(linhas).not.toContain(token);
+  expect(linhas).not.toContain("token_hash");
+}
+
+async function emailsPara(email: string) {
+  const r = await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:"${email}"`)}`);
+  return ((await r.json()) as { messages: unknown[] }).messages;
+}
+
+const OUTROS_PERFIS = PERFIS_VALORES.filter((p) => p !== "diretor");
 
 describe("administração de usuários", () => {
   beforeEach(limparBanco);
@@ -32,6 +81,30 @@ describe("administração de usuários", () => {
     expect(aud.map((a) => a.acao)).toEqual(["criar"]);
     const lista = await comSessao(d.id, () => listarUsuarios());
     expect(lista.map((x) => x.id)).toContain(r.id);
+  });
+
+  it("criar devolve o link de convite ao Diretor, sem e-mail e sem o link na auditoria", async () => {
+    const d = await criarUsuarioTeste("diretor");
+    const email = `link-${Date.now()}@eclak.test`;
+    const r = await comSessao(d.id, () => criarUsuario(novo(email)));
+    if (!r.ok) throw new Error(r.erro);
+    expect(r.link.startsWith(PREFIXO)).toBe(true);
+    expect(r.link.endsWith("&type=invite")).toBe(true);
+    await auditoriaSemLink(r.id, r.link);
+    await new Promise((ok) => setTimeout(ok, 700));
+    expect(await emailsPara(email)).toHaveLength(0);
+    const abre = await abrir(r.link);
+    expect(abre.headers.get("location")).toBe("/definir-senha");
+  });
+
+  it.each(OUTROS_PERFIS)("%s não cria, não gera link de convite nem de nova senha", async (perfil) => {
+    const u = await criarUsuarioTeste(perfil);
+    const alvo = await criarUsuarioTeste("consultor");
+    const negado = { ok: false, erro: "Sem permissão" };
+    expect(await comSessao(u.id, () => criarUsuario(novo(`x-${perfil}@eclak.test`)))).toEqual(negado);
+    expect(await comSessao(u.id, () => reenviarConvite(alvo.id))).toEqual(negado);
+    expect(await comSessao(u.id, () => gerarLinkNovaSenha(alvo.id))).toEqual(negado);
+    expect(await db.select().from(auditoria)).toHaveLength(0);
   });
 
   it("consultor não cria nem altera; nada é gravado", async () => {
@@ -117,28 +190,51 @@ describe("administração de usuários", () => {
   });
 });
 
-describe("reenviar convite", () => {
+describe("gerar novo link de convite", () => {
   beforeEach(limparBanco);
 
-  it("consultor não reenvia: Sem permissão", async () => {
-    const c = await criarUsuarioTeste("consultor");
-    expect(await comSessao(c.id, () => reenviarConvite(c.id))).toEqual({ ok: false, erro: "Sem permissão" });
-  });
-
-  it("Diretor reenvia para quem nunca entrou; auditoria 'alterar' com conviteReenviadoEm", async () => {
+  it("para quem nunca entrou: link novo de convite, mesmo usuário, sem duplicar; auditoria com conviteReenviadoEm", async () => {
     const d = await criarUsuarioTeste("diretor");
     await anonClient().auth.signInWithPassword({ email: d.email, password: d.senha });
-    const r = await comSessao(d.id, () => criarUsuario(novo(`reenvio-${Date.now()}@eclak.test`)));
+    const email = `reenvio-${Date.now()}@eclak.test`;
+    const r = await comSessao(d.id, () => criarUsuario(novo(email)));
     if (!r.ok) throw new Error(r.erro);
     const lista = await comSessao(d.id, () => listarUsuarios());
     expect(lista.find((u) => u.id === r.id)?.convitePendente).toBe(true);
     expect(lista.find((u) => u.id === d.id)?.convitePendente).toBe(false);
 
-    expect(await comSessao(d.id, () => reenviarConvite(r.id))).toEqual({ ok: true });
+    const n = await comSessao(d.id, () => reenviarConvite(r.id));
+    if (!n.ok) throw new Error(n.erro);
+    expect(n.link.startsWith(PREFIXO)).toBe(true);
+    expect(n.link.endsWith("&type=invite")).toBe(true);
+    expect(n.link).not.toBe(r.link);
+
+    // Sem duplicar: um só usuário de auth com o e-mail, o mesmo id da linha de `usuarios`.
+    const { data } = await supabaseAdmin().auth.admin.listUsers({ perPage: 1000 });
+    expect(data.users.filter((u) => u.email === email).map((u) => u.id)).toEqual([r.id]);
+    expect(await db.select().from(usuarios).where(eq(usuarios.email, email))).toHaveLength(1);
+
     const aud = await db.select().from(auditoria).where(eq(auditoria.registroId, r.id));
     expect(aud.map((a) => a.acao)).toEqual(["criar", "alterar"]);
     const depois = aud.find((a) => a.acao === "alterar")!.depois as { conviteReenviadoEm: string };
+    expect(Object.keys(depois)).toEqual(["conviteReenviadoEm"]);
     expect(Number.isNaN(Date.parse(depois.conviteReenviadoEm))).toBe(false);
+    await auditoriaSemLink(r.id, n.link);
+    await new Promise((ok) => setTimeout(ok, 700));
+    expect(await emailsPara(email)).toHaveLength(0);
+
+    expect((await abrir(n.link)).headers.get("location")).toBe("/definir-senha");
+  });
+
+  it("e-mail já confirmado sem nunca ter entrado: o link vira de nova senha (recovery) e funciona", async () => {
+    const d = await criarUsuarioTeste("diretor");
+    const c = await criarUsuarioTeste("consultor");
+    const n = await comSessao(d.id, () => reenviarConvite(c.id));
+    if (!n.ok) throw new Error(n.erro);
+    expect(n.link.startsWith(PREFIXO)).toBe(true);
+    expect(n.link.endsWith("&type=recovery")).toBe(true);
+    await auditoriaSemLink(c.id, n.link);
+    expect((await abrir(n.link)).headers.get("location")).toBe("/definir-senha");
   });
 
   it("quem já entrou no sistema não recebe convite de novo", async () => {
@@ -158,5 +254,54 @@ describe("reenviar convite", () => {
     const msg = { ok: false, erro: "Usuário não encontrado" };
     expect(await comSessao(d.id, () => reenviarConvite("nao-e-uuid"))).toEqual(msg);
     expect(await comSessao(d.id, () => reenviarConvite("00000000-0000-4000-8000-000000000000"))).toEqual(msg);
+  });
+});
+
+describe("gerar link de nova senha", () => {
+  beforeEach(limparBanco);
+
+  it("para quem já entrou: link de recovery; auditoria só com linkNovaSenhaGeradoEm; a senha nova vale", async () => {
+    const d = await criarUsuarioTeste("diretor");
+    const c = await criarUsuarioTeste("consultor");
+    await anonClient().auth.signInWithPassword({ email: c.email, password: c.senha });
+    const r = await comSessao(d.id, () => gerarLinkNovaSenha(c.id));
+    if (!r.ok) throw new Error(r.erro);
+    expect(r.link.startsWith(PREFIXO)).toBe(true);
+    expect(r.link.endsWith("&type=recovery")).toBe(true);
+
+    const aud = await db.select().from(auditoria).where(eq(auditoria.registroId, c.id));
+    expect(aud.map((a) => a.acao)).toEqual(["alterar"]);
+    expect(aud[0].usuarioId).toBe(d.id);
+    const depois = aud[0].depois as { linkNovaSenhaGeradoEm: string };
+    expect(Object.keys(depois)).toEqual(["linkNovaSenhaGeradoEm"]);
+    expect(Number.isNaN(Date.parse(depois.linkNovaSenhaGeradoEm))).toBe(false);
+    await auditoriaSemLink(c.id, r.link);
+    await new Promise((ok) => setTimeout(ok, 700));
+    expect(await emailsPara(c.email)).toHaveLength(0);
+
+    // O token vale uma vez: confere com verifyOtp, troca a senha e entra com ela.
+    const token_hash = new URL(r.link).searchParams.get("token_hash")!;
+    const cli = anonClient();
+    expect((await cli.auth.verifyOtp({ type: "recovery", token_hash })).error).toBeNull();
+    expect((await cli.auth.updateUser({ password: "senha-nova-789" })).error).toBeNull();
+    const login = await anonClient().auth.signInWithPassword({ email: c.email, password: "senha-nova-789" });
+    expect(login.error).toBeNull();
+  });
+
+  it("usuário desativado é recusado, sem auditoria", async () => {
+    const d = await criarUsuarioTeste("diretor");
+    const c = await criarUsuarioTeste("consultor", { ativo: false });
+    expect(await comSessao(d.id, () => gerarLinkNovaSenha(c.id))).toEqual({
+      ok: false,
+      erro: "Usuário desativado",
+    });
+    expect(await db.select().from(auditoria).where(eq(auditoria.registroId, c.id))).toHaveLength(0);
+  });
+
+  it("id desconhecido ou inválido: Usuário não encontrado", async () => {
+    const d = await criarUsuarioTeste("diretor");
+    const msg = { ok: false, erro: "Usuário não encontrado" };
+    expect(await comSessao(d.id, () => gerarLinkNovaSenha("nao-e-uuid"))).toEqual(msg);
+    expect(await comSessao(d.id, () => gerarLinkNovaSenha("00000000-0000-4000-8000-000000000000"))).toEqual(msg);
   });
 });

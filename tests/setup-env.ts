@@ -17,10 +17,10 @@ export const VARIAVEIS_DE_INTEGRACAO = [
   "GOOGLE_SA_EMAIL",
   "GOOGLE_SA_CHAVE",
   "GOOGLE_DRIVE_PASTA_RAIZ_ID",
-  "ANTHROPIC_API_KEY",
+  "OPENROUTER_API_KEY",
   "IA_MODELO",
-  // O SDK usa `baseURL || https://api.anthropic.com`: vazio é o endereço padrão (e os testes usam `fetch` falso).
-  "ANTHROPIC_BASE_URL",
+  // Vazio é o endereço oficial (e os testes usam `fetch` falso).
+  "OPENROUTER_API_URL",
 ] as const;
 
 for (const nome of VARIAVEIS_DE_INTEGRACAO) process.env[nome] = "";

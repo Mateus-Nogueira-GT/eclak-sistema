@@ -100,7 +100,7 @@ src/app/(app)/financeiro/conciliacao/  tela (page, envio, lista)
 src/domain/integracoes.ts, trello.ts, drive.ts, ia-privacidade.ts, chat.ts  constantes da fila (tentativas, esperas, classes de erro), nomes do cartão e da pasta, troca de documentos por marcadores; puros
 src/server/integracoes/  config.ts (lê o ambiente na chamada: configurada e quais variáveis faltam), http.ts (fetch injetável, timeout, classes de erro),
                      fila.ts (integracao_envios: enfileirar na transação, processarFila, reenviar), eventos.ts (o que entra na fila ao fechar venda e aprovar roteiro),
-                     trello.ts, google.ts (JWT e token), drive.ts, ia.ts (ProvedorIA e o adaptador do Claude), testes.ts ("Testar conexão"),
+                     trello.ts, google.ts (JWT e token), drive.ts, ia.ts (ProvedorIA e o adaptador do OpenRouter; até 01/12/2026 era o do Claude), testes.ts ("Testar conexão"),
                      hotelaria.ts (só a interface ProvedorHotelaria; provedorHotelaria() devolve null)
 src/server/ia/       ferramentas.ts (as 4 ferramentas só de leitura do chat), erros.ts (mensagens por classe de erro)
 src/server/actions/integracoes.ts, ia.ts, chat.ts  Enviar para o Trello / Criar pastas no Drive / Reenviar / Testar conexão; Reescrever com IA; conversar
@@ -209,7 +209,7 @@ Perguntas abertas para o Mateus (spec da 6, §8; não bloqueiam): (1) os critér
 - **Trello:** venda fechada → cartão `<código> · <SOBRENOME> · <destino> · dd/mm a dd/mm/aaaa` na lista, descrição com o link da viagem, checklist "Tarefas da venda"; roteiro aprovado → checklist "Tarefas do roteiro" no mesmo cartão. Retomada reaproveita o cartão, o checklist e os itens já gravados no `resultado`.
 - **Drive:** JWT RS256 com `node:crypto` (sem biblioteca do Google), token em memória até 60 s antes de expirar; venda fechada → pasta `ECL-NNNN_SOBRENOME_DESTINO_AAAAMMDD-AAAAMMDD` na raiz (drive compartilhado) com "Público" e "Uso interno"; upload multipart até 5 MB e listagem prontos no cliente, sem tela (R-C3). Link "Pasta no Drive" e "Cartão no Trello" na trilha da viagem.
 - **Admin › Integrações** (`/admin/integracoes`, só Diretor): um cartão por integração (Trello, Drive, IA, hotelaria, agendador) com a situação real, "Testar conexão" (auditado), as URLs do agendador e a fila com pendentes e falhas (Reenviar). Nota no Trello e no Drive: o "Testar conexão" só lê (token do Trello com escrita; conta de serviço Editor do drive compartilhado); sem `CRON_SECRET` e com envios na fila: "Sem o agendador, o que ficou na fila só sai no próximo evento ou pelo Reenviar." Na viagem, só o Diretor: "Enviar para o Trello" (leva também o checklist do roteiro se já aprovado) e "Criar pastas no Drive" para viagens vendidas antes de ligar (R-C1).
-- **IA:** `ProvedorIA` com o adaptador do Claude (SDK oficial `@anthropic-ai/sdk` 1.7.0, `claude-opus-5-5` ou `IA_MODELO`, beta `server-side-fallback-2026-07-01` com `fallbacks: "default"`, esforço `low` no Reescrever e `medium` no chat, `max_tokens` 16000 (o pensamento conta no limite), recusa conferida antes do texto). `protegerTexto` troca CPF e CNPJ (com ou sem máscara, separadores ponto, hífen, barra ou espaço), passaporte (com espaço ou hífen opcional), RG, telefone com DDD, nascimentos conhecidos (d/m/aaaa, dd-mm-aaaa, dd.mm.aaaa, ISO) e documentos conhecidos (com ou sem separadores) por marcadores antes de todo envio à IA e nos itens de checklist que vão ao Trello. **Reescrever com IA** na abertura, DICA ECLAK e "Por que escolhemos" do roteiro e no texto do daily (sugestão ao lado; nada gravado sem o clique). **Chat** (balão de conversa no topo, painel lateral) só de leitura com 4 ferramentas (`buscar_viagens`, `resumo_da_viagem`, `minhas_tarefas`, `dailies_da_semana`) que chamam as queries existentes com o perfil de quem pergunta; camada estratégica só para quem já a vê; laço manual de ferramentas com no máximo 6 voltas; conversa sem histórico no banco. Uso registrado em `ia_usos`; o custo é pago pela ECLAK à Anthropic. Desligada, nenhum botão de IA aparece.
+- **IA** (até 01/12/2026; hoje é o OpenRouter, veja a seção "IA pelo OpenRouter…" antes da §6): `ProvedorIA` com o adaptador do Claude (SDK oficial `@anthropic-ai/sdk` 1.7.0, `claude-opus-5-5` ou `IA_MODELO`, beta `server-side-fallback-2026-07-01` com `fallbacks: "default"`, esforço `low` no Reescrever e `medium` no chat, `max_tokens` 16000 (o pensamento conta no limite), recusa conferida antes do texto). `protegerTexto` troca CPF e CNPJ (com ou sem máscara, separadores ponto, hífen, barra ou espaço), passaporte (com espaço ou hífen opcional), RG, telefone com DDD, nascimentos conhecidos (d/m/aaaa, dd-mm-aaaa, dd.mm.aaaa, ISO) e documentos conhecidos (com ou sem separadores) por marcadores antes de todo envio à IA e nos itens de checklist que vão ao Trello. **Reescrever com IA** na abertura, DICA ECLAK e "Por que escolhemos" do roteiro e no texto do daily (sugestão ao lado; nada gravado sem o clique). **Chat** (balão de conversa no topo, painel lateral) só de leitura com 4 ferramentas (`buscar_viagens`, `resumo_da_viagem`, `minhas_tarefas`, `dailies_da_semana`) que chamam as queries existentes com o perfil de quem pergunta; camada estratégica só para quem já a vê; laço manual de ferramentas com no máximo 6 voltas; conversa sem histórico no banco. Uso registrado em `ia_usos`; o custo era pago pela ECLAK à Anthropic. Desligada, nenhum botão de IA aparece.
 - **Agendador do daily (D-2):** `POST /api/cron/dailies` gera, para hoje, hoje + 1 e hoje + 2 em Cuiabá (uma execução perdida é recuperada pela seguinte), o daily de cada roteiro aprovado de viagem vendida que não tem texto nesse dia (sem linha ou `pendente`), com o mesmo núcleo de `gerarDaily` (extraído para `src/server/operacao/dailies.ts`), `gerado_por` nulo e auditoria com usuário nulo, cada um na própria transação; nunca sobrescreve texto gerado, revisado ou enviado. O envio ao cliente segue manual.
 - **Hotelaria (Expedia TAAP, Infotera):** só `interface ProvedorHotelaria` (destino, datas, quartos e hóspedes, refeição, tarifa) e `provedorHotelaria()` que devolve `null`; nenhuma URL nem variável (R-C7).
 
@@ -217,7 +217,7 @@ Rulings do desenho (spec §6), para o Mateus conferir:
 - **R-C1** fila só quando a integração já está ligada no momento do evento; viagens antigas pelo botão na viagem (custo: um filtro na hora de enfileirar).
 - **R-C2** Drive: pasta-mãe com "Público" e "Uso interno" (custo: nome e estrutura num lugar só).
 - **R-C3** upload e leitura no Drive prontos no cliente, sem tela (documentos de passaporte/RG pedem decisão de LGPD) (custo: telas novas quando decidirem).
-- **R-C4** IA: Claude (`claude-opus-5-5`) pelo SDK oficial, atrás de interface (custo: trocar o adaptador).
+- **R-C4** IA: Claude (`claude-opus-5-5`) pelo SDK oficial, atrás de interface (custo: trocar o adaptador). **Substituída em 01/12/2026:** agora é o OpenRouter com `openai/gpt-6.2-sol`, trocando só o adaptador.
 - **R-C5** chat sem histórico no banco (custo: tabela nova).
 - **R-C6** chat só lê; escrever pelo chat fica para depois (custo: ferramentas de escrita com confirmação).
 - **R-C7** Expedia/Infotera só interface (custo: implementar quando houver documentação).
@@ -231,9 +231,9 @@ Rulings do controlador durante a execução (ledger `.superpowers/sdd/2026-11-24
 - IA com timeout de 60 s por pedido, sem nova tentativa, prazo total de 90 s (o plano dizia 15 s; o modelo sempre pensa) (custo: uma constante).
 - Marcador extra `[DOCUMENTO]` para documentos conhecidos fora do padrão; 11 dígitos soltos viram `[CPF]` (pode mascarar um celular sem máscara): erra para o lado seguro (custo: o modelo vê `[CPF]` no lugar de um telefone).
 - Recusa da IA ainda grava `ia_usos` (os tokens são cobrados) (custo: nenhum).
-- SDK `@anthropic-ai/sdk` 1.7.0 fixo (publicado em 09/11/2026) (custo: atualizar a versão).
+- (Substituído em 01/12/2026: o SDK `@anthropic-ai/sdk` saiu; a IA chama o OpenRouter por `fetch`.) SDK `@anthropic-ai/sdk` 1.7.0 fixo (publicado em 09/11/2026) (custo: atualizar a versão).
 - Chat: o limite de 6 voltas devolve `ok: false` com mensagem, que não entra no histórico (custo: uma linha).
-- `chat.ts` usa os tipos do SDK (provedor acoplado ao formato da Anthropic); abstrair quando houver um segundo provedor (custo: refatorar `chat.ts`).
+- (Resolvido em 01/12/2026: a tradução para o formato da OpenAI fica toda em `integracoes/ia.ts`; o `chat.ts` não depende mais de SDK.) `chat.ts` usava os tipos do SDK (provedor acoplado ao formato da Anthropic).
 - Prazo total do chat de 3 min; pagamentos a fornecedor ocultos no chat para perfis sem camada estratégica (custo: constantes/condição).
 
 Decisões de implementação registradas nos relatórios das tarefas (conferir se quiser): coluna extra `tomado_em` na fila (não estava no spec) para detectar envio preso e fazer o fencing; `tentativas` sobe na tomada (processo que cai também gasta tentativa); `ultimo_erro` em jsonb `{classe, status}`; 2xx com corpo que não é JSON conta como `servidor`; envio de integração desligada ou sem processador fica `pendente` sem gastar tentativa; arquivo `src/server/integracoes/eventos.ts` para evitar ciclo de imports; sobrenome com acento no cartão do Trello (só a pasta do Drive tira acento); viagem que vira o ano aparece "28/12/2026 a 04/01/2027" no cartão; checklist sem itens não é criado; sem `NEXT_PUBLIC_SITE_URL` em produção a descrição do cartão leva o caminho relativo (não desfaz a venda); 401 do Drive descarta o token guardado; "Testar conexão" da IA não grava `ia_usos`.
@@ -401,6 +401,62 @@ Depois do merge das Etapas 1 a 5 na `main` local (`792dbe6`), três revisores ol
 - **Para conferir / ficou aberto:** trocar a moeda da cotação vendida com fornecedor excluído ainda é "troca" (cria conta para o fornecedor excluído); depois de trocar a cotação vendida para outro fornecedor, não dá para voltar ao excluído sem desistir da negociação; a regra de "fatura desatualizada" e a de "cartão direto" ficaram repetidas em `queries/negociacoes.ts` e `queries/clientes.ts` (um auxiliar comum evita que se afastem).
 - **Testes (`07dd9e0`):** lint e typecheck limpos; domínio 874/874; integração completa sob a trava 1106/1106 em 57 arquivos, com `--testTimeout=60000 --hookTimeout=60000`. Com a máquina carregada (Spotlight indexando um `node_modules` novo, carga 9 a 13), a rodada com os tempos padrão (5 s e 10 s) falhou só por tempo-limite e pelos deadlocks em cascata; os arquivos que falharam passam sozinhos.
 - **Navegador (`07dd9e0`, seed sob a trava, localhost:3004):** a conferência da Ribeiro mostra 0 pendências (venda ainda sem fatura); nenhuma das 32 fichas de cliente sugere negociação impossível; a passada geral em 1440 px cobriu 230 páginas (consultor, operacional, financeiro operacional e parte do estratégico) sem tela de erro, erro de console nem dado estratégico ao comercial, e foi interrompida pelo sistema por falta de memória antes do Diretor e dos 390 px.
+
+## IA pelo OpenRouter, convite por link e Word/Excel (01/12/2026)
+
+Branch `claude/ia-openrouter-convite-docs` (base `2a0113f`). Spec: `docs/superpowers/specs/2026-12-01-ia-openrouter-convite-docs-design.md`. **Esta seção vale mais que as descrições antigas da IA (Anthropic/Claude) nas §4, §5 e §8.**
+
+**Decisões do Mateus**
+- A IA passa a ser pelo **OpenRouter**, com o modelo **GPT-6.2 Sol** (`openai/gpt-6.2-sol`, padrão; `IA_MODELO` só para trocar). Variável: `OPENROUTER_API_KEY`. O custo é pago pela ECLAK ao OpenRouter.
+- **Sem SMTP:** o convite e a nova senha viram um **link que o Diretor copia na tela e manda pelo WhatsApp**.
+- O chat lê **Word (.docx) e Excel (.xlsx)** do Drive.
+- O **Trello fica sem uso:** continua desligado enquanto `TRELLO_*` estiver vazio (nada foi removido do código).
+
+**O que foi construído** (`2a0113f..HEAD`)
+- `67dc5dd` IA pelo OpenRouter: o adaptador em `src/server/integracoes/ia.ts` fala o formato de chat completions da OpenAI por `fetch` (sem SDK), com `reasoning.effort` `low` (Reescrever) e `medium` (chat), `max_tokens` 16000 e `tool_choice: "auto"` só quando há ferramentas. O 402 (sem crédito) tem mensagem própria.
+- `c3fea92` convite e nova senha por link (`generateLink`, mesma rota `/auth/confirmar`): botões **Gerar novo link de convite** e **Gerar link de nova senha** na linha do usuário. O link só aparece ao Diretor e não é gravado em banco, auditoria nem log. `scripts/criar-diretor.ts` imprime o link de convite. O "Esqueci minha senha" do login só orienta a pedir o link ao Diretor.
+- `5a37f1c` Word e Excel no `drive_ler_arquivo` (`src/server/integracoes/office.ts`, `fflate` 0.8.2): teto de 20 MB, leitura defensiva (sem DOCTYPE, tetos de entradas e de texto), mesma máscara de dados pessoais.
+- `050ffa0` (revisão final) **o GET de `/auth/confirmar` só mostra uma página com o botão "Criar minha senha"; o POST é que valida o token.** Motivo: o WhatsApp (e iMessage, Telegram, antivírus de e-mail) abre o link para montar a prévia, e isso gastava o token (uso único). O formato do link não mudou. Também: o diálogo do link só fecha pelo botão, e `scripts/link-nova-senha.ts`.
+- `65aa920`, `17e060b`, `2d1e3dd` (revisão final) datas do Excel saem **dd/mm/aaaa** (ou com hh:mm; a leitura usa `styles.xml`, e duração `[h]:mm` não vira data) e passam pela máscara de nascimento (`[NASCIMENTO]`, inclusive em linha CSV com vírgula e dígito).
+- `3992e40` (revisão final) mensagem própria para IA sem crédito (402), testes sem a forma da Anthropic e o OpenRouter falso (`scripts/falso-integracoes.mjs`, `OPENROUTER_API_URL` só loopback) com a **volta de ferramenta**: a mensagem "minhas tarefas" faz o falso pedir `minhas_tarefas` e responder com o resultado.
+
+**Dois Diretores ativos.** Sem e-mail, só outro Diretor gera um link na tela. Mantenha **pelo menos dois Diretores ativos**. Se o único Diretor perder o link ou esquecer a senha: `npx tsx scripts/link-nova-senha.ts <email>` (mesmas variáveis do `criar-diretor.ts`; imprime o link uma vez e audita só que um link foi gerado).
+
+**Supabase:** Authentication > Email > validade do link (OTP expiry) = **86400** (24 h). Sem SMTP; os modelos de e-mail do repositório são opcionais.
+
+**Primeiro uso real (checklist, nesta ordem)**
+1. Preencher `OPENROUTER_API_KEY` no Railway (chave criada em openrouter.ai › Keys). Deixar `IA_MODELO` **vazio**, salvo para trocar de modelo.
+2. Na chave, definir um **limite de gasto** e, na conta, um **aviso de saldo**.
+3. Admin › Integrações › **Testar conexão** da IA.
+4. **Uma pergunta no chat que force a volta de ferramenta** (ex.: "minhas tarefas"): o teste de conexão não manda ferramentas, e só a pergunta valida o schema `strict` das ferramentas e o `reasoning` no GPT-6.2 Sol real (um 400 em toda pergunta = pedido recusado).
+5. Um **Reescrever com IA** (roteiro ou daily).
+6. Criar um usuário de teste, copiar o link, **colar no WhatsApp com a prévia ligada e só depois abrir**: tem de cair na página do botão e chegar a `/definir-senha`. Depois, "Gerar link de nova senha".
+7. Ler um `.docx` e um `.xlsx` de teste pelo chat (datas dd/mm/aaaa; nascimento de passageiro conhecido vira `[NASCIMENTO]`).
+8. Trello e Drive seguem o checklist da §8 (o Trello só se for voltar a usar).
+
+**Não verificado contra o serviço real:** o formato exato do pedido ao OpenRouter com GPT-6.2 Sol (campo `reasoning`, `strict`, `reasoning_details`) foi testado só contra `fetch` falso.
+
+**O que ficou de fora (custo se der problema)**
+- Comentário sobre os 60/90 s do prazo da IA (cosmético).
+- Resposta do modelo só com raciocínio e sem texto nem ferramenta: caso de borda sem tratamento (resposta vazia).
+- `Dialogo` importado de `financeiro/lancamentos/baixa` pelo diálogo do link (acoplamento feio; custo: mover para um componente comum).
+- Falha de auditoria depois de rotacionar o token do link: o link novo existe, mas o registro falha (o Diretor gera outro).
+- `gerarLinkNovaSenha` aceita quem nunca entrou (gera recovery em vez de invite).
+- Zip com tamanho declarado falso em `.docx`/`.xlsx`: ~11 s de CPU para 5 MB (a correção é ler em streaming, ~30 linhas). O Drive é escrito pela equipe, então o risco é baixo.
+- Word: só o corpo (`document.xml`) é lido; cabeçalhos e rodapés ficam de fora.
+- Menores da re-revisão: formatação de testes, arredondamento de hora 0,99965, `formData` do POST de `/auth/confirmar` sem limite de tamanho.
+
+Testes (`fa9f653`):
+- lint e typecheck limpos; domínio 902/902;
+- integração completa sob a trava 1146/1146 em 57 arquivos, com `--testTimeout=60000 --hookTimeout=60000`. Na primeira rodada, 1 teste da ficha do cliente (`foraDaViagem`) falhou porque o relógio da VM do Colima, recém-ligada, estava uns 100 ms adiantado em relação ao Mac. O teste compara a hora da auditoria (relógio do banco) com o `vendidaEm` (relógio do Node), gravados a milissegundos um do outro. Com o relógio da VM acertado, o arquivo passa 29/29. Em produção, Railway e Supabase sincronizam por NTP e as duas gravações ficam separadas por bem mais que isso;
+- navegador (localhost:3004, seed sob a trava, OpenRouter falso):
+  - o login mostra "Peça ao Diretor um link de nova senha.";
+  - o Diretor cria um usuário e vê o link com o aviso exato, e o diálogo não fecha com clique fora nem com Esc;
+  - dois GETs no link (a prévia) devolvem 200 sem gastar o token, e o clique em "Criar minha senha" leva a `/definir-senha`;
+  - "Gerar link de nova senha" dá um link `type=recovery`;
+  - o chat chama `minhas_tarefas` pelo OpenRouter falso e responde.
+  - Único aviso de console: uma hidratação em `/definir-senha` causada pelo próprio Playwright, que injeta `caret-color: transparent` nos campos ao tirar a captura de tela. Não é do sistema.
+- O `.env.local` desta máquina aponta `NEXT_PUBLIC_SITE_URL` para a porta 3002; o link sai com essa porta, como esperado.
 
 ## 6. Decisões tomadas (todas)
 
@@ -581,13 +637,13 @@ Teste de auditoria sem `orderBy`; sem teste de concorrência no "esta e as próx
 ### 8.6 Pendências da 6c (não bloqueiam)
 - **Nada foi ligado de verdade.** Antes de contar com cada integração: preencher as variáveis no Railway, "Testar conexão" em Admin › Integrações e uma venda de teste conferida no Trello e no Drive. Prompt e esforço do chat (`medium`) e do Reescrever (`low`) nunca foram avaliados contra o modelo real: olhar as primeiras respostas quando a chave entrar.
 - **Cartão ou pasta duplicados:** se o `POST` que cria o cartão do Trello ou a pasta-mãe do Drive der timeout depois de o serviço já ter criado, ou se a primeira gravação do resultado falhar no banco, a retomada cria outro (nenhum dos dois serviços tem chave de idempotência; fechar isso pediria procurar pelo nome antes de criar). Mesma janela, menor, para um item de checklist repetido.
-- **`ANTHROPIC_API_KEY` real na shell desta máquina de desenvolvimento:** todo dev server sobe com `ANTHROPIC_API_KEY= npm run dev`, senão cada clique no chat ou no Reescrever é uma chamada cobrada. Os testes já forçam a variável vazia.
+- **`OPENROUTER_API_KEY` real na shell desta máquina de desenvolvimento (antes `ANTHROPIC_API_KEY`):** todo dev server sobe com `OPENROUTER_API_KEY= npm run dev`, senão cada clique no chat ou no Reescrever é uma chamada cobrada. Os testes já forçam a variável vazia.
 - **Chat sem limite de uso por pessoa** (nem por minuto nem por dia): o custo só aparece em `ia_usos`.
 - O Next despacha as Server Actions de um mesmo navegador uma de cada vez: uma pergunta longa ao chat (até 3 min no pior caso) faz um salvar na página esperar. Um Route Handler para o chat resolveria.
 - Ramos do chat sem teste automatizado: `pause_turn`, prazo total estourado, `tool_use` sem blocos. `resumo_da_viagem` sem a sequência só acha a viagem quando há um resultado.
 - `processarDepois` (`after()` dentro de uma requisição) só foi exercitado no navegador pelo botão "Enviar para o Trello"; o teste automatizado cobre o caminho fora de requisição.
 - **Primeiro uso real (checklist, nesta ordem):**
-  1. Depois de preencher `ANTHROPIC_API_KEY`: "Testar conexão" da IA e **uma pergunta no chat** (ex.: "minhas tarefas"). O teste de conexão não manda ferramentas; só a pergunta valida o schema das 4 ferramentas no serviço real (um 400 em toda pergunta = schema recusado).
+  1. Depois de preencher `OPENROUTER_API_KEY` (checklist completo na seção "IA pelo OpenRouter…", antes da §6): "Testar conexão" da IA e **uma pergunta no chat** (ex.: "minhas tarefas"). O teste de conexão não manda ferramentas; só a pergunta valida o schema das 4 ferramentas no serviço real (um 400 em toda pergunta = schema recusado).
   2. **Trello:** "Testar conexão" e fechar **uma venda de teste**; conferir que o cartão chega na lista com o checklist "Tarefas da venda" e os 5 itens (os itens vão em `POST /1/checklists/<id>/checkItems` com corpo JSON, formato nunca exercitado contra o Trello real). Aprovar o roteiro da mesma viagem e conferir o checklist "Tarefas do roteiro".
   3. **Drive:** "Testar conexão" (só lê a pasta raiz) e uma venda de teste: a pasta-mãe com "Público" e "Uso interno" no drive compartilhado. Falha de escrita com o teste ok = a conta de serviço não é Editor do drive compartilhado.
   4. **Agente do chat (Trello e Drive):** com a venda de teste já no Trello e no Drive, pedir pelo chat um **comentário de teste** no cartão da viagem de teste, conferir o cartão de confirmação e confirmar (verificar o prefixo `[Nome, pelo sistema] ` e o link); em seguida anexar um **PDF de teste** no chat, pedir para guardar em "Público" da viagem de teste, confirmar e conferir o arquivo na pasta no Drive.
@@ -627,7 +683,7 @@ npm run db:migrate
 npm run seed:local        # usuários (senha eclak-local), fornecedores, 31 clientes, orçamentos, vendas, financeiro, operação, conciliação e a 5b (estoque, caixas, reembolsos, comunicados)
 npm run dev               # abrir em localhost (127.0.0.1 não fica interativo no dev)
 ```
-- `.env.local` (não versionado): `DATABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SITE_URL` (ver `.env.example`). As variáveis das integrações (`CRON_SECRET`, `TRELLO_*`, `GOOGLE_*`, `ANTHROPIC_API_KEY`, `IA_MODELO`) ficam vazias em desenvolvimento; **nunca ponha credencial real no `.env.local`**. Se a shell exporta uma `ANTHROPIC_API_KEY`, suba com `ANTHROPIC_API_KEY= npm run dev`.
+- `.env.local` (não versionado): `DATABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SITE_URL` (ver `.env.example`). As variáveis das integrações (`CRON_SECRET`, `TRELLO_*`, `GOOGLE_*`, `OPENROUTER_API_KEY`, `IA_MODELO`) ficam vazias em desenvolvimento; **nunca ponha credencial real no `.env.local`**. Se a shell exporta uma `OPENROUTER_API_KEY`, suba com `OPENROUTER_API_KEY= npm run dev`.
 - Usuários do seed: `diretor@eclak.local`, `consultor@eclak.local`, `operacional@eclak.local`, `fin.operacional@eclak.local`, `fin.estrategico@eclak.local`, senha `eclak-local`.
 - Testes: `npm run lint && npm run typecheck && npm test && npm run test:integracao && npm run build` (uma execução de integração por vez: a trava do global setup recusa a segunda). Últimos números (23/11/2026, branch `claude/fatia-5a-operacao` integrada com `main` e a 4b): 363 testes de domínio (23 arquivos) e 425 de integração (26 arquivos), tudo verde, build ok, seed duas vezes sem duplicar. **A integração trunca o banco local**: rodar `npm run seed:local` depois.
 - Números da 6b (24/11/2026, branch `claude/fatia-6b-conciliacao`, depois da revisão final): 464 testes de domínio (26 arquivos) e 473 de integração (28 arquivos), lint, typecheck e build ok, seed duas vezes sem duplicar (a segunda cria 0 transações de extrato); relatório "Conciliação extrato x sistema", importação de outra conta com confirmação e "Desfazer importação" conferidos no navegador.

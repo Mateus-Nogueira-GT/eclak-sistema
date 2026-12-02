@@ -9,7 +9,7 @@ import { registrarAuditoria } from "@/server/auditoria";
 import { db } from "@/server/db/client";
 import { usuarios } from "@/server/db/schema";
 import { urlConfirmacao } from "@/server/site";
-import { supabaseAdmin, supabaseAnonimo } from "@/server/supabase";
+import { supabaseAdmin } from "@/server/supabase";
 
 type Resultado<T = object> = ({ ok: true } & T) | { ok: false; erro: string };
 
@@ -17,6 +17,32 @@ class ErroNegocio extends Error {}
 
 const MSG_ULTIMO_DIRETOR = "É preciso manter pelo menos um Diretor ativo";
 const MSG_DUPLICADO = "Já existe um usuário com este e-mail";
+const RE_JA_REGISTRADO = /already (been )?registered|already exists/i;
+
+type TipoLink = "invite" | "recovery";
+
+/**
+ * Link de acesso que o Diretor copia e envia à pessoa (sem e-mail). É uma credencial: só volta ao Diretor e nunca
+ * vai para banco, auditoria nem log. Mesmo destino dos modelos de e-mail (`/auth/confirmar`).
+ * Não exportada: neste arquivo "use server" toda exportação vira endpoint.
+ */
+function linkDeAcesso(hashedToken: string, tipo: TipoLink): string {
+  return `${urlConfirmacao()}?token_hash=${encodeURIComponent(hashedToken)}&type=${tipo}`;
+}
+
+/** Gera o token pelo Supabase sem enviar e-mail. No convite, cria o usuário de auth (ou reaproveita o pendente). */
+async function gerarToken(tipo: TipoLink, email: string) {
+  const { data, error } = await supabaseAdmin().auth.admin.generateLink({
+    type: tipo,
+    email,
+    options: { redirectTo: urlConfirmacao() },
+  });
+  const token = data?.properties?.hashed_token;
+  if (error || !token) {
+    return { ok: false as const, error, jaRegistrado: RE_JA_REGISTRADO.test(error?.message ?? "") };
+  }
+  return { ok: true as const, token, userId: data.user?.id ?? null };
+}
 
 const esquemaNovo = z.object({
   nome: z.string({ error: "Informe o nome" }).trim().min(1, "Informe o nome"),
@@ -43,11 +69,14 @@ export async function criarUsuario(dados: {
   email: string;
   perfil: Perfil;
   filial: Filial;
-}): Promise<Resultado<{ id: string }>> {
+}): Promise<Resultado<{ id: string; link: string }>> {
   return comPerfil(["diretor"], (diretor) => criar(diretor.id, dados));
 }
 
-async function criar(diretorId: string, dados: unknown): Promise<Resultado<{ id: string }>> {
+async function criar(
+  diretorId: string,
+  dados: unknown,
+): Promise<Resultado<{ id: string; link: string }>> {
   const p = esquemaNovo.safeParse(dados);
   if (!p.success) return { ok: false, erro: p.error.issues[0].message };
   const { nome, email, perfil, filial } = p.data;
@@ -60,17 +89,20 @@ async function criar(diretorId: string, dados: unknown): Promise<Resultado<{ id:
   if (existente) return { ok: false, erro: MSG_DUPLICADO };
 
   const admin = supabaseAdmin();
-  const { data, error } = await admin.auth.admin.inviteUserByEmail(email, {
-    redirectTo: urlConfirmacao(),
-  });
-  if (error || !data.user) {
-    const jaExiste = /already (been )?registered|already exists/i.test(error?.message ?? "");
+  const convite = await gerarToken("invite", email);
+  if (!convite.ok || !convite.userId) {
+    if (!convite.ok && !convite.jaRegistrado) {
+      console.error("Falha ao gerar o convite", { status: convite.error?.status ?? null });
+    }
     return {
       ok: false,
-      erro: jaExiste ? MSG_DUPLICADO : "Não foi possível enviar o convite. Tente novamente",
+      erro:
+        !convite.ok && convite.jaRegistrado
+          ? MSG_DUPLICADO
+          : "Não foi possível gerar o convite. Tente novamente",
     };
   }
-  const id = data.user.id;
+  const id = convite.userId;
 
   try {
     await db.transaction(async (tx) => {
@@ -95,7 +127,7 @@ async function criar(diretorId: string, dados: unknown): Promise<Resultado<{ id:
     });
   } catch (e) {
     // Compensação: só apaga o usuário de auth se nenhuma linha de `usuarios` o referencia
-    // (o convite devolve o usuário existente quando o e-mail já foi convidado).
+    // (o link de convite devolve o usuário existente quando o e-mail já foi convidado).
     const [linha] = await db
       .select({ id: usuarios.id })
       .from(usuarios)
@@ -115,7 +147,7 @@ async function criar(diretorId: string, dados: unknown): Promise<Resultado<{ id:
   }
 
   revalidatePath("/admin/usuarios");
-  return { ok: true, id };
+  return { ok: true, id, link: linkDeAcesso(convite.token, "invite") };
 }
 
 export async function alterarUsuario(
@@ -184,15 +216,8 @@ async function alterar(diretorId: string, id: string, dados: unknown): Promise<R
   return { ok: true };
 }
 
-/**
- * Reenvia o convite a quem nunca entrou no sistema (o link anterior pode ter expirado). Só o Diretor.
- * Se o e-mail já foi confirmado sem nunca ter havido login, manda o link de nova senha no lugar.
- */
-export async function reenviarConvite(id: string): Promise<Resultado> {
-  return comPerfil(["diretor"], (diretor) => reenviar(diretor.id, id));
-}
-
-async function reenviar(diretorId: string, id: string): Promise<Resultado> {
+/** Dados do alvo para gerar um link: ativo, existente em `usuarios` e em auth. */
+async function alvoDoLink(id: string) {
   const naoEncontrado = { ok: false as const, erro: "Usuário não encontrado" };
   if (!ehUuid(id)) return naoEncontrado;
   const [alvo] = await db
@@ -201,26 +226,14 @@ async function reenviar(diretorId: string, id: string): Promise<Resultado> {
     .where(eq(usuarios.id, id))
     .limit(1);
   if (!alvo) return naoEncontrado;
-  if (!alvo.ativo) return { ok: false, erro: "Usuário desativado" };
-
-  const admin = supabaseAdmin();
-  const { data, error } = await admin.auth.admin.getUserById(id);
+  if (!alvo.ativo) return { ok: false as const, erro: "Usuário desativado" };
+  const { data, error } = await supabaseAdmin().auth.admin.getUserById(id);
   if (error || !data.user) return naoEncontrado;
-  if (data.user.last_sign_in_at) return { ok: false, erro: "Este usuário já entrou no sistema" };
+  return { ok: true as const, email: alvo.email, jaEntrou: Boolean(data.user.last_sign_in_at) };
+}
 
-  const redirectTo = urlConfirmacao();
-  const convite = await admin.auth.admin.inviteUserByEmail(alvo.email, { redirectTo });
-  if (convite.error) {
-    const jaConfirmado = /already (been )?registered|already exists/i.test(convite.error.message);
-    const reserva = jaConfirmado
-      ? await supabaseAnonimo().auth.resetPasswordForEmail(alvo.email, { redirectTo })
-      : convite;
-    if (reserva.error) {
-      console.error("Falha ao reenviar convite", { status: reserva.error.status ?? null });
-      return { ok: false, erro: "Não foi possível reenviar o convite. Tente novamente" };
-    }
-  }
-
+/** Registra na auditoria só que um link foi gerado (o link nunca é gravado). */
+async function auditarLink(diretorId: string, id: string, depois: Record<string, Date>) {
   try {
     await db.transaction(async (tx) => {
       await registrarAuditoria(tx, {
@@ -228,14 +241,60 @@ async function reenviar(diretorId: string, id: string): Promise<Resultado> {
         tabela: "usuarios",
         registroId: id,
         acao: "alterar",
-        depois: { conviteReenviadoEm: new Date() },
+        depois,
       });
     });
   } catch (e) {
     const x = e as { code?: string; cause?: { code?: string } } | null;
-    console.error("Falha ao auditar reenvio de convite", { code: x?.cause?.code ?? x?.code });
-    throw new Error("Falha ao registrar o reenvio do convite");
+    console.error("Falha ao auditar a geração do link", { code: x?.cause?.code ?? x?.code });
+    throw new Error("Falha ao registrar a geração do link");
   }
+}
+
+/**
+ * "Gerar novo link de convite" para quem nunca entrou no sistema (o link anterior pode ter expirado). Só o Diretor.
+ * Se o e-mail já foi confirmado sem nunca ter havido login, o Supabase recusa o convite e sai um link de nova senha.
+ */
+export async function reenviarConvite(id: string): Promise<Resultado<{ link: string }>> {
+  return comPerfil(["diretor"], (diretor) => reenviar(diretor.id, id));
+}
+
+async function reenviar(diretorId: string, id: string): Promise<Resultado<{ link: string }>> {
+  const alvo = await alvoDoLink(id);
+  if (!alvo.ok) return alvo;
+  if (alvo.jaEntrou) return { ok: false, erro: "Este usuário já entrou no sistema" };
+
+  let tipo: TipoLink = "invite";
+  let gerado = await gerarToken("invite", alvo.email);
+  if (!gerado.ok && gerado.jaRegistrado) {
+    tipo = "recovery";
+    gerado = await gerarToken("recovery", alvo.email);
+  }
+  if (!gerado.ok) {
+    console.error("Falha ao gerar novo link de convite", { status: gerado.error?.status ?? null });
+    return { ok: false, erro: "Não foi possível gerar o link. Tente novamente" };
+  }
+
+  await auditarLink(diretorId, id, { conviteReenviadoEm: new Date() });
   revalidatePath("/admin/usuarios");
-  return { ok: true };
+  return { ok: true, link: linkDeAcesso(gerado.token, tipo) };
+}
+
+/** "Gerar link de nova senha" (`type=recovery`) para um usuário ativo. Só o Diretor. */
+export async function gerarLinkNovaSenha(id: string): Promise<Resultado<{ link: string }>> {
+  return comPerfil(["diretor"], (diretor) => gerarNovaSenha(diretor.id, id));
+}
+
+async function gerarNovaSenha(diretorId: string, id: string): Promise<Resultado<{ link: string }>> {
+  const alvo = await alvoDoLink(id);
+  if (!alvo.ok) return alvo;
+
+  const gerado = await gerarToken("recovery", alvo.email);
+  if (!gerado.ok) {
+    console.error("Falha ao gerar link de nova senha", { status: gerado.error?.status ?? null });
+    return { ok: false, erro: "Não foi possível gerar o link. Tente novamente" };
+  }
+
+  await auditarLink(diretorId, id, { linkNovaSenhaGeradoEm: new Date() });
+  return { ok: true, link: linkDeAcesso(gerado.token, "recovery") };
 }
