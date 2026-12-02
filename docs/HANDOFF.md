@@ -446,7 +446,17 @@ Branch `claude/ia-openrouter-convite-docs` (base `2a0113f`). Spec: `docs/superpo
 - Word: só o corpo (`document.xml`) é lido; cabeçalhos e rodapés ficam de fora.
 - Menores da re-revisão: formatação de testes, arredondamento de hora 0,99965, `formData` do POST de `/auth/confirmar` sem limite de tamanho.
 
-Testes: (preenchido pelo controlador)
+Testes (`fa9f653`):
+- lint e typecheck limpos; domínio 902/902;
+- integração completa sob a trava 1146/1146 em 57 arquivos, com `--testTimeout=60000 --hookTimeout=60000`. Na primeira rodada, 1 teste da ficha do cliente (`foraDaViagem`) falhou porque o relógio da VM do Colima, recém-ligada, estava uns 100 ms adiantado em relação ao Mac. O teste compara a hora da auditoria (relógio do banco) com o `vendidaEm` (relógio do Node), gravados a milissegundos um do outro. Com o relógio da VM acertado, o arquivo passa 29/29. Em produção, Railway e Supabase sincronizam por NTP e as duas gravações ficam separadas por bem mais que isso;
+- navegador (localhost:3004, seed sob a trava, OpenRouter falso):
+  - o login mostra "Peça ao Diretor um link de nova senha.";
+  - o Diretor cria um usuário e vê o link com o aviso exato, e o diálogo não fecha com clique fora nem com Esc;
+  - dois GETs no link (a prévia) devolvem 200 sem gastar o token, e o clique em "Criar minha senha" leva a `/definir-senha`;
+  - "Gerar link de nova senha" dá um link `type=recovery`;
+  - o chat chama `minhas_tarefas` pelo OpenRouter falso e responde.
+  - Único aviso de console: uma hidratação em `/definir-senha` causada pelo próprio Playwright, que injeta `caret-color: transparent` nos campos ao tirar a captura de tela. Não é do sistema.
+- O `.env.local` desta máquina aponta `NEXT_PUBLIC_SITE_URL` para a porta 3002; o link sai com essa porta, como esperado.
 
 ## 6. Decisões tomadas (todas)
 
