@@ -1,4 +1,5 @@
 import "server-only";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { eq } from "drizzle-orm";
 import { cache } from "react";
 import type { Filial, Perfil } from "@/domain/perfis";
@@ -64,7 +65,19 @@ function conferirPerfil(u: UsuarioAtual | null, perfis: Perfil[]): UsuarioAtual 
  * então várias queries da mesma renderização não validam o token de novo; fora da renderização relê sempre.
  */
 export async function exigirPerfil(...perfis: Perfil[]): Promise<UsuarioAtual> {
-  return conferirPerfil(await usuarioAtual(), perfis);
+  return conferirPerfil(usuarioDaAction.getStore() ?? (await usuarioAtual()), perfis);
+}
+
+/**
+ * Usuário que a action já validou na entrada (`comPerfil`). Fora de render o `cache` do React não vale, então cada
+ * `exigirPerfil` das queries chamadas pela action ia de novo ao Auth (o contador de avisos fazia uns 10 `getUser` por
+ * consulta) e uma falha passageira do Auth no meio virava "Sem permissão" lançado, sem tratamento (erro 500).
+ */
+const usuarioDaAction = new AsyncLocalStorage<UsuarioAtual>();
+
+/** Roda `fn` com `usuario` (já validado) valendo para os `exigirPerfil` de dentro. O perfil continua conferido. */
+export function comUsuarioValidado<T>(usuario: UsuarioAtual, fn: () => Promise<T>): Promise<T> {
+  return usuarioDaAction.run(usuario, fn);
 }
 
 /** Actions (`comPerfil`): relê sempre o token e a linha de `usuarios`, sem memo. */

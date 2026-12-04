@@ -87,13 +87,26 @@ export async function criarUsuarioTeste(
 // `supabase.auth.getUser()` é substituído. Fora de `comSessao` não há sessão.
 // ---------------------------------------------------------------------------
 let sessaoDeTeste: string | null = null;
+// Quantas validações de token (`getUser`) a sessão de teste fez, e a partir de qual ela falha (simula o Auth fora do ar
+// ou lento no meio de uma requisição). `null`: nunca falha.
+let chamadasGetUser = 0;
+let falharDepoisDe: number | null = null;
+
+/** Conta as chamadas a `getUser` desde o último `zerarGetUser` e, se `falharApos` for dado, falha a partir da seguinte. */
+export function zerarGetUser(falharApos: number | null = null) {
+  chamadasGetUser = 0;
+  falharDepoisDe = falharApos;
+}
+export const totalGetUser = () => chamadasGetUser;
 
 export function mockSupabase() {
   return {
     supabaseServidor: async () => ({
       auth: {
         getUser: async () =>
-          sessaoDeTeste
+          ++chamadasGetUser && falharDepoisDe !== null && chamadasGetUser > falharDepoisDe
+            ? { data: { user: null }, error: { message: "Auth indisponível (simulado)" } }
+            : sessaoDeTeste
             ? { data: { user: { id: sessaoDeTeste } }, error: null }
             : { data: { user: null }, error: { message: "sem sessão" } },
         // Sem cookies: valida o token num cliente anônimo descartável.
