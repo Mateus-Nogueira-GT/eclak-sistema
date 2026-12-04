@@ -10,8 +10,7 @@ import type { PayloadPasta } from "./drive";
 import { inserirEnvio, processarDepois, type EventoFila } from "./fila";
 
 // Eventos do sistema que viram envio às integrações (Drive). Rodam na transação do evento (fechar venda); a chamada
-// externa fica para depois do commit (`agendarEnvios`). Desligada: nenhuma consulta a mais. O cartão e o checklist do
-// Trello saíram em 04/12/2026 (decisão do cliente).
+// externa fica para depois do commit (`agendarEnvios`). Desligada: nenhuma consulta a mais.
 
 /** Códigos (da viagem e do cliente), titular, destino e datas, lidos na transação (nada de valor nem documento). */
 async function dadosDaViagem(tx: Transacao, viagemId: string) {

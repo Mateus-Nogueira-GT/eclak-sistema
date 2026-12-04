@@ -165,9 +165,15 @@ describe("obterIntegracoes", () => {
   it("envios antigos do Trello (removido em 04/12/2026) ficam no banco e não aparecem nem tomam lugar na fila", async () => {
     const f = await vendida();
     // Mais antigos que o do Drive: um filtro depois do limite os deixaria ocupar a lista.
-    for (let i = 0; i < 55; i++) {
-      await inserir({ integracao: "trello", tipo: "cartao_viagem", chave: `venda:antigo-${i}`, proximaEm: new Date(Date.now() - (100 + i) * 60_000) });
-    }
+    await db.insert(integracaoEnvios).values(
+      Array.from({ length: 55 }, (_, i) => ({
+        integracao: "trello" as const,
+        tipo: "cartao_viagem",
+        chave: `venda:antigo-${i}`,
+        payload: { nome: "x" },
+        proximaEm: new Date(Date.now() - (100 + i) * 60_000),
+      })),
+    );
     await inserir({
       integracao: "trello",
       tipo: "checklist_roteiro",

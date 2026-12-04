@@ -21,7 +21,7 @@ import { MSG_PROPOSTA_REGISTRADA, proporAcao } from "./acoes";
 
 // Ferramentas do chat: as 4 do sistema (sempre só de leitura, R-C6) + as do Drive (se configDrive), seguindo R-A1.
 // Cada ferramenta do sistema chama as queries existentes (com `exigirPerfil`); as do Drive conferem o alcance (R-A2) e
-// aplicam `protegerTexto` campo a campo (R-A3, R-A4). As do Trello saíram em 04/12/2026 (decisão do cliente).
+// aplicam `protegerTexto` campo a campo (R-A3, R-A4).
 
 const MAX_VIAGENS = 20;
 const MAX_TAREFAS = 30;
