@@ -7,7 +7,6 @@ import {
   notaDeDecisao,
   partesComLink,
   rodapeDoChat,
-  rotuloLinkAcao,
   saudacaoDoChat,
 } from "@/domain/chat";
 
@@ -49,16 +48,16 @@ describe("historicoParaEnviar", () => {
 });
 
 describe("partesComLink", () => {
-  it("só libera os três domínios do spec", () => {
-    expect(DOMINIOS_LINK_CHAT).toEqual(["trello.com", "drive.google.com", "docs.google.com"]);
+  it("só libera os domínios do Google (o Trello saiu em 04/12/2026)", () => {
+    expect(DOMINIOS_LINK_CHAT).toEqual(["drive.google.com", "docs.google.com"]);
   });
 
   it("transforma links permitidos (https) e mantém outros endereços como texto", () => {
     expect(
-      partesComLink("Veja o cartão em https://trello.com/c/abc e o doc https://docs.google.com/x."),
+      partesComLink("Veja a pasta em https://drive.google.com/drive/folders/abc e o doc https://docs.google.com/x."),
     ).toEqual([
-      { tipo: "texto", valor: "Veja o cartão em " },
-      { tipo: "link", url: "https://trello.com/c/abc" },
+      { tipo: "texto", valor: "Veja a pasta em " },
+      { tipo: "link", url: "https://drive.google.com/drive/folders/abc" },
       { tipo: "texto", valor: " e o doc " },
       { tipo: "link", url: "https://docs.google.com/x" },
       { tipo: "texto", valor: "." },
@@ -71,41 +70,38 @@ describe("partesComLink", () => {
     ]);
 
     for (const recusado of [
-      "https://trello.com.evil.io/x",
-      "http://trello.com/c/abc",
+      "https://drive.google.com.evil.io/x",
+      "http://drive.google.com/file/d/1/view",
       "https://exemplo.com",
-      "https://faketrello.com/c/abc",
+      "https://fakedrive.google.com.br/x",
+      // O Trello saiu em 04/12/2026: link dele fica como texto.
+      "https://trello.com/c/abc",
     ]) {
       expect(partesComLink(`Link: ${recusado}`)).toEqual([{ tipo: "texto", valor: `Link: ${recusado}` }]);
     }
   });
 });
 
-describe("saudação, rodapé, rótulo do link e nota de decisão", () => {
-  it("saudação e rodapé acompanham Trello e Drive", () => {
-    expect(saudacaoDoChat({ trello: false, drive: false })).toContain("Por enquanto eu só leio");
-    expect(saudacaoDoChat({ trello: true, drive: true })).toBe(
-      "Posso responder sobre viagens, tarefas, dailies, o quadro do Trello e os arquivos do Drive, e fazer ações neles. Nada é alterado sem a sua confirmação.",
+describe("saudação, rodapé e nota de decisão", () => {
+  it("saudação e rodapé acompanham o Drive", () => {
+    expect(saudacaoDoChat({ drive: false })).toContain("Por enquanto eu só leio");
+    expect(saudacaoDoChat({ drive: true })).toBe(
+      "Posso responder sobre viagens, tarefas, dailies e os arquivos do Drive, e fazer ações nele. Nada é alterado sem a sua confirmação.",
     );
-    expect(saudacaoDoChat({ trello: true, drive: false })).toContain("quadro do Trello");
-    expect(saudacaoDoChat({ trello: true, drive: false })).not.toContain("Drive");
-    expect(saudacaoDoChat({ trello: false, drive: true })).toContain("arquivos do Drive");
-    expect(saudacaoDoChat({ trello: false, drive: true })).not.toContain("Trello");
+    expect(saudacaoDoChat({ drive: true })).not.toContain("Trello");
 
-    expect(rodapeDoChat({ trello: true, drive: true })).toBe(
-      "Segue o seu nível de acesso. Ações no Trello e no Drive pedem a sua confirmação. A conversa some ao recarregar a página.",
+    expect(rodapeDoChat({ drive: true })).toBe(
+      "Segue o seu nível de acesso. Ações no Drive pedem a sua confirmação. A conversa some ao recarregar a página.",
     );
-    expect(rodapeDoChat({ trello: false, drive: false })).toBe(
+    expect(rodapeDoChat({ drive: false })).toBe(
       "Segue o seu nível de acesso. A conversa some ao recarregar a página.",
     );
   });
 
-  it("rotuloLinkAcao e notaDeDecisao", () => {
-    expect(rotuloLinkAcao("https://trello.com/c/abc")).toBe("Abrir no Trello");
-    expect(rotuloLinkAcao("https://drive.google.com/file/d/1/view")).toBe("Abrir no Drive");
-    expect(notaDeDecisao("confirmou", "Comentar no cartão", "feito")).toBe(
-      "[A pessoa confirmou: comentar no cartão. Resultado: feito.]",
+  it("notaDeDecisao", () => {
+    expect(notaDeDecisao("confirmou", "Criar pasta no Drive", "feito")).toBe(
+      "[A pessoa confirmou: criar pasta no drive. Resultado: feito.]",
     );
-    expect(notaDeDecisao("cancelou", "Mover cartão")).toBe("[A pessoa cancelou: mover cartão.]");
+    expect(notaDeDecisao("cancelou", "Mover no Drive")).toBe("[A pessoa cancelou: mover no drive.]");
   });
 });

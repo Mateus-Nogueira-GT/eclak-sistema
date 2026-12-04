@@ -1,6 +1,6 @@
 # Passagem de sessão — Sistema ECLAK Viagens
 
-Atualizado em 25/11/2026. Leia este arquivo inteiro antes de mexer no código. Ele resume o que foi feito, onde está, como rodar, as decisões tomadas e o que falta.
+Atualizado em 04/12/2026 (remoção do Trello; o resto do texto segue de 25/11/2026 em diante). Leia este arquivo inteiro antes de mexer no código. Ele resume o que foi feito, onde está, como rodar, as decisões tomadas e o que falta.
 
 ## 1. Em uma frase
 
@@ -97,13 +97,13 @@ src/server/financeiro/lancamentos.ts  núcleo de criar e baixar lançamento (ext
 src/server/financeiro/conciliacao.ts  leitura das candidatas na view e trava da transação do extrato
 src/server/actions/conciliacao.ts, queries/conciliacao.ts  importar extrato, confirmar, criar lançamento, ignorar, desfazer; leitura e aviso
 src/app/(app)/financeiro/conciliacao/  tela (page, envio, lista)
-src/domain/integracoes.ts, trello.ts, drive.ts, ia-privacidade.ts, chat.ts  constantes da fila (tentativas, esperas, classes de erro), nomes do cartão e da pasta, troca de documentos por marcadores; puros
+src/domain/integracoes.ts, drive.ts, ia-privacidade.ts, chat.ts  constantes da fila (tentativas, esperas, classes de erro), nome da pasta, troca de documentos por marcadores; puros (trello.ts saiu em 04/12/2026)
 src/server/integracoes/  config.ts (lê o ambiente na chamada: configurada e quais variáveis faltam), http.ts (fetch injetável, timeout, classes de erro),
-                     fila.ts (integracao_envios: enfileirar na transação, processarFila, reenviar), eventos.ts (o que entra na fila ao fechar venda e aprovar roteiro),
-                     trello.ts, google.ts (JWT e token), drive.ts, ia.ts (ProvedorIA e o adaptador do OpenRouter; até 01/12/2026 era o do Claude), testes.ts ("Testar conexão"),
+                     fila.ts (integracao_envios: enfileirar na transação, processarFila, reenviar), eventos.ts (o que entra na fila ao fechar venda),
+                     google.ts (JWT e token), drive.ts, ia.ts (ProvedorIA e o adaptador do OpenRouter; até 01/12/2026 era o do Claude), testes.ts ("Testar conexão"),
                      hotelaria.ts (só a interface ProvedorHotelaria; provedorHotelaria() devolve null)
 src/server/ia/       ferramentas.ts (as 4 ferramentas só de leitura do chat), erros.ts (mensagens por classe de erro)
-src/server/actions/integracoes.ts, ia.ts, chat.ts  Enviar para o Trello / Criar pastas no Drive / Reenviar / Testar conexão; Reescrever com IA; conversar
+src/server/actions/integracoes.ts, ia.ts, chat.ts  Criar pastas no Drive / Reenviar / Testar conexão; Reescrever com IA; conversar
 src/server/cron.ts   exigirCron (segredo das rotas de cron)
 src/app/api/cron/integracoes, /dailies  rotas POST do serviço cron do Railway (fila a cada 10 min; dailies de hoje, hoje + 1 e hoje + 2 às 07:00 de Cuiabá)
 src/server/operacao/dailies.ts  núcleo de gerar o daily (usado por gerarDaily e pelo agendador) e gerarDailiesDoDia
@@ -402,6 +402,25 @@ Depois do merge das Etapas 1 a 5 na `main` local (`792dbe6`), três revisores ol
 - **Testes (`07dd9e0`):** lint e typecheck limpos; domínio 874/874; integração completa sob a trava 1106/1106 em 57 arquivos, com `--testTimeout=60000 --hookTimeout=60000`. Com a máquina carregada (Spotlight indexando um `node_modules` novo, carga 9 a 13), a rodada com os tempos padrão (5 s e 10 s) falhou só por tempo-limite e pelos deadlocks em cascata; os arquivos que falharam passam sozinhos.
 - **Navegador (`07dd9e0`, seed sob a trava, localhost:3004):** a conferência da Ribeiro mostra 0 pendências (venda ainda sem fatura); nenhuma das 32 fichas de cliente sugere negociação impossível; a passada geral em 1440 px cobriu 230 páginas (consultor, operacional, financeiro operacional e parte do estratégico) sem tela de erro, erro de console nem dado estratégico ao comercial, e foi interrompida pelo sistema por falta de memória antes do Diretor e dos 390 px.
 
+## Trello removido (04/12/2026)
+
+Branch `claude/remover-trello` (base `3a1aa85`). **O cliente decidiu não usar o Trello.** A integração saiu do produto inteira; **esta seção vale mais que todas as menções ao Trello nas §4, §5, §6 e §8 e nas seções de 01/12/2026**, que ficam como histórico.
+
+**O que saiu**
+- Código: `src/domain/trello.ts`, `src/server/integracoes/trello.ts`, `src/server/ia/ferramentas-trello.ts`; os eventos `venda:` (cartão + "Tarefas da venda") e `roteiro:` ("Tarefas do roteiro") de `eventos.ts`; `enviarViagemAoTrello`; a reabertura do checklist no Reenviar; a espera "aguardando o cartão" da fila (`EsperaIntegracao`, `MOTIVOS_ESPERA`), que só o Trello usava; `configTrello` e as variáveis `TRELLO_*`.
+- Telas: o cartão do Trello em Admin › Integrações, o botão "Enviar para o Trello" e o link "Cartão no Trello" na viagem, `trelloLigado` no chat; textos que citavam o cartão do Trello (fechar venda, cliente sem sobrenome).
+- Chat: as 3 ferramentas de leitura e as 6 ações do Trello; links de `trello.com` deixam de ser clicáveis. Sobram as 3 leituras e as 4 ações do Drive.
+- `scripts/falso-integracoes.mjs` sem as rotas do Trello; `.env.example` sem `TRELLO_*` nem `TRELLO_API_URL`.
+- Testes só do Trello (`tests/domain/trello.test.ts`, `tests/integracao/trello.test.ts`, `tests/integracao/trello-agente.test.ts`); os testes genéricos de `urlDeTeste` e `baixar` foram para `tests/integracao/http.test.ts`. Os testes mistos (fila, Admin, chat) passaram a usar o Drive.
+
+**O que ficou de propósito (banco sem migração)**
+- O valor `trello` do enum `integracao_fila` e os tipos `trello_*` do check `chat_acoes_tipo` (e o `trello_criar_cartao` do check `chat_acoes_viagem_coerente`) continuam no banco e no schema Drizzle, congelados no próprio schema (`INTEGRACOES_FILA_NO_BANCO` e `TIPOS_ACAO_CHAT_NO_BANCO`), com comentário "sem uso desde a remoção do Trello". `npm run db:generate` não vê mudança. O código usa só `INTEGRACOES_FILA = ["drive"]` e `TIPOS_ACAO_CHAT` do Drive.
+- **Linhas antigas são toleradas:** a fila não toma, não solta como presa nem reenvia envio `trello` (a consulta filtra por `INTEGRACOES_FILA`); Admin › Integrações e o cabeçalho da viagem não os mostram (filtro no SQL, antes do limite de 50); ação do chat `trello_*` ainda pendente é recusada antes de qualquer chamada externa ("Esta ação não está mais disponível. Peça de novo."), fecha `falhou` com classe `alcance` e é auditada; cancelar, expirar e a limpeza do cron seguem como antes. Testes: `tests/domain/{integracoes,chat-acoes}.test.ts` (guardas `ehIntegracaoFila` e `ehTipoAcaoChat`) e, no banco, `integracoes-fila`, `integracoes-admin`, `chat-execucao`, `chat-propostas`, `chat-leitura`, `chat-alcance`.
+**Verificação:** lint e typecheck limpos; domínio 893/893 em 42 arquivos; `npm run db:generate` sem mudança. **Os testes de integração não rodaram** (banco local desligado nesta sessão): rodar `npm run test:integracao` antes do merge, com atenção a `integracoes-fila`, `integracoes-admin`, `chat-execucao`, `chat-propostas`, `chat-leitura`, `chat-alcance`, `chat-anexos`, `chat-schema`, `chat`, `drive`, `rls` e o novo `http`.
+
+**Pendente**
+- Para limpar de vez (opcional, decisão do Mateus): uma migração que apague as linhas `trello` de `integracao_envios` e `chat_acoes` e tire os valores do enum e do check.
+
 ## IA pelo OpenRouter, convite por link e Word/Excel (01/12/2026)
 
 Branch `claude/ia-openrouter-convite-docs` (base `2a0113f`). Spec: `docs/superpowers/specs/2026-12-01-ia-openrouter-convite-docs-design.md`. **Esta seção vale mais que as descrições antigas da IA (Anthropic/Claude) nas §4, §5 e §8.**
@@ -410,7 +429,7 @@ Branch `claude/ia-openrouter-convite-docs` (base `2a0113f`). Spec: `docs/superpo
 - A IA passa a ser pelo **OpenRouter**, com o modelo **GPT-6.2 Sol** (`openai/gpt-6.2-sol`, padrão; `IA_MODELO` só para trocar). Variável: `OPENROUTER_API_KEY`. O custo é pago pela ECLAK ao OpenRouter.
 - **Sem SMTP:** o convite e a nova senha viram um **link que o Diretor copia na tela e manda pelo WhatsApp**.
 - O chat lê **Word (.docx) e Excel (.xlsx)** do Drive.
-- O **Trello fica sem uso:** continua desligado enquanto `TRELLO_*` estiver vazio (nada foi removido do código).
+- O **Trello fica sem uso:** continua desligado enquanto `TRELLO_*` estiver vazio (nada foi removido do código). *Superado em 04/12/2026: o Trello foi removido do código (veja a seção "Trello removido").*
 
 **O que foi construído** (`2a0113f..HEAD`)
 - `67dc5dd` IA pelo OpenRouter: o adaptador em `src/server/integracoes/ia.ts` fala o formato de chat completions da OpenAI por `fetch` (sem SDK), com `reasoning.effort` `low` (Reescrever) e `medium` (chat), `max_tokens` 16000 e `tool_choice: "auto"` só quando há ferramentas. O 402 (sem crédito) tem mensagem própria.
@@ -432,7 +451,7 @@ Branch `claude/ia-openrouter-convite-docs` (base `2a0113f`). Spec: `docs/superpo
 5. Um **Reescrever com IA** (roteiro ou daily).
 6. Criar um usuário de teste, copiar o link, **colar no WhatsApp com a prévia ligada e só depois abrir**: tem de cair na página do botão e chegar a `/definir-senha`. Depois, "Gerar link de nova senha".
 7. Ler um `.docx` e um `.xlsx` de teste pelo chat (datas dd/mm/aaaa; nascimento de passageiro conhecido vira `[NASCIMENTO]`).
-8. Trello e Drive seguem o checklist da §8 (o Trello só se for voltar a usar).
+8. O Drive segue o checklist da §8 (o Trello foi removido em 04/12/2026).
 
 **Não verificado contra o serviço real:** o formato exato do pedido ao OpenRouter com GPT-6.2 Sol (campo `reasoning`, `strict`, `reasoning_details`) foi testado só contra `fetch` falso.
 
@@ -635,7 +654,7 @@ Teste de auditoria sem `orderBy`; sem teste de concorrência no "esta e as próx
 - Desfazer um extrato apaga também as transações que um extrato posterior sobreposto contou como "repetidas" (o posterior não guardou cópia própria). Para recuperá-las, reimporte o arquivo desfeito (se estava certo) ou desfaça também o posterior e reimporte os dois. No uso principal (arquivo da conta errada) os FITIDs não colidem.
 
 ### 8.6 Pendências da 6c (não bloqueiam)
-- **Nada foi ligado de verdade.** Antes de contar com cada integração: preencher as variáveis no Railway, "Testar conexão" em Admin › Integrações e uma venda de teste conferida no Trello e no Drive. Prompt e esforço do chat (`medium`) e do Reescrever (`low`) nunca foram avaliados contra o modelo real: olhar as primeiras respostas quando a chave entrar.
+- **Nada foi ligado de verdade.** Antes de contar com cada integração: preencher as variáveis no Railway, "Testar conexão" em Admin › Integrações e uma venda de teste conferida no Drive (o Trello foi removido em 04/12/2026). Prompt e esforço do chat (`medium`) e do Reescrever (`low`) nunca foram avaliados contra o modelo real: olhar as primeiras respostas quando a chave entrar.
 - **Cartão ou pasta duplicados:** se o `POST` que cria o cartão do Trello ou a pasta-mãe do Drive der timeout depois de o serviço já ter criado, ou se a primeira gravação do resultado falhar no banco, a retomada cria outro (nenhum dos dois serviços tem chave de idempotência; fechar isso pediria procurar pelo nome antes de criar). Mesma janela, menor, para um item de checklist repetido.
 - **`OPENROUTER_API_KEY` real na shell desta máquina de desenvolvimento (antes `ANTHROPIC_API_KEY`):** todo dev server sobe com `OPENROUTER_API_KEY= npm run dev`, senão cada clique no chat ou no Reescrever é uma chamada cobrada. Os testes já forçam a variável vazia.
 - **Chat sem limite de uso por pessoa** (nem por minuto nem por dia): o custo só aparece em `ia_usos`.
@@ -644,9 +663,9 @@ Teste de auditoria sem `orderBy`; sem teste de concorrência no "esta e as próx
 - `processarDepois` (`after()` dentro de uma requisição) só foi exercitado no navegador pelo botão "Enviar para o Trello"; o teste automatizado cobre o caminho fora de requisição.
 - **Primeiro uso real (checklist, nesta ordem):**
   1. Depois de preencher `OPENROUTER_API_KEY` (checklist completo na seção "IA pelo OpenRouter…", antes da §6): "Testar conexão" da IA e **uma pergunta no chat** (ex.: "minhas tarefas"). O teste de conexão não manda ferramentas; só a pergunta valida o schema das 4 ferramentas no serviço real (um 400 em toda pergunta = schema recusado).
-  2. **Trello:** "Testar conexão" e fechar **uma venda de teste**; conferir que o cartão chega na lista com o checklist "Tarefas da venda" e os 5 itens (os itens vão em `POST /1/checklists/<id>/checkItems` com corpo JSON, formato nunca exercitado contra o Trello real). Aprovar o roteiro da mesma viagem e conferir o checklist "Tarefas do roteiro".
+  2. ~~**Trello**~~: removido em 04/12/2026, não se aplica.
   3. **Drive:** "Testar conexão" (só lê a pasta raiz) e uma venda de teste: a pasta-mãe com "Público" e "Uso interno" no drive compartilhado. Falha de escrita com o teste ok = a conta de serviço não é Editor do drive compartilhado.
-  4. **Agente do chat (Trello e Drive):** com a venda de teste já no Trello e no Drive, pedir pelo chat um **comentário de teste** no cartão da viagem de teste, conferir o cartão de confirmação e confirmar (verificar o prefixo `[Nome, pelo sistema] ` e o link); em seguida anexar um **PDF de teste** no chat, pedir para guardar em "Público" da viagem de teste, confirmar e conferir o arquivo na pasta no Drive.
+  4. **Agente do chat (Drive; a parte do Trello saiu em 04/12/2026):** com a venda de teste já no Drive, anexar um **PDF de teste** no chat, pedir para guardar em "Público" da viagem de teste, confirmar e conferir o arquivo na pasta no Drive.
   5. Conferir em `ia_usos` que os tokens são contados quando o fallback do servidor responde (o `modelo` gravado é o que respondeu; olhar uma recusa, se aparecer).
   6. **Railway cron:** criar os dois serviços com a imagem real (ex.: `curlimages/curl`) e o comando com `sh -c '…'` do README, e conferir no log do primeiro disparo um `200` com `{"gerados":…,"pulados":…}` / `{"enviados":…,"falhas":…,"expiradas":…,"anexosRemovidos":…}` (um 401 com o segredo certo = o comando rodou sem shell e mandou `$CRON_SECRET` literal).
 - **Rulings da revisão final da 6c (para o Mateus conferir):** `max_tokens` 16000 no reescrever e no chat (com 4000 o pensamento podia comer o limite e a resposta cortava; custo: respostas longas custam mais, o "Testar conexão" segue com 256); `minhas_tarefas` e `dailies_da_semana` sem `strict: true` (ferramenta sem parâmetro não tem entrada a garantir e um schema vazio no modo estrito arriscava 400 em toda pergunta; custo: nenhum, o Zod confere o objeto vazio); `protegerTexto` também nos itens de checklist que vão ao Trello (texto livre das tarefas; aplicado ao montar o payload e de novo ao mandar; custo: um CPF ou telefone digitado na tarefa aparece como marcador no Trello); cron dos dailies gera hoje, hoje + 1 e hoje + 2 (idempotente, nunca sobrescreve texto; custo: um dia gerado antes de D-2 se o roteiro foi aprovado em cima da hora, o que a pessoa já podia fazer à mão); token do Google com 400/401 (`invalid_grant`) é `autenticacao` e vai direto a `falhou` (Reenviar depois de corrigir a credencial).
@@ -683,7 +702,7 @@ npm run db:migrate
 npm run seed:local        # usuários (senha eclak-local), fornecedores, 31 clientes, orçamentos, vendas, financeiro, operação, conciliação e a 5b (estoque, caixas, reembolsos, comunicados)
 npm run dev               # abrir em localhost (127.0.0.1 não fica interativo no dev)
 ```
-- `.env.local` (não versionado): `DATABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SITE_URL` (ver `.env.example`). As variáveis das integrações (`CRON_SECRET`, `TRELLO_*`, `GOOGLE_*`, `OPENROUTER_API_KEY`, `IA_MODELO`) ficam vazias em desenvolvimento; **nunca ponha credencial real no `.env.local`**. Se a shell exporta uma `OPENROUTER_API_KEY`, suba com `OPENROUTER_API_KEY= npm run dev`.
+- `.env.local` (não versionado): `DATABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SITE_URL` (ver `.env.example`). As variáveis das integrações (`CRON_SECRET`, `GOOGLE_*`, `OPENROUTER_API_KEY`, `IA_MODELO`) ficam vazias em desenvolvimento; **nunca ponha credencial real no `.env.local`**. Se a shell exporta uma `OPENROUTER_API_KEY`, suba com `OPENROUTER_API_KEY= npm run dev`.
 - Usuários do seed: `diretor@eclak.local`, `consultor@eclak.local`, `operacional@eclak.local`, `fin.operacional@eclak.local`, `fin.estrategico@eclak.local`, senha `eclak-local`.
 - Testes: `npm run lint && npm run typecheck && npm test && npm run test:integracao && npm run build` (uma execução de integração por vez: a trava do global setup recusa a segunda). Últimos números (23/11/2026, branch `claude/fatia-5a-operacao` integrada com `main` e a 4b): 363 testes de domínio (23 arquivos) e 425 de integração (26 arquivos), tudo verde, build ok, seed duas vezes sem duplicar. **A integração trunca o banco local**: rodar `npm run seed:local` depois.
 - Números da 6b (24/11/2026, branch `claude/fatia-6b-conciliacao`, depois da revisão final): 464 testes de domínio (26 arquivos) e 473 de integração (28 arquivos), lint, typecheck e build ok, seed duas vezes sem duplicar (a segunda cria 0 transações de extrato); relatório "Conciliação extrato x sistema", importação de outra conta com confirmação e "Desfazer importação" conferidos no navegador.

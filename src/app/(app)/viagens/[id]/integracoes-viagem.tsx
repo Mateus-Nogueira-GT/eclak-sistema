@@ -2,27 +2,18 @@
 
 import Link from "next/link";
 import { Badge, Botao } from "@/components/ui";
-import { criarPastasNoDrive, enviarViagemAoTrello } from "@/server/actions/integracoes";
+import { criarPastasNoDrive } from "@/server/actions/integracoes";
 import type { SituacaoNaViagem } from "@/server/queries/operacao";
 import { useAcao } from "./acao";
 
 /**
- * Só o Diretor: "Enviar para o Trello" e "Criar pastas no Drive" quando a integração está ligada e a viagem ainda não
- * foi enviada; na fila ou com falha, a situação (a falha se reenvia em Admin › Integrações). O link do cartão e da
- * pasta já enviados fica no cabeçalho, para todos.
+ * Só o Diretor: "Criar pastas no Drive" quando a integração está ligada e a viagem ainda não foi enviada; na fila ou
+ * com falha, a situação (a falha se reenvia em Admin › Integrações). O link da pasta já criada fica no cabeçalho, para
+ * todos.
  */
-export function IntegracoesViagem({
-  viagemId,
-  trello,
-  drive,
-}: {
-  viagemId: string;
-  trello: SituacaoNaViagem;
-  drive: SituacaoNaViagem;
-}) {
+export function IntegracoesViagem({ viagemId, drive }: { viagemId: string; drive: SituacaoNaViagem }) {
   const acao = useAcao();
   const itens = [
-    { nome: "Trello", situacao: trello, botao: "Enviar para o Trello", fazer: () => enviarViagemAoTrello(viagemId) },
     { nome: "Drive", situacao: drive, botao: "Criar pastas no Drive", fazer: () => criarPastasNoDrive(viagemId) },
   ].filter((i) => i.situacao === "enviar" || i.situacao === "pendente" || i.situacao === "falhou");
   if (itens.length === 0) return null;

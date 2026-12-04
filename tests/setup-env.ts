@@ -11,9 +11,6 @@ config({ path: ".env.local" });
  */
 export const VARIAVEIS_DE_INTEGRACAO = [
   "CRON_SECRET",
-  "TRELLO_API_KEY",
-  "TRELLO_TOKEN",
-  "TRELLO_LISTA_ID",
   "GOOGLE_SA_EMAIL",
   "GOOGLE_SA_CHAVE",
   "GOOGLE_DRIVE_PASTA_RAIZ_ID",

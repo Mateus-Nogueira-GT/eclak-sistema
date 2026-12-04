@@ -18,7 +18,7 @@ export function historicoParaEnviar(msgs: (MensagemChat & { erro?: boolean })[])
   return corte;
 }
 
-export const DOMINIOS_LINK_CHAT = ["trello.com", "drive.google.com", "docs.google.com"] as const;
+export const DOMINIOS_LINK_CHAT = ["drive.google.com", "docs.google.com"] as const;
 
 export type ParteTextoChat = { tipo: "texto"; valor: string } | { tipo: "link"; url: string };
 
@@ -42,8 +42,8 @@ function apararPontuacao(bruta: string): [string, string] {
 }
 
 /**
- * Divide o texto em trechos comuns e links clicáveis só para `https:` dos três domínios permitidos
- * (`trello.com`, `drive.google.com`, `docs.google.com`). Qualquer outro endereço fica como texto.
+ * Divide o texto em trechos comuns e links clicáveis só para `https:` dos domínios permitidos (`drive.google.com`,
+ * `docs.google.com`). Qualquer outro endereço fica como texto.
  */
 export function partesComLink(texto: string): ParteTextoChat[] {
   const partes: ParteTextoChat[] = [];
@@ -74,13 +74,7 @@ const SAUDACAO_SO_SISTEMA =
   "Posso responder perguntas sobre viagens, tarefas e dailies com o que o seu perfil pode ver. Por enquanto eu só leio: nada é salvo pelo chat.";
 
 /** Saudação inicial do chat conforme as integrações ligadas (spec §8). */
-export function saudacaoDoChat({ trello, drive }: { trello: boolean; drive: boolean }): string {
-  if (trello && drive) {
-    return "Posso responder sobre viagens, tarefas, dailies, o quadro do Trello e os arquivos do Drive, e fazer ações neles. Nada é alterado sem a sua confirmação.";
-  }
-  if (trello) {
-    return "Posso responder sobre viagens, tarefas, dailies e o quadro do Trello, e fazer ações nele. Nada é alterado sem a sua confirmação.";
-  }
+export function saudacaoDoChat({ drive }: { drive: boolean }): string {
   if (drive) {
     return "Posso responder sobre viagens, tarefas, dailies e os arquivos do Drive, e fazer ações nele. Nada é alterado sem a sua confirmação.";
   }
@@ -88,28 +82,11 @@ export function saudacaoDoChat({ trello, drive }: { trello: boolean; drive: bool
 }
 
 /** Rodapé do painel do chat conforme as integrações ligadas (spec §8). */
-export function rodapeDoChat({ trello, drive }: { trello: boolean; drive: boolean }): string {
-  if (trello && drive) {
-    return "Segue o seu nível de acesso. Ações no Trello e no Drive pedem a sua confirmação. A conversa some ao recarregar a página.";
-  }
-  if (trello) {
-    return "Segue o seu nível de acesso. Ações no Trello pedem a sua confirmação. A conversa some ao recarregar a página.";
-  }
+export function rodapeDoChat({ drive }: { drive: boolean }): string {
   if (drive) {
     return "Segue o seu nível de acesso. Ações no Drive pedem a sua confirmação. A conversa some ao recarregar a página.";
   }
   return "Segue o seu nível de acesso. A conversa some ao recarregar a página.";
-}
-
-/** Rótulo do link de resultado de uma ação executada (spec §8). */
-export function rotuloLinkAcao(url: string): "Abrir no Trello" | "Abrir no Drive" {
-  try {
-    const host = new URL(url).hostname.toLowerCase();
-    if (host === "trello.com" || host.endsWith(".trello.com")) return "Abrir no Trello";
-  } catch {
-    // cai no Drive
-  }
-  return "Abrir no Drive";
 }
 
 /** Linha fixa acrescentada ao histórico enviado ao modelo depois de confirmar ou cancelar uma proposta (spec §6.4). */

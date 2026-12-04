@@ -1,7 +1,7 @@
 "use server";
 
 import { and, eq, gt } from "drizzle-orm";
-import { EXECUTANDO_PRESO_MIN, resumoDaAcao, servicoDaAcao } from "@/domain/chat-acoes";
+import { ehTipoAcaoChat, EXECUTANDO_PRESO_MIN, resumoDaAcao } from "@/domain/chat-acoes";
 import { comPerfil, ehUuid } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { db } from "@/server/db/client";
@@ -19,10 +19,7 @@ type Falha = { ok: false; erro: string };
 const NAO_ENCONTRADA: Falha = { ok: false, erro: "Ação não encontrada" };
 const EXPIRADA: Falha = { ok: false, erro: "Esta ação expirou. Peça de novo." };
 
-const msgDesconhecido = (servico: "trello" | "drive") => {
-  const onde = servico === "trello" ? "no Trello" : "no Drive";
-  return `Não sei se esta ação foi concluída. Confira ${onde} antes de pedir de novo.`;
-};
+const MSG_DESCONHECIDO = "Não sei se esta ação foi concluída. Confira no Drive antes de pedir de novo.";
 
 /** Confirma e executa uma ação proposta pelo agente (só quem pediu pode confirmar). */
 export async function confirmarAcaoChat(
@@ -87,7 +84,7 @@ export async function confirmarAcaoChat(
             },
           });
         }
-        return { ok: false, erro: msgDesconhecido(servicoDaAcao(atual.tipo)) };
+        return { ok: false, erro: MSG_DESCONHECIDO };
       }
       return { ok: false, erro: "Esta ação está em execução." };
     });
@@ -95,7 +92,6 @@ export async function confirmarAcaoChat(
     if (!tomada.ok) return tomada;
 
     const acao = tomada.acao;
-    const servico = servicoDaAcao(acao.tipo);
     const alvoNomes = nomesDoAlvo((acao.alvo ?? {}) as Record<string, unknown>);
     let situacaoFinal: "feita" | "falhou" = "feita";
     let resultado: ResultadoChatAcao = { link: null };
@@ -104,20 +100,21 @@ export async function confirmarAcaoChat(
 
     // Chamada externa SEMPRE fora de `db.transaction`.
     try {
-      const r = await executarAcao(acao, buscarDoChat(), usuario.nome);
+      // Tipo antigo do Trello (removido em 04/12/2026): `executarAcao` recusa com `ErroAlcance` e a ação fecha `falhou`.
+      const r = await executarAcao(acao, buscarDoChat());
       resultado = { link: r.link };
       anexoConsumidoId = r.anexoConsumidoId;
     } catch (e) {
       situacaoFinal = "falhou";
       if (e instanceof ErroIntegracao) {
         resultado = { classe: e.classe, status: e.status };
-        erroTexto = ERRO_DO_SERVICO[servico][e.classe];
+        erroTexto = ERRO_DO_SERVICO.drive[e.classe];
       } else if (e instanceof ErroAlcance) {
         resultado = { classe: "alcance", status: null };
         erroTexto = e.message;
       } else {
         resultado = { classe: "servidor", status: null };
-        erroTexto = ERRO_DO_SERVICO[servico].servidor;
+        erroTexto = ERRO_DO_SERVICO.drive.servidor;
         console.error("Falha ao executar ação do chat", { tipo: acao.tipo, code: (e as { code?: string } | null)?.code });
       }
     }
@@ -153,18 +150,18 @@ export async function confirmarAcaoChat(
     // Se o fencing perdeu (ex.: outra confirmação já encerrou como `desconhecido` após 2 min), nunca devolve `ok: true`
     // sem resultado gravado e auditoria.
     if (!fechou) {
-      return { ok: false, erro: msgDesconhecido(servico) };
+      return { ok: false, erro: MSG_DESCONHECIDO };
     }
 
     if (situacaoFinal === "feita") {
       return {
         ok: true,
-        texto: resumoDaAcao(acao.tipo, alvoNomes),
+        texto: ehTipoAcaoChat(acao.tipo) ? resumoDaAcao(acao.tipo, alvoNomes) : "Ação concluída.",
         link: "link" in resultado ? resultado.link : null,
         ...(anexoConsumidoId ? { anexoConsumidoId } : {}),
       };
     }
-    return { ok: false, erro: erroTexto ?? ERRO_DO_SERVICO[servico].servidor };
+    return { ok: false, erro: erroTexto ?? ERRO_DO_SERVICO.drive.servidor };
   });
 }
 

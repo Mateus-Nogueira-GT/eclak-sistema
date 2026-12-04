@@ -8,7 +8,6 @@ import { urlDeTeste } from "./http";
 type Ambiente = Record<string, string | undefined>;
 
 export const VARIAVEIS: Record<Integracao, readonly string[]> = {
-  trello: ["TRELLO_API_KEY", "TRELLO_TOKEN", "TRELLO_LISTA_ID"],
   drive: ["GOOGLE_SA_EMAIL", "GOOGLE_SA_CHAVE", "GOOGLE_DRIVE_PASTA_RAIZ_ID"],
   ia: ["OPENROUTER_API_KEY"],
   // Sem contrato nem documentação: nenhuma variável e sempre desligada.
@@ -34,17 +33,9 @@ export function estadoIntegracao(
   return { configurada: nomes.length > 0 && faltam.length === 0, faltam };
 }
 
-export type ConfigTrello = { apiKey: string; token: string; listaId: string };
 export type ConfigDrive = { email: string; chave: string; pastaRaizId: string };
 /** `url`: a oficial, ou `OPENROUTER_API_URL` (o endereço completo) quando é loopback HTTP (servidor falso local). */
 export type ConfigIA = { apiKey: string; modelo: string; url: string };
-
-export function configTrello(env: Ambiente = process.env): ConfigTrello | null {
-  const apiKey = ler(env, "TRELLO_API_KEY");
-  const token = ler(env, "TRELLO_TOKEN");
-  const listaId = ler(env, "TRELLO_LISTA_ID");
-  return apiKey && token && listaId ? { apiKey, token, listaId } : null;
-}
 
 export function configDrive(env: Ambiente = process.env): ConfigDrive | null {
   const email = ler(env, "GOOGLE_SA_EMAIL");

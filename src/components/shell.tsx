@@ -72,7 +72,6 @@ export function Shell({
   nome,
   perfilNome,
   iaLigada,
-  trelloLigado = false,
   driveLigado = false,
   children,
 }: {
@@ -81,7 +80,6 @@ export function Shell({
   perfilNome: string;
   /** IA configurada no servidor: só então o botão do chat aparece. */
   iaLigada: boolean;
-  trelloLigado?: boolean;
   driveLigado?: boolean;
   children: ReactNode;
 }) {
@@ -147,7 +145,6 @@ export function Shell({
           aberto={chatAberto}
           onFechar={() => setChatAberto(false)}
           perfilNome={perfilNome}
-          trelloLigado={trelloLigado}
           driveLigado={driveLigado}
         />
       )}

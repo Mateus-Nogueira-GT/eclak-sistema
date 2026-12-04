@@ -9,10 +9,8 @@ import { clientes, integracaoEnvios, pessoas, viagens } from "@/server/db/schema
 import {
   caminhoAteARaiz,
   conhecidosDoSistema,
-  codigosPorCartao,
   descendeDe,
   refsDaViagem,
-  viagemDoCartao,
   viagemDoItem,
 } from "@/server/ia/alcance";
 import type { ClienteDrive, ItemDrive } from "@/server/integracoes/drive";
@@ -57,7 +55,7 @@ describe("viagemPorCodigo e refsDaViagem", () => {
     await expect(viagemPorCodigo(codigo)).rejects.toBeInstanceOf(ErroAcesso);
   });
 
-  it("devolve os ids de Trello e Drive de envios enviados; falhou ou viagem excluída não entram", async () => {
+  it("devolve os ids do Drive do envio enviado; cartão antigo do Trello é ignorado; falhou ou viagem excluída não entram", async () => {
     await db.insert(integracaoEnvios).values([
       {
         integracao: "trello",
@@ -86,28 +84,18 @@ describe("viagemPorCodigo e refsDaViagem", () => {
       viagemId: f.viagemId,
       codigo,
       cliente: expect.any(String),
-      cartaoId: "card-1",
       pastaId: "pasta-v1",
       publicaId: "pub-1",
       internaId: "int-1",
     });
 
-    const porCartao = await comSessao(f.u.id, () => viagemDoCartao("card-1"));
-    expect(porCartao?.viagemId).toBe(f.viagemId);
-    expect(await comSessao(f.u.id, () => viagemDoCartao("outro-cartao"))).toBeNull();
-
-    const mapa = await comSessao(f.u.id, () => codigosPorCartao());
-    expect(mapa.get("card-1")).toBe(codigo);
-
-    // Envio falhou -> cartaoId vira nulo.
+    // Envio do Drive falhou -> sem pasta.
     await db
       .update(integracaoEnvios)
       .set({ situacao: "falhou", enviadoEm: null })
-      .where(eq(integracaoEnvios.chave, `venda:${f.viagemId}`));
-    const semTrello = await comSessao(f.u.id, () => refsDaViagem(codigo));
-    expect(semTrello?.cartaoId).toBeNull();
-    expect(semTrello?.pastaId).toBe("pasta-v1");
-    expect(await comSessao(f.u.id, () => viagemDoCartao("card-1"))).toBeNull();
+      .where(eq(integracaoEnvios.chave, `pasta:${f.viagemId}`));
+    const semPasta = await comSessao(f.u.id, () => refsDaViagem(codigo));
+    expect(semPasta).toEqual({ viagemId: f.viagemId, codigo, cliente: expect.any(String), pastaId: null, publicaId: null, internaId: null });
 
     // Viagem excluída -> null.
     await db.update(viagens).set({ excluidoEm: new Date() }).where(eq(viagens.id, f.viagemId));

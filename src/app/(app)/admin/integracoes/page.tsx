@@ -23,10 +23,8 @@ function dataHora(d: Date): string {
   return `${p.day}/${p.month}/${p.year} · ${p.hour}h${p.minute}`;
 }
 
-const INTEGRACAO: Record<EnvioLista["integracao"], string> = { trello: "Trello", drive: "Google Drive" };
+const INTEGRACAO: Record<EnvioLista["integracao"], string> = { drive: "Google Drive" };
 const TIPO: Record<string, string> = {
-  cartao_viagem: "Cartão da viagem",
-  checklist_roteiro: "Checklist do roteiro",
   pasta_viagem: "Pastas da viagem",
 };
 
@@ -127,10 +125,8 @@ function CorpoDoCartao({ c, site }: { c: CartaoIntegracao; site: string }) {
   );
 }
 
-/** O "Testar conexão" do Trello e do Drive só lê: passar não prova que o envio (que escreve) vai funcionar. */
+/** O "Testar conexão" do Drive só lê: passar não prova que o envio (que escreve) vai funcionar. */
 const SO_LEITURA: Partial<Record<CartaoIntegracao["integracao"], string>> = {
-  trello:
-    "O teste só lê a lista. Para os envios e ações pelo chat, o token do Trello precisa ter permissão de leitura e escrita (read,write) no quadro.",
   drive:
     "O teste só lê a pasta raiz. Para os envios e ações pelo chat, a conta de serviço precisa ser Editor (ou Gerente de conteúdo) do drive compartilhado.",
 };
@@ -204,7 +200,7 @@ export default async function Pagina() {
       <Card className="pb-6">
         <CardHeader
           title="Fila de envios"
-          eyebrow="O que o sistema mandou ou ainda vai mandar ao Trello e ao Drive. Falha de envio aparece aqui e pode ser reenviada."
+          eyebrow="O que o sistema mandou ou ainda vai mandar ao Drive. Falha de envio aparece aqui e pode ser reenviada."
         />
         <Secao titulo="Com falha" vazio="Nenhum envio com falha." vazia={fila.falhas.length === 0}>
           <Grade
@@ -252,7 +248,7 @@ export default async function Pagina() {
               e.enviadoEm ? dataHora(e.enviadoEm) : "",
               e.link ? (
                 <a key="l" href={e.link} target="_blank" rel="noopener noreferrer" className="font-semibold text-verde hover:underline">
-                  {e.integracao === "trello" ? "Abrir o cartão" : "Abrir a pasta"}
+                  Abrir a pasta
                 </a>
               ) : null,
             ])}

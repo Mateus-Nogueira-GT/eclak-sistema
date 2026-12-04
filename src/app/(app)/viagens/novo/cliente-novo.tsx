@@ -151,7 +151,7 @@ export function FormularioViagemClienteNovo({ filial: filialInicial, nome: nomeI
         </div>
         {umaPalavra && (
           <p role="status" className="mx-6 mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13px] text-texto">
-            Sem sobrenome: o cartão do Trello e a pasta do Drive usam este nome.
+            Sem sobrenome: a pasta do Drive usa este nome.
           </p>
         )}
 

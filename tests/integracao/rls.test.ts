@@ -159,7 +159,7 @@ describe("RLS: anon não lê nada", () => {
               values (${ext.id}, ${cb.id}, 'F1', '2027-01-10', 100, 'Teste')`;
     // Integrações (fatia 6c): um envio na fila.
     await sql`insert into integracao_envios (integracao, tipo, viagem_id, chave, payload)
-              values ('trello', 'cartao_viagem', ${v.id}, ${"venda:" + v.id}, '{}')`;
+              values ('drive', 'pasta_viagem', ${v.id}, ${"pasta:" + v.id}, '{}')`;
     // IA (fatia 6c): um uso registrado.
     await sql`insert into ia_usos (usuario_id, recurso, modelo, tokens_entrada, tokens_saida)
               values (${u.id}, 'reescrever:dica', 'claude-opus-5-5', 10, 5)`;
@@ -177,9 +177,9 @@ describe("RLS: anon não lê nada", () => {
     await sql`insert into avisos_dispensados (chave, tipo, titulo, detalhe, usuario_id, justificativa)
               values ('parcela', 'parcela', '3 parcelas de cliente vencidas', 'R$ 300,00 em aberto', ${u.id}, 'Cliente já avisou que paga amanhã')`;
     await sql`insert into avisos_comunicados (setor, texto, criado_por) values ('Operacional', 'Conferir os vouchers da semana', ${u.id})`;
-    // Agente do chat (Trello e Drive): uma ação e um anexo.
+    // Agente do chat (Drive): uma ação e um anexo.
     await sql`insert into chat_acoes (usuario_id, tipo, viagem_id, alvo, dados, expira_em)
-              values (${u.id}, 'trello_criar_cartao', null, '{}', '{}', now() + interval '15 minutes')`;
+              values (${u.id}, 'drive_criar_pasta', ${v.id}, '{}', '{}', now() + interval '15 minutes')`;
     await sql`insert into chat_anexos (usuario_id, nome, mime, tamanho, caminho, expira_em)
               values (${u.id}, 'rls.pdf', 'application/pdf', 10, ${`chat/${u.id}/rls`}, now() + interval '60 minutes')`;
     // Negociação (etapa 4).
@@ -292,6 +292,7 @@ describe("RLS: anon não lê nada", () => {
     }
     const insAcao = await aut.from("chat_acoes").insert({
       usuario_id: u.id,
+      // Linha válida para os checks do banco (tipo antigo do Trello aceita viagem nula): a recusa é da RLS.
       tipo: "trello_criar_cartao",
       alvo: {},
       dados: {},

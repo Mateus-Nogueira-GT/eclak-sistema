@@ -81,9 +81,6 @@ beforeEach(async () => {
   await limparBanco();
   esquecerTokensGoogle();
   vi.stubEnv("OPENROUTER_API_KEY", "");
-  vi.stubEnv("TRELLO_API_KEY", "");
-  vi.stubEnv("TRELLO_TOKEN", "");
-  vi.stubEnv("TRELLO_LISTA_ID", "");
   vi.stubEnv("GOOGLE_SA_EMAIL", "");
   vi.stubEnv("GOOGLE_SA_CHAVE", "");
   vi.stubEnv("GOOGLE_DRIVE_PASTA_RAIZ_ID", "");
@@ -425,6 +422,7 @@ describe("limparChat e cron /api/cron/integracoes", () => {
       .insert(chatAcoes)
       .values({
         usuarioId: f.u.id,
+        // Proposta antiga do Trello (removido em 04/12/2026): a limpeza também a expira.
         tipo: "trello_criar_cartao",
         viagemId: null,
         alvo: { listaId: "l1", lista: "Op" },

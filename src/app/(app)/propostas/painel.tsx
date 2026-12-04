@@ -259,7 +259,7 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
             <div className="mt-6 grid grid-cols-1 gap-x-8 gap-y-2 border-t border-linha pt-5 text-[14px] text-texto sm:grid-cols-2">
               <p className="text-[13px] text-cinza sm:col-span-2">Ao confirmar, o sistema faz sozinho:</p>
               <p className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-verde" /> Muda a viagem {p.codigo} para Vendida</p>
-              <p className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-verde" /> Cria as tarefas da venda e, se as integrações estiverem ligadas, o cartão no Trello e a pasta no Drive</p>
+              <p className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-verde" /> Cria as tarefas da venda e, se o Google Drive estiver ligado, a pasta da viagem no Drive</p>
               <p className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-verde" /> Avisa o financeiro para conferir vencimentos e dados da fatura, mantendo a forma e o meio aprovados</p>
             </div>
 

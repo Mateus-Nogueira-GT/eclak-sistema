@@ -1,7 +1,9 @@
 import "server-only";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import {
+  ehIntegracaoFila,
   INTEGRACOES,
+  INTEGRACOES_FILA,
   linkHttps,
   rotuloDoErro,
   type ClasseErro,
@@ -17,13 +19,10 @@ import { estadoIntegracao } from "@/server/integracoes/config";
 import { temTesteDeConexao } from "@/server/integracoes/testes";
 
 // Admin › Integrações: estado real de cada integração (pelo ambiente, só os NOMES do que falta), último teste de
-// conexão (auditoria `integracoes`) e a fila de envios. Nada de payload nem segredo sai daqui.
+// conexão (auditoria `integracoes`) e a fila de envios. Nada de payload nem segredo sai daqui. Envios antigos do
+// Trello (removido em 04/12/2026) ficam no banco e não aparecem: a lista só traz `INTEGRACOES_FILA`.
 
 const NOMES: Record<Integracao, { nome: string; descricao: string }> = {
-  trello: {
-    nome: "Trello",
-    descricao: "Cria o cartão da viagem vendida com as tarefas da venda e, quando o roteiro é aprovado, as do roteiro.",
-  },
   drive: {
     nome: "Google Drive",
     descricao: "Cria a pasta da viagem vendida com as subpastas Público e Uso interno.",
@@ -67,7 +66,7 @@ export type EnvioLista = {
   proximaEm: Date;
   criadoEm: Date;
   enviadoEm: Date | null;
-  /** Cartão ou pasta criados (só https). */
+  /** Pasta criada (só https). */
   link: string | null;
 };
 
@@ -123,12 +122,15 @@ async function envios(situacoes: SituacaoEnvio[], ordem: "proxima" | "criado" | 
     .from(t)
     .leftJoin(viagens, eq(viagens.id, t.viagemId))
     .leftJoin(clientes, eq(clientes.id, viagens.clienteId))
-    .where(inArray(t.situacao, situacoes))
+    .where(and(inArray(t.situacao, situacoes), inArray(t.integracao, [...INTEGRACOES_FILA])))
     .orderBy(...ordenar, asc(t.id))
     .limit(limite);
-  return linhas.map((l) => {
-    const r = l.resultado as { url?: unknown; link?: unknown } | null;
-    return {
+  const lista: EnvioLista[] = [];
+  for (const l of linhas) {
+    // O `where` já deixa de fora o que não é de `INTEGRACOES_FILA`; aqui só estreita o tipo.
+    if (!ehIntegracaoFila(l.integracao)) continue;
+    const r = l.resultado as { link?: unknown } | null;
+    lista.push({
       id: l.id,
       integracao: l.integracao,
       tipo: l.tipo,
@@ -143,9 +145,10 @@ async function envios(situacoes: SituacaoEnvio[], ordem: "proxima" | "criado" | 
       proximaEm: l.proximaEm,
       criadoEm: l.criadoEm,
       enviadoEm: l.enviadoEm,
-      link: l.situacao === "enviado" ? linkHttps(l.integracao === "trello" ? r?.url : r?.link) : null,
-    };
-  });
+      link: l.situacao === "enviado" ? linkHttps(r?.link) : null,
+    });
+  }
+  return lista;
 }
 
 /** Só o Diretor; lança "Sem permissão" nos demais. */

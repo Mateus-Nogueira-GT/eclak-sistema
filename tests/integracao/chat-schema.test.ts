@@ -37,6 +37,8 @@ describe("schema chat_acoes e chat_anexos", () => {
     ).rejects.toThrow();
   });
 
+  // Os checks do banco ainda listam os tipos do Trello (removido em 04/12/2026; sem migração): o banco os aceita, o código
+  // não os executa (ver chat-execucao.test.ts).
   it("aceita viagem_id nulo só com trello_criar_cartao e exige viagem_id nas demais", async () => {
     const [criada] = await db
       .insert(chatAcoes)

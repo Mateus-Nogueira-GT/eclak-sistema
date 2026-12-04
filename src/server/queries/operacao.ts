@@ -4,7 +4,6 @@ import { alias } from "drizzle-orm/pg-core";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { chavePasta } from "@/domain/drive";
 import { linkHttps } from "@/domain/integracoes";
-import { chaveVenda } from "@/domain/trello";
 import {
   ordenarTarefas,
   prazoEfetivo,
@@ -68,10 +67,8 @@ export type CabecalhoViagem = {
   vendida: boolean;
   /** Link da pasta da viagem no Google Drive, quando o envio `pasta:` já saiu; null sem pasta. */
   pastaDrive: string | null;
-  /** Link do cartão da viagem no Trello, quando o envio `venda:` já saiu; null sem cartão. */
-  cartaoTrello: string | null;
-  /** Só para o Diretor (null nos demais): o que mostrar no lugar de cada botão. */
-  integracoesNaViagem: { trello: SituacaoNaViagem; drive: SituacaoNaViagem } | null;
+  /** Só para o Diretor (null nos demais): o que mostrar no lugar do botão. */
+  integracoesNaViagem: { drive: SituacaoNaViagem } | null;
 };
 
 /**
@@ -80,19 +77,19 @@ export type CabecalhoViagem = {
  */
 export type SituacaoNaViagem = "desligada" | "enviar" | "pendente" | "falhou" | "enviado";
 
-/** Envios `venda:` (Trello) e `pasta:` (Drive) da viagem; o link só de um `enviado` (o parcial de um pendente não conta). */
+/**
+ * Envio `pasta:` (Drive) da viagem; o link só de um `enviado` (o parcial de um pendente não conta). O envio antigo do
+ * Trello (`venda:`, removido em 04/12/2026) não é lido.
+ */
 async function enviosDaViagem(viagemId: string) {
-  const linhas = await db
-    .select({ integracao: integracaoEnvios.integracao, situacao: integracaoEnvios.situacao, resultado: integracaoEnvios.resultado })
+  const [drive] = await db
+    .select({ situacao: integracaoEnvios.situacao, resultado: integracaoEnvios.resultado })
     .from(integracaoEnvios)
-    .where(
-      sql`(${integracaoEnvios.integracao} = 'trello' and ${integracaoEnvios.chave} = ${chaveVenda(viagemId)})
-        or (${integracaoEnvios.integracao} = 'drive' and ${integracaoEnvios.chave} = ${chavePasta(viagemId)})`,
-    );
-  const de = (i: "trello" | "drive") => linhas.find((l) => l.integracao === i) ?? null;
-  const link = (l: ReturnType<typeof de>, campo: "url" | "link") =>
-    l?.situacao === "enviado" ? linkHttps((l.resultado as Record<string, unknown> | null)?.[campo]) : null;
-  return { trello: de("trello"), drive: de("drive"), cartaoTrello: link(de("trello"), "url"), pastaDrive: link(de("drive"), "link") };
+    .where(and(eq(integracaoEnvios.integracao, "drive"), eq(integracaoEnvios.chave, chavePasta(viagemId))))
+    .limit(1);
+  const pastaDrive =
+    drive?.situacao === "enviado" ? linkHttps((drive.resultado as Record<string, unknown> | null)?.link) : null;
+  return { drive: drive ?? null, pastaDrive };
 }
 
 function situacaoNaViagem(
@@ -164,7 +161,6 @@ export async function cabecalhoDaViagem(viagemId: string): Promise<CabecalhoViag
   const integracoesNaViagem =
     usuario.perfil === "diretor"
       ? {
-          trello: situacaoNaViagem(envios.trello, estadoIntegracao("trello").configurada, vendida),
           drive: situacaoNaViagem(envios.drive, estadoIntegracao("drive").configurada, vendida),
         }
       : null;
@@ -182,7 +178,6 @@ export async function cabecalhoDaViagem(viagemId: string): Promise<CabecalhoViag
     consultor: { id: v.consultorId, nome: v.consultor },
     vendida,
     pastaDrive: envios.pastaDrive,
-    cartaoTrello: envios.cartaoTrello,
     integracoesNaViagem,
   };
 }

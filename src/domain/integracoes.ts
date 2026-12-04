@@ -1,11 +1,19 @@
 // Regras puras das integrações externas (fatia 6c): nomes, situações da fila, espera entre tentativas e classe do erro.
+// O Trello foi removido em 04/12/2026 por decisão do cliente: ele não está nas listas abaixo, mas o valor `trello`
+// continua no enum `integracao_fila` do banco (sem migração). Linhas antigas com ele são ignoradas pela fila e pelas
+// telas (ver `ehIntegracaoFila`).
 
-export const INTEGRACOES = ["trello", "drive", "ia", "hotelaria", "agendador"] as const;
+export const INTEGRACOES = ["drive", "ia", "hotelaria", "agendador"] as const;
 export type Integracao = (typeof INTEGRACOES)[number];
 
 /** Integrações que mandam pela fila `integracao_envios` (as outras chamam na hora ou não chamam). */
-export const INTEGRACOES_FILA = ["trello", "drive"] as const;
+export const INTEGRACOES_FILA = ["drive"] as const;
 export type IntegracaoFila = (typeof INTEGRACOES_FILA)[number];
+
+/** Integração da fila que o sistema ainda atende; `trello` (linhas antigas no banco) e qualquer outro valor: não. */
+export function ehIntegracaoFila(v: unknown): v is IntegracaoFila {
+  return typeof v === "string" && (INTEGRACOES_FILA as readonly string[]).includes(v);
+}
 
 export const SITUACOES_ENVIO = ["pendente", "enviando", "enviado", "falhou"] as const;
 export type SituacaoEnvio = (typeof SITUACOES_ENVIO)[number];
@@ -42,17 +50,6 @@ export function repete(classe: ClasseErro): boolean {
   return classe === "rede" || classe === "limite" || classe === "servidor";
 }
 
-/**
- * Espera que não é erro: o envio depende de outro que ainda não saiu (o checklist do roteiro espera o cartão da
- * venda). Não gasta tentativa; volta a ser tentado depois de `ESPERA_AGUARDANDO_MIN`.
- */
-export const MOTIVOS_ESPERA = ["aguardando_cartao"] as const;
-export type MotivoEspera = (typeof MOTIVOS_ESPERA)[number];
-export const ESPERA_AGUARDANDO_MIN = 5;
-export const ROTULO_MOTIVO_ESPERA: Record<MotivoEspera, string> = {
-  aguardando_cartao: "Aguardando o cartão da venda",
-};
-
 export const ROTULO_CLASSE_ERRO: Record<ClasseErro, string> = {
   rede: "Sem conexão",
   autenticacao: "Credencial recusada",
@@ -62,16 +59,15 @@ export const ROTULO_CLASSE_ERRO: Record<ClasseErro, string> = {
 };
 
 /**
- * Rótulo do `ultimo_erro` de um envio para a tela. O motivo de espera vem antes da classe (`aguardando` não é classe
- * de erro). Forma desconhecida cai em "Erro no serviço"; sem erro, null.
+ * Rótulo do `ultimo_erro` de um envio para a tela. Forma desconhecida (inclusive a espera `aguardando` gravada pelo
+ * antigo envio ao Trello) cai em "Erro no serviço"; sem erro, null.
  */
-export function rotuloDoErro(e: { classe: string; status?: number | null; motivo?: string } | null | undefined): string | null {
+export function rotuloDoErro(e: { classe: string; status?: number | null } | null | undefined): string | null {
   if (!e) return null;
-  if (e.motivo && Object.hasOwn(ROTULO_MOTIVO_ESPERA, e.motivo)) return ROTULO_MOTIVO_ESPERA[e.motivo as MotivoEspera];
   return Object.hasOwn(ROTULO_CLASSE_ERRO, e.classe) ? ROTULO_CLASSE_ERRO[e.classe as ClasseErro] : ROTULO_CLASSE_ERRO.servidor;
 }
 
-/** Link externo guardado no `resultado` (cartão, pasta): só `https:`; qualquer outra coisa vira null. */
+/** Link externo guardado no `resultado` (pasta, arquivo): só `https:`; qualquer outra coisa vira null. */
 export function linkHttps(v: unknown): string | null {
   if (typeof v !== "string") return null;
   try {

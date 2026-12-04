@@ -106,14 +106,17 @@ Só leitura (sem tabela nova). "Hoje" é sempre `America/Cuiaba`.
 
 ## Integrações
 
-Trello, Google Drive, IA (chat e "Reescrever com IA") e o agendador (cron). Cada uma fica **desligada enquanto faltar alguma das suas variáveis**. Desligada, o sistema funciona como antes: nada entra na fila, o botão do chat e o "Reescrever com IA" não aparecem, e fechar venda e aprovar roteiro gravam normalmente. **Admin › Integrações** (`/admin/integracoes`, só o Diretor) mostra a situação real de cada uma ("Desligada. Para ligar, preencha no ambiente: …", só os nomes das variáveis, nunca os valores), o botão **Testar conexão** e a fila de envios, com Reenviar para o que falhou. Expedia TAAP e Infotera aparecem como desligadas, aguardando o contrato e a documentação da API. Ainda não existe código para elas, só a interface `ProvedorHotelaria` em `src/server/integracoes/hotelaria.ts`.
+Google Drive, IA (chat e "Reescrever com IA") e o agendador (cron). Cada uma fica **desligada enquanto faltar alguma das suas variáveis**. Desligada, o sistema funciona como antes: nada entra na fila, o botão do chat e o "Reescrever com IA" não aparecem, e fechar venda e aprovar roteiro gravam normalmente.
+
+**Admin › Integrações** (`/admin/integracoes`, só o Diretor) mostra a situação real de cada uma ("Desligada. Para ligar, preencha no ambiente: …", só os nomes das variáveis, nunca os valores), o botão **Testar conexão** e a fila de envios, com Reenviar para o que falhou. Expedia TAAP e Infotera aparecem como desligadas, aguardando o contrato e a documentação da API. Ainda não existe código para elas, só a interface `ProvedorHotelaria` em `src/server/integracoes/hotelaria.ts`.
+
+**O Trello foi removido em 04/12/2026, por decisão do cliente.** Saíram o envio do cartão e dos checklists, o botão "Enviar para o Trello", o link do cartão na viagem, o cartão em Admin › Integrações e as ferramentas e ações do Trello no chat. As variáveis `TRELLO_*` não são mais lidas. O banco não mudou (sem migração): o valor `trello` do enum `integracao_fila` e os tipos `trello_*` aceitos em `chat_acoes` continuam lá, e as linhas antigas são ignoradas (a fila não as manda nem reenvia, as telas não as mostram e uma ação antiga do chat é recusada sem chamar nenhum serviço).
 
 | Integração | Variáveis | Onde conseguir |
 |---|---|---|
 | Agendador | `CRON_SECRET` | Gere um valor aleatório longo (por exemplo `openssl rand -hex 32`). O serviço cron do Railway chama `POST /api/cron/integracoes` (a cada 10 min) e `POST /api/cron/dailies` (07:00 em Cuiabá). |
-| Trello | `TRELLO_API_KEY`, `TRELLO_TOKEN`, `TRELLO_LISTA_ID` | No Power-Up admin do Trello, com a chave e o token da conta da ECLAK. O id da lista "Operações" está no `.json` do quadro. |
 | Drive | `GOOGLE_SA_EMAIL`, `GOOGLE_SA_CHAVE`, `GOOGLE_DRIVE_PASTA_RAIZ_ID` | Crie uma conta de serviço no Google Cloud, com a Drive API ativa, e adicione-a como editora do drive compartilhado. `GOOGLE_SA_CHAVE` é a chave privada PEM do JSON da conta e aceita `\n` literais. |
-| IA (pelo OpenRouter) | `OPENROUTER_API_KEY`, `IA_MODELO` (opcional, padrão `openai/gpt-6.2-sol`; deixe vazio, salvo para trocar de modelo) | Crie a chave em openrouter.ai › Keys, com um **limite de crédito** na própria chave, e configure um aviso de saldo. O custo é pago pela ECLAK ao OpenRouter. O Trello não usa a IA: continua desligado enquanto as variáveis `TRELLO_*` estiverem vazias. |
+| IA (pelo OpenRouter) | `OPENROUTER_API_KEY`, `IA_MODELO` (opcional, padrão `openai/gpt-6.2-sol`; deixe vazio, salvo para trocar de modelo) | Crie a chave em openrouter.ai › Keys, com um **limite de crédito** na própria chave, e configure um aviso de saldo. O custo é pago pela ECLAK ao OpenRouter. |
 
 Todas as variáveis estão em `.env.example`, vazias e comentadas.
 
@@ -121,9 +124,9 @@ Todas as variáveis estão em `.env.example`, vazias e comentadas.
 
 1. Preencha as variáveis da integração no serviço do Railway (Variables) e faça um novo deploy. O sistema lê o ambiente na hora de cada chamada, sem cache.
 2. Abra **Admin › Integrações**. O cartão deve mostrar "Ligada".
-3. Clique em **Testar conexão**. O Trello lê a lista, o Drive pede o token e lê a pasta raiz, e a IA faz um pedido mínimo ao modelo. O resultado fica auditado e aparece no cartão como último teste: ok, ou a classe do erro (autenticação, limite, recusado, servidor, rede). **O teste do Trello e o do Drive só leem:** passar não prova que o envio funciona, porque o envio escreve. O token do Trello precisa ter permissão de escrita (`scope=read,write`) e a conta de serviço precisa ser **Editor** (ou Gerente de conteúdo) do drive compartilhado. Confira com uma venda de teste (passo 4).
-4. A partir daí, cada venda fechada cria o cartão no Trello (checklist "Tarefas da venda") e as pastas no Drive (`ECL-NNNN_SOBRENOME_DESTINO_AAAAMMDD-AAAAMMDD`, com "Público" e "Uso interno"). Cada roteiro aprovado leva o checklist "Tarefas do roteiro" ao mesmo cartão. Esses envios entram numa fila na mesma transação do evento e são mandados logo depois da resposta. O que falhar é repetido pelo cron, até 6 tentativas, com espera de 1, 5, 15, 60 e 180 min. Erro de autenticação ou pedido recusado vai direto a "falhou" e espera o Reenviar.
-5. **Nada antigo é despejado ao ligar.** Só entra na fila o que acontece com a integração já ligada. Para uma viagem vendida antes de ligar, use os botões **Enviar para o Trello** e **Criar pastas no Drive** na própria viagem (só o Diretor).
+3. Clique em **Testar conexão**. O Drive pede o token e lê a pasta raiz, e a IA faz um pedido mínimo ao modelo. O resultado fica auditado e aparece no cartão como último teste: ok, ou a classe do erro (autenticação, limite, recusado, servidor, rede). **O teste do Drive só lê:** passar não prova que o envio funciona, porque o envio escreve. A conta de serviço precisa ser **Editor** (ou Gerente de conteúdo) do drive compartilhado. Confira com uma venda de teste (passo 4).
+4. A partir daí, cada venda fechada cria as pastas no Drive (`ECL-NNNN_SOBRENOME_DESTINO_AAAAMMDD-AAAAMMDD`, com "Público" e "Uso interno"). Esses envios entram numa fila na mesma transação do evento e são mandados logo depois da resposta. O que falhar é repetido pelo cron, até 6 tentativas, com espera de 1, 5, 15, 60 e 180 min. Erro de autenticação ou pedido recusado vai direto a "falhou" e espera o Reenviar.
+5. **Nada antigo é despejado ao ligar.** Só entra na fila o que acontece com a integração já ligada. Para uma viagem vendida antes de ligar, use o botão **Criar pastas no Drive** na própria viagem (só o Diretor).
 
 **Drive:** a pasta raiz (`GOOGLE_DRIVE_PASTA_RAIZ_ID`) precisa estar num **drive compartilhado**, com a conta de serviço (`GOOGLE_SA_EMAIL`) como **editora**. Conta de serviço não tem cota própria, então numa pasta do "Meu Drive" de alguém a criação falha.
 
@@ -145,30 +148,29 @@ sh -c 'curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" "$SITE/api/cron
 sh -c 'curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" "$SITE/api/cron/dailies"'
 ```
 
-Nos dois serviços, defina em Variables `SITE` (o domínio público do sistema, o mesmo de `NEXT_PUBLIC_SITE_URL`, sem barra no fim) e `CRON_SECRET` (o mesmo valor do serviço do sistema; pode ser uma referência `${{<serviço do sistema>.CRON_SECRET}}`). As URLs também aparecem em Admin › Integrações, no cartão do agendador. Sem o agendador, o que ficou na fila só sai no próximo evento (outra venda ou roteiro aprovado) ou pelo Reenviar.
+Nos dois serviços, defina em Variables `SITE` (o domínio público do sistema, o mesmo de `NEXT_PUBLIC_SITE_URL`, sem barra no fim) e `CRON_SECRET` (o mesmo valor do serviço do sistema; pode ser uma referência `${{<serviço do sistema>.CRON_SECRET}}`). As URLs também aparecem em Admin › Integrações, no cartão do agendador. Sem o agendador, o que ficou na fila só sai no próximo evento (outra venda) ou pelo Reenviar.
 
 **O agendador do daily** gera só o texto de dias sem texto: dia sem linha ou só com a versão interna, de roteiro **aprovado** de viagem **vendida**. Nunca sobrescreve um daily gerado, revisado ou enviado. O daily fica "Gerado, a revisar", com `gerado_por` vazio (sistema), e a auditoria registra o usuário vazio. O envio ao cliente continua manual (WhatsApp). Cada execução cobre hoje, hoje + 1 e hoje + 2: chamar a rota duas vezes no mesmo dia (ou perder um dia) não gera de novo nem sobrescreve nada; os dias que já têm texto contam como `pulados` na resposta.
 
-### Agente do chat com Trello e Drive
+### Agente do chat com o Drive
 
-Quando o Trello e/ou o Google Drive estão configurados junto com a IA, o chat passa a ler o quadro do Trello (listas, busca de cartões e detalhes com checklists e comentários) e a pasta raiz do Drive (listar, buscar e ler texto de Google Docs/Planilhas/Apresentações, PDF com texto via `unpdf`, TXT, CSV e Markdown até 5 MB), sempre mascarando dados pessoais conhecidos e por padrão antes de enviar ao modelo.
+Quando o Google Drive está configurado junto com a IA, o chat passa a ler a pasta raiz do Drive (listar, buscar e ler texto de Google Docs/Planilhas/Apresentações, PDF com texto via `unpdf`, TXT, CSV e Markdown até 5 MB), sempre mascarando dados pessoais conhecidos e por padrão antes de enviar ao modelo.
 
-O agente também propõe ações nas viagens do sistema (e criação de cartão avulso em qualquer lista do quadro): comentar no cartão, marcar/adicionar itens de checklist, mover cartão, definir prazo, criar cartão, enviar arquivo anexado no chat (PDF, PNG ou JPEG até 5 MB), criar subpasta, renomear e mover arquivo ou subpasta dentro da mesma viagem. **Nada é executado sem a pessoa clicar em "Confirmar e executar" na tela**; toda execução reconfere o alcance no servidor e fica auditada (sem gravar o texto de comentários, descrições nem conteúdo de arquivos). Apagar e arquivar ficam de fora.
+O agente também propõe ações nas viagens do sistema: enviar arquivo anexado no chat (PDF, PNG ou JPEG até 5 MB), criar subpasta, renomear e mover arquivo ou subpasta dentro da mesma viagem. **Nada é executado sem a pessoa clicar em "Confirmar e executar" na tela**; toda execução reconfere o alcance no servidor e fica auditada (sem gravar nomes novos nem conteúdo de arquivos). Apagar e arquivar ficam de fora.
 
-Permissões exigidas:
-- **Trello:** token com permissão de leitura e escrita (`scope=read,write`) no quadro da lista `TRELLO_LISTA_ID`.
+Permissão exigida:
 - **Google Drive:** conta de serviço como **Editor** (ou Gerente de conteúdo) do drive compartilhado da pasta raiz `GOOGLE_DRIVE_PASTA_RAIZ_ID`.
 
 ### O que nunca sai do sistema
 
-- **Trello e Drive:** nos envios automáticos, só o código, o sobrenome do titular, o destino e as datas (no nome do cartão e da pasta), o link da viagem no sistema e os nomes das tarefas. No agente do chat, todo texto livre que vai para o Trello ou vira nome no Drive passa por `protegerTexto`; custo, preço do pacote, margem e comissão nunca devem ir para o Trello nem para nomes no Drive (regra no prompt + revisão humana no cartão de confirmação).
+- **Drive:** nos envios automáticos, só o código, o sobrenome do titular, o destino e as datas (no nome da pasta). No agente do chat, todo texto livre que vira nome no Drive passa por `protegerTexto`; custo, preço do pacote, margem e comissão nunca devem ir para nomes no Drive (regra no prompt + revisão humana no cartão de confirmação).
 - **IA:** antes de cada envio, CPF e CNPJ (com ou sem máscara, com ponto, hífen, barra ou espaço), passaporte (`FZ123456`, `FZ 123456`, `FZ-123456`), RG com máscara, telefone com DDD (`(66) 99999-1234`, `+55 66 99999-1234`, `6634211234`), as datas de nascimento conhecidas (em `d/m/aaaa`, `dd-mm-aaaa`, `dd.mm.aaaa` ou ISO) e os documentos conhecidos de todas as pessoas ativas (com ou sem separadores) viram marcadores (`[CPF]`, `[TELEFONE]`, `[PASSAPORTE]`, `[NASCIMENTO]`, `[DOCUMENTO]`…). Datas de viagem, horários, valores e códigos ECL ficam. Qualquer sequência de 11 dígitos sem separador é tratada como CPF, o que pode mascarar um celular escrito sem máscara (vira `[CPF]`, o lado seguro). Para dados do próprio sistema, o chat continua só leitura (custo, margem e pagamentos a fornecedores só aparecem para quem já os vê). A conversa não é guardada no banco e some ao recarregar. O "Reescrever com IA" mostra a sugestão ao lado, e nada é gravado sem o clique.
 - **Custo da IA:** é pago pela ECLAK ao OpenRouter (conta da `OPENROUTER_API_KEY`). Cada uso fica em `ia_usos`: quem, quando, recurso, modelo e tokens de entrada e saída, sem o texto da conversa.
 - **Segredos:** ficam só nas variáveis de ambiente. Não vão para o código, o banco, os logs, a auditoria nem a tela. Um erro de serviço externo é registrado só com a integração, a classe do erro e o status HTTP, nunca com o corpo da resposta.
 
 ### Testado só contra serviços falsos
 
-Tudo foi testado contra `fetch` falso e provedores de IA falsos: formato exato das chamadas, erros 401, 403, 429 e 500, timeout, repetição, idempotência e confirmação de ações. Para a verificação visual local (`scripts/falso-integracoes.mjs`, que também faz o papel do OpenRouter falso; uma mensagem com "minhas tarefas" dispara a volta de ferramenta), existem quatro variáveis opcionais de teste (`TRELLO_API_URL`, `DRIVE_API_URL`, `GOOGLE_TOKEN_URL` e `OPENROUTER_API_URL`, esta com o endereço completo de chat completions), **aceitas apenas quando apontam para loopback HTTP (`127.0.0.1`, `localhost` ou `[::1]`)**; qualquer outro valor é ignorado e prevalece o endereço oficial. **Nenhuma chamada real foi feita ao Trello, ao Google ou ao OpenRouter, e nenhuma conta, chave ou token foi criado.** "Só preencher as variáveis e ligar" fica provado apenas quando o primeiro **Testar conexão** real de cada integração der certo em Admin › Integrações, seguido de uma venda de teste, um comentário de teste num cartão de viagem de teste e um arquivo de teste na pasta dela no Drive.
+Tudo foi testado contra `fetch` falso e provedores de IA falsos: formato exato das chamadas, erros 401, 403, 429 e 500, timeout, repetição, idempotência e confirmação de ações. Para a verificação visual local (`scripts/falso-integracoes.mjs`, que também faz o papel do OpenRouter falso; uma mensagem com "minhas tarefas" dispara a volta de ferramenta), existem três variáveis opcionais de teste (`DRIVE_API_URL`, `GOOGLE_TOKEN_URL` e `OPENROUTER_API_URL`, esta com o endereço completo de chat completions), **aceitas apenas quando apontam para loopback HTTP (`127.0.0.1`, `localhost` ou `[::1]`)**; qualquer outro valor é ignorado e prevalece o endereço oficial. **Nenhuma chamada real foi feita ao Google ou ao OpenRouter, e nenhuma conta, chave ou token foi criado.** "Só preencher as variáveis e ligar" fica provado apenas quando o primeiro **Testar conexão** real de cada integração der certo em Admin › Integrações, seguido de uma venda de teste e um arquivo de teste na pasta dela no Drive.
 
 Em desenvolvimento local: se o seu terminal exporta uma `OPENROUTER_API_KEY` de verdade, suba o servidor com `OPENROUTER_API_KEY= npm run dev`. Senão, cada clique no chat ou no "Reescrever" é uma chamada cobrada. Os testes já forçam a variável vazia.
 
@@ -207,7 +209,7 @@ Um único ambiente: um projeto Supabase e um serviço no Railway. Dados fictíci
    - `HOSTNAME=0.0.0.0`
    - `RAILPACK_NODE_VERSION=22` (recomendado: fixa o Node; o `package.json` exige `>=20.9`, mínimo do Next 16)
 
-   As variáveis das integrações (cron, Trello, Drive, IA) são opcionais e estão em [Integrações](#integrações).
+   As variáveis das integrações (cron, Drive, IA) são opcionais e estão em [Integrações](#integrações).
 
    `NEXT_PUBLIC_*` são embutidas no build; ao mudá-las, faça novo deploy. O Railway define `PORT` sozinho. As variáveis precisam existir já no build (o build carrega os módulos do servidor).
 3. O pré-deploy roda `drizzle-kit` (dependência de desenvolvimento). No log do primeiro deploy, confirme que as devDependencies foram instaladas e mantidas na imagem (o `npm run db:migrate` precisa achar `drizzle-kit`). Se não estiverem, defina `NPM_CONFIG_PRODUCTION=false` no serviço.

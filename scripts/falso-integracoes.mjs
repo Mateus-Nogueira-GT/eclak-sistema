@@ -1,21 +1,14 @@
 #!/usr/bin/env node
-// Servidor falso local para verificação visual do agente do chat (Trello, Google Drive, Token do Google e OpenRouter).
+// Servidor falso local para verificação visual do agente do chat (Google Drive, Token do Google e OpenRouter).
 // Fora do build. Escuta só em 127.0.0.1 (porta padrão 4010). Nunca chama serviços reais.
 
 import { createServer } from "node:http";
 
 const PORTA = Number(process.env.PORT ?? 4010);
 const CODIGO_PADRAO = process.env.VIAGEM_TESTE ?? "ECL-0001-01";
-const CARTAO_ID = "card-falso-1";
 const PASTA_VIAGEM_ID = "pasta-viagem-1";
 const PUBLICO_ID = "pub-falso-1";
 const INTERNO_ID = "int-falso-1";
-
-const listas = [
-  { id: "lista-op", name: "Operações" },
-  { id: "lista-em", name: "Emissão" },
-  { id: "lista-ok", name: "Concluído" },
-];
 
 const arvoreDrive = {
   "raiz-falsa": { id: "raiz-falsa", name: "Viagens ECLAK", mimeType: "application/vnd.google-apps.folder", parents: [] },
@@ -91,7 +84,7 @@ function responderOpenRouter(body) {
     });
   }
   return respostaOpenRouter(body, "stop", {
-    content: `Resposta do OpenRouter falso. Cartão da viagem ${CODIGO_PADRAO}: https://trello.com/c/${CARTAO_ID} e pasta no Drive: https://drive.google.com/drive/folders/${PASTA_VIAGEM_ID}`,
+    content: `Resposta do OpenRouter falso. Pasta da viagem ${CODIGO_PADRAO} no Drive: https://drive.google.com/drive/folders/${PASTA_VIAGEM_ID}`,
   });
 }
 
@@ -134,54 +127,6 @@ const server = createServer(async (req, res) => {
     if (path === "/drive/v3/files" && metodo === "POST") {
       return json(res, 200, { id: "pasta-nova-1", webViewLink: "https://drive.google.com/drive/folders/pasta-nova-1" });
     }
-  }
-
-  // 4) Trello API (aceita /1/... ou sem /1)
-  const trelloPath = path.startsWith("/1/") ? path.slice(2) : path;
-  if (metodo === "GET" && trelloPath === "/lists/lista-op") {
-    return json(res, 200, { id: "lista-op", idBoard: "board-1", name: "Operações" });
-  }
-  if (metodo === "GET" && trelloPath === "/boards/board-1/lists") {
-    return json(res, 200, listas);
-  }
-  if (metodo === "GET" && trelloPath === "/boards/board-1/cards/open") {
-    return json(res, 200, [
-      {
-        id: CARTAO_ID,
-        name: `${CODIGO_PADRAO} · RIBEIRO · Itália`,
-        idList: "lista-op",
-        due: null,
-        dueComplete: false,
-        shortUrl: `https://trello.com/c/${CARTAO_ID}`,
-      },
-    ]);
-  }
-  if (metodo === "GET" && trelloPath === `/cards/${CARTAO_ID}`) {
-    return json(res, 200, {
-      id: CARTAO_ID,
-      idBoard: "board-1",
-      name: `${CODIGO_PADRAO} · RIBEIRO · Itália`,
-      desc: "Viagem de exemplo para verificação visual.",
-      idList: "lista-op",
-      due: null,
-      dueComplete: false,
-      shortUrl: `https://trello.com/c/${CARTAO_ID}`,
-      checklists: [{ id: "chk-1", name: "Tarefas da venda", checkItems: [{ id: "it-1", name: "Reservar hotel", state: "incomplete" }] }],
-      actions: [],
-    });
-  }
-  if (metodo === "POST" && trelloPath === `/cards/${CARTAO_ID}/actions/comments`) {
-    const body = raw.length ? JSON.parse(raw.toString("utf8")) : {};
-    if (String(body.text ?? "").includes("FORCAR_ERRO")) {
-      return json(res, 500, { error: "falha simulada" });
-    }
-    return json(res, 200, { id: "act-1" });
-  }
-  if (metodo === "POST" && trelloPath === "/cards") {
-    return json(res, 200, { id: "card-novo", shortUrl: "https://trello.com/c/card-novo" });
-  }
-  if (metodo === "PUT" && trelloPath.startsWith("/cards/")) {
-    return json(res, 200, { id: CARTAO_ID });
   }
 
   json(res, 404, { error: "rota não simulada", metodo, path });

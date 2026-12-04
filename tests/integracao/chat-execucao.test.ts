@@ -11,7 +11,6 @@ import { proporAcao } from "@/server/ia/acoes";
 import { ERRO_DO_SERVICO } from "@/server/ia/erros-servico";
 import { definirBuscarDoChatParaTestes } from "@/server/ia/ferramentas";
 import { esquecerTokensGoogle, GOOGLE_TOKEN_URL } from "@/server/integracoes/google";
-import { esquecerQuadrosTrello } from "@/server/integracoes/trello";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { vendida, type Fixture } from "../helpers/venda";
 
@@ -22,9 +21,6 @@ const { privateKey } = generateKeyPairSync("rsa", {
 });
 
 function ligarTudo() {
-  vi.stubEnv("TRELLO_API_KEY", "chave");
-  vi.stubEnv("TRELLO_TOKEN", "token");
-  vi.stubEnv("TRELLO_LISTA_ID", "lista-op");
   vi.stubEnv("GOOGLE_SA_EMAIL", "sa@eclak.test");
   vi.stubEnv("GOOGLE_SA_CHAVE", privateKey);
   vi.stubEnv("GOOGLE_DRIVE_PASTA_RAIZ_ID", "raiz");
@@ -35,9 +31,9 @@ type ChamadaEscrita = { metodo: string; caminho: string; params: Record<string, 
 let f: Fixture;
 let codigo: string;
 let escritas: ChamadaEscrita[];
+/** Toda chamada aos serviços (leitura ou escrita), para provar que nada foi chamado. */
+let chamadas: string[];
 let estadoFalso: {
-  cartaoOutroQuadro?: boolean;
-  listaAtualCartao?: string;
   paiAtualArquivo?: string;
   arquivoSumiu?: boolean;
   statusEscrita?: number;
@@ -64,6 +60,7 @@ function servicosFalsos(): typeof fetch {
   return (async (url: string | URL | Request, init?: RequestInit) => {
     const u = new URL(String(url));
     const metodo = init?.method ?? "GET";
+    chamadas.push(`${metodo} ${u.href}`);
     if (u.href === GOOGLE_TOKEN_URL) return Response.json({ access_token: "tok", expires_in: 3600 });
 
     if (metodo !== "GET") {
@@ -72,35 +69,12 @@ function servicosFalsos(): typeof fetch {
       const corpo = typeof init?.body === "string" && init.body ? (JSON.parse(init.body) as Record<string, unknown>) : null;
       escritas.push({ metodo, caminho: u.pathname, params: Object.fromEntries(u.searchParams), corpo });
       if (estadoFalso.statusEscrita) return new Response("err", { status: estadoFalso.statusEscrita });
-      if (metodo === "POST" && u.pathname === "/1/cards") return Response.json({ id: "c-novo", shortUrl: "https://trello.com/c/c-novo" });
       if (metodo === "POST" && u.pathname === "/drive/v3/files") {
         return Response.json({ id: "pasta-nova", webViewLink: "https://drive.google.com/drive/folders/pasta-nova" });
       }
       return Response.json({ id: "ok" });
     }
 
-    if (u.pathname === "/1/lists/lista-op") return Response.json({ id: "lista-op", idBoard: "b1", name: "Operações" });
-    if (u.pathname === "/1/boards/b1/lists") {
-      return Response.json([
-        { id: "lista-op", name: "Operações" },
-        { id: "lista-em", name: "Emissão" },
-        { id: "lista-c", name: "Revisão" },
-      ]);
-    }
-    if (u.pathname === "/1/cards/card-v1") {
-      return Response.json({
-        id: "card-v1",
-        idBoard: estadoFalso.cartaoOutroQuadro ? "b-outro" : "b1",
-        name: `${codigo} · SOUZA`,
-        desc: "Viagem",
-        idList: estadoFalso.listaAtualCartao ?? "lista-op",
-        due: null,
-        dueComplete: false,
-        shortUrl: "https://trello.com/c/card-v1",
-        checklists: [{ id: "chk-1", name: "Tarefas", checkItems: [{ id: "item-1", name: "Seguro", state: "incomplete" }] }],
-        actions: [],
-      });
-    }
     const mFile = /^\/drive\/v3\/files\/([^/]+)$/.exec(u.pathname);
     if (mFile) {
       const id = decodeURIComponent(mFile[1]);
@@ -125,13 +99,10 @@ function ctxDo(usuario: Fixture["u"]) {
 
 beforeEach(async () => {
   await limparBanco();
-  esquecerQuadrosTrello();
   esquecerTokensGoogle();
   escritas = [];
+  chamadas = [];
   estadoFalso = {};
-  vi.stubEnv("TRELLO_API_KEY", "");
-  vi.stubEnv("TRELLO_TOKEN", "");
-  vi.stubEnv("TRELLO_LISTA_ID", "");
   vi.stubEnv("GOOGLE_SA_EMAIL", "");
   vi.stubEnv("GOOGLE_SA_CHAVE", "");
   vi.stubEnv("GOOGLE_DRIVE_PASTA_RAIZ_ID", "");
@@ -144,16 +115,6 @@ beforeEach(async () => {
     .where(eq(viagens.id, f.viagemId));
   codigo = formatarCodigoViagem(v.codigo, v.seq);
   await db.insert(integracaoEnvios).values([
-    {
-      integracao: "trello",
-      tipo: "cartao_viagem",
-      viagemId: f.viagemId,
-      chave: `venda:${f.viagemId}`,
-      payload: {},
-      situacao: "enviado",
-      enviadoEm: new Date(),
-      resultado: { cartaoId: "card-v1", url: "https://trello.com/c/card-v1" },
-    },
     {
       integracao: "drive",
       tipo: "pasta_viagem",
@@ -170,79 +131,42 @@ beforeEach(async () => {
 
 afterEach(() => {
   definirBuscarDoChatParaTestes(null);
-  esquecerQuadrosTrello();
   esquecerTokensGoogle();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
-describe("confirmarAcaoChat: as 9 ações sem anexo", () => {
-  it("executa todas as 9 ações, grava feita com link e audita sem o texto do comentário/descrição", async () => {
+const PASTA = (nome: string) => ({ viagem: codigo, dentroDe: "publico", nome });
+
+describe("confirmarAcaoChat: as 3 ações do Drive sem anexo", () => {
+  it("executa as 3 ações, grava feita com link e audita sem o nome novo", async () => {
     const propor = async (tipo: Parameters<typeof proporAcao>[1], entrada: unknown) => {
       const r = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), tipo, entrada));
       if (!("proposta" in r)) throw new Error(`Falhou propor ${tipo}: ${r.erro}`);
       return r.proposta.id;
     };
 
-    const id1 = await propor("trello_comentar", { cartao: codigo, texto: "SEGREDO-DO-COMENTARIO" });
-    const r1 = await comSessao(f.u.id, () => confirmarAcaoChat(id1));
-    expect(r1).toEqual({
+    const id1 = await propor("drive_criar_pasta", PASTA("Hotéis"));
+    expect(await comSessao(f.u.id, () => confirmarAcaoChat(id1))).toEqual({
       ok: true,
-      texto: `Comentário publicado no cartão ${codigo} · SOUZA`,
-      link: "https://trello.com/c/card-v1",
-    });
-    expect(escritas[0]).toMatchObject({
-      metodo: "POST",
-      caminho: "/1/cards/card-v1/actions/comments",
-      corpo: { text: "[Teste consultor, pelo sistema] SEGREDO-DO-COMENTARIO" },
-    });
-    const [aud1] = await db.select().from(auditoria).where(eq(auditoria.registroId, id1));
-    expect(aud1).toMatchObject({ tabela: "chat_acoes", acao: "criar", usuarioId: f.u.id });
-    expect(JSON.stringify(aud1)).not.toContain("SEGREDO-DO-COMENTARIO");
-
-    const id2 = await propor("trello_marcar_item", { cartao: codigo, item: "item-1", feito: true });
-    expect(await comSessao(f.u.id, () => confirmarAcaoChat(id2))).toMatchObject({ ok: true, link: "https://trello.com/c/card-v1" });
-    expect(escritas[1]).toMatchObject({ metodo: "PUT", caminho: "/1/cards/card-v1/checkItem/item-1", corpo: { state: "complete" } });
-
-    const id3 = await propor("trello_adicionar_item", { cartao: codigo, checklist: "chk-1", nome: "Transfer" });
-    expect(await comSessao(f.u.id, () => confirmarAcaoChat(id3))).toMatchObject({ ok: true });
-    expect(escritas[2]).toMatchObject({ metodo: "POST", caminho: "/1/checklists/chk-1/checkItems", corpo: { name: "Transfer" } });
-
-    const id4 = await propor("trello_mover_cartao", { cartao: codigo, lista: "lista-em" });
-    expect(await comSessao(f.u.id, () => confirmarAcaoChat(id4))).toMatchObject({ ok: true });
-    expect(escritas[3]).toMatchObject({ metodo: "PUT", caminho: "/1/cards/card-v1", corpo: { idList: "lista-em" } });
-
-    const id5 = await propor("trello_definir_prazo", { cartao: codigo, prazo: "2026-12-01" });
-    expect(await comSessao(f.u.id, () => confirmarAcaoChat(id5))).toMatchObject({ ok: true });
-    expect(escritas[4]).toMatchObject({ metodo: "PUT", caminho: "/1/cards/card-v1", corpo: { due: "2026-12-01T16:00:00.000Z" } });
-
-    const id6 = await propor("trello_criar_cartao", { lista: "lista-em", nome: "Ligar", descricao: "DESCRICAO-SECRETA" });
-    expect(await comSessao(f.u.id, () => confirmarAcaoChat(id6))).toMatchObject({ ok: true, link: "https://trello.com/c/c-novo" });
-    expect(escritas[5]).toMatchObject({
-      metodo: "POST",
-      caminho: "/1/cards",
-      corpo: { idList: "lista-em", name: "Ligar", desc: "DESCRICAO-SECRETA" },
-    });
-    const [aud6] = await db.select().from(auditoria).where(eq(auditoria.registroId, id6));
-    expect(JSON.stringify(aud6)).not.toContain("DESCRICAO-SECRETA");
-
-    const id7 = await propor("drive_criar_pasta", { viagem: codigo, dentroDe: "publico", nome: "Hotéis" });
-    expect(await comSessao(f.u.id, () => confirmarAcaoChat(id7))).toMatchObject({
-      ok: true,
+      texto: `Pasta criada em Público (${codigo})`,
       link: "https://drive.google.com/drive/folders/pasta-nova",
     });
-    expect(escritas[6]).toMatchObject({ metodo: "POST", caminho: "/drive/v3/files" });
+    expect(escritas[0]).toMatchObject({ metodo: "POST", caminho: "/drive/v3/files" });
+    const [aud1] = await db.select().from(auditoria).where(eq(auditoria.registroId, id1));
+    expect(aud1).toMatchObject({ tabela: "chat_acoes", acao: "criar", usuarioId: f.u.id });
+    expect(JSON.stringify(aud1)).not.toContain("Hotéis");
 
-    const id8 = await propor("drive_renomear", { arquivo: "arq-1", nome: "voucher-novo.pdf" });
-    expect(await comSessao(f.u.id, () => confirmarAcaoChat(id8))).toMatchObject({
+    const id2 = await propor("drive_renomear", { arquivo: "arq-1", nome: "voucher-novo.pdf" });
+    expect(await comSessao(f.u.id, () => confirmarAcaoChat(id2))).toMatchObject({
       ok: true,
       link: "https://drive.google.com/file/d/arq-1/view",
     });
-    expect(escritas[7]).toMatchObject({ metodo: "PATCH", caminho: "/drive/v3/files/arq-1", corpo: { name: "voucher-novo.pdf" } });
+    expect(escritas[1]).toMatchObject({ metodo: "PATCH", caminho: "/drive/v3/files/arq-1", corpo: { name: "voucher-novo.pdf" } });
 
-    const id9 = await propor("drive_mover", { arquivo: "arq-1", destino: "pub-1" });
-    expect(await comSessao(f.u.id, () => confirmarAcaoChat(id9))).toMatchObject({ ok: true });
-    expect(escritas[8]).toMatchObject({
+    const id3 = await propor("drive_mover", { arquivo: "arq-1", destino: "pub-1" });
+    expect(await comSessao(f.u.id, () => confirmarAcaoChat(id3))).toMatchObject({ ok: true });
+    expect(escritas[2]).toMatchObject({
       metodo: "PATCH",
       caminho: "/drive/v3/files/arq-1",
       params: expect.objectContaining({ addParents: "pub-1", removeParents: "int-1" }),
@@ -250,9 +174,62 @@ describe("confirmarAcaoChat: as 9 ações sem anexo", () => {
   });
 });
 
+describe("ações antigas do Trello (removido em 04/12/2026) gravadas no banco", () => {
+  const legado = (tipo: string, extra: Partial<typeof chatAcoes.$inferInsert> = {}) =>
+    db
+      .insert(chatAcoes)
+      .values({
+        usuarioId: f.u.id,
+        tipo,
+        viagemId: tipo === "trello_criar_cartao" ? null : f.viagemId,
+        alvo: { cartaoId: "card-v1", cartao: `${codigo} · SOUZA`, viagem: codigo, lista: "Operações" },
+        dados: { texto: "COMENTARIO-ANTIGO" },
+        expiraEm: new Date(Date.now() + 10 * 60_000),
+        ...extra,
+      })
+      .returning()
+      .then((l) => l[0]);
+
+  it("confirmar pendente: recusa sem chamar serviço nenhum, fecha falhou (alcance) e audita sem o texto", async () => {
+    for (const tipo of ["trello_comentar", "trello_criar_cartao", "trello_mover_cartao"]) {
+      const a = await legado(tipo);
+      expect(await comSessao(f.u.id, () => confirmarAcaoChat(a.id))).toEqual({
+        ok: false,
+        erro: "Esta ação não está mais disponível. Peça de novo.",
+      });
+      const [linha] = await db.select().from(chatAcoes).where(eq(chatAcoes.id, a.id));
+      expect(linha).toMatchObject({ situacao: "falhou", resultado: { classe: "alcance", status: null } });
+      const auds = await db.select().from(auditoria).where(eq(auditoria.registroId, a.id));
+      expect(auds).toHaveLength(1);
+      expect(auds[0].depois).toMatchObject({ tipo, resultado: { classe: "alcance", status: null } });
+      expect(JSON.stringify(auds)).not.toContain("COMENTARIO-ANTIGO");
+    }
+    expect(chamadas).toEqual([]);
+  });
+
+  it("cancelar, expirada e executando preso seguem as regras de sempre, sem chamar serviço", async () => {
+    const cancelar = await legado("trello_comentar");
+    expect(await comSessao(f.u.id, () => cancelarAcaoChat(cancelar.id))).toEqual({ ok: true });
+
+    const vencida = await legado("trello_definir_prazo", { expiraEm: new Date(Date.now() - 60_000) });
+    expect(await comSessao(f.u.id, () => confirmarAcaoChat(vencida.id))).toEqual({ ok: false, erro: "Esta ação expirou. Peça de novo." });
+
+    const presa = await legado("trello_marcar_item", { situacao: "executando", tomadoEm: new Date(Date.now() - 3 * 60_000) });
+    expect(await comSessao(f.u.id, () => confirmarAcaoChat(presa.id))).toEqual({
+      ok: false,
+      erro: "Não sei se esta ação foi concluída. Confira no Drive antes de pedir de novo.",
+    });
+    expect((await db.select().from(chatAcoes).where(eq(chatAcoes.id, presa.id)))[0]).toMatchObject({
+      situacao: "falhou",
+      resultado: { classe: "desconhecido" },
+    });
+    expect(chamadas).toEqual([]);
+  });
+});
+
 describe("ciclo de vida, concorrência e reconferência na execução", () => {
   it("cancelar marca cancelada sem chamar serviço; confirmar depois recusa", async () => {
-    const p = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "trello_comentar", { cartao: codigo, texto: "Oi" }));
+    const p = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "drive_criar_pasta", PASTA("Oi")));
     if (!("proposta" in p)) throw new Error(p.erro);
     expect(await comSessao(f.u.id, () => cancelarAcaoChat(p.proposta.id))).toEqual({ ok: true });
     expect(escritas).toEqual([]);
@@ -260,7 +237,7 @@ describe("ciclo de vida, concorrência e reconferência na execução", () => {
   });
 
   it("expirada responde e marca expirada", async () => {
-    const p = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "trello_comentar", { cartao: codigo, texto: "Oi" }));
+    const p = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "drive_criar_pasta", PASTA("Oi")));
     if (!("proposta" in p)) throw new Error(p.erro);
     await db.update(chatAcoes).set({ expiraEm: new Date(Date.now() - 60_000) }).where(eq(chatAcoes.id, p.proposta.id));
     expect(await comSessao(f.u.id, () => confirmarAcaoChat(p.proposta.id))).toEqual({
@@ -273,7 +250,7 @@ describe("ciclo de vida, concorrência e reconferência na execução", () => {
   });
 
   it("outra pessoa, id inválido e sem sessão são recusados", async () => {
-    const p = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "trello_comentar", { cartao: codigo, texto: "Oi" }));
+    const p = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "drive_criar_pasta", PASTA("Oi")));
     if (!("proposta" in p)) throw new Error(p.erro);
     const outro = await criarUsuarioTeste("consultor");
     expect(await comSessao(outro.id, () => confirmarAcaoChat(p.proposta.id))).toEqual({ ok: false, erro: "Ação não encontrada" });
@@ -283,7 +260,7 @@ describe("ciclo de vida, concorrência e reconferência na execução", () => {
   });
 
   it("Review Focus 3: duas confirmações ao mesmo tempo executam só uma escrita", async () => {
-    const p = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "trello_comentar", { cartao: codigo, texto: "Duplo clique" }));
+    const p = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "drive_criar_pasta", PASTA("Duplo clique")));
     if (!("proposta" in p)) throw new Error(p.erro);
     estadoFalso.atrasoEscritaMs = 60;
     const [a, b] = await comSessao(f.u.id, () => Promise.all([confirmarAcaoChat(p.proposta.id), confirmarAcaoChat(p.proposta.id)]));
@@ -293,15 +270,7 @@ describe("ciclo de vida, concorrência e reconferência na execução", () => {
     expect(escritas).toHaveLength(1);
   });
 
-  it("Review Focus 4: alvo mudou entre propor e confirmar (outro quadro, arquivo sumiu, viagem excluída, integração desligada)", async () => {
-    // (a) cartão movido para outro quadro
-    const pA = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "trello_comentar", { cartao: codigo, texto: "Oi" }));
-    if (!("proposta" in pA)) throw new Error(pA.erro);
-    estadoFalso.cartaoOutroQuadro = true;
-    expect((await comSessao(f.u.id, () => confirmarAcaoChat(pA.proposta.id))).ok).toBe(false);
-    expect((await db.select().from(chatAcoes).where(eq(chatAcoes.id, pA.proposta.id)))[0].situacao).toBe("falhou");
-    estadoFalso.cartaoOutroQuadro = false;
-
+  it("Review Focus 4: alvo mudou entre propor e confirmar (arquivo sumiu, viagem excluída, integração desligada)", async () => {
     // (b) arquivo sumiu no Drive
     const pB = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "drive_renomear", { arquivo: "arq-1", nome: "novo.pdf" }));
     if (!("proposta" in pB)) throw new Error(pB.erro);
@@ -311,14 +280,14 @@ describe("ciclo de vida, concorrência e reconferência na execução", () => {
     estadoFalso.arquivoSumiu = false;
 
     // (c) integração desligada
-    const pC = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "trello_comentar", { cartao: codigo, texto: "Oi" }));
+    const pC = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "drive_criar_pasta", PASTA("Oi")));
     if (!("proposta" in pC)) throw new Error(pC.erro);
-    vi.stubEnv("TRELLO_TOKEN", "");
+    vi.stubEnv("GOOGLE_SA_EMAIL", "");
     expect((await comSessao(f.u.id, () => confirmarAcaoChat(pC.proposta.id))).ok).toBe(false);
-    vi.stubEnv("TRELLO_TOKEN", "token");
+    vi.stubEnv("GOOGLE_SA_EMAIL", "sa@eclak.test");
 
     // (d) viagem excluída
-    const pD = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "trello_comentar", { cartao: codigo, texto: "Oi" }));
+    const pD = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "drive_criar_pasta", PASTA("Oi")));
     if (!("proposta" in pD)) throw new Error(pD.erro);
     await db.update(viagens).set({ excluidoEm: new Date() }).where(eq(viagens.id, f.viagemId));
     expect((await comSessao(f.u.id, () => confirmarAcaoChat(pD.proposta.id))).ok).toBe(false);
@@ -327,18 +296,18 @@ describe("ciclo de vida, concorrência e reconferência na execução", () => {
   });
 
   it("serviço devolve 500 -> falhou com classe servidor e status 500", async () => {
-    const p = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "trello_comentar", { cartao: codigo, texto: "Oi" }));
+    const p = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "drive_criar_pasta", PASTA("Oi")));
     if (!("proposta" in p)) throw new Error(p.erro);
     estadoFalso.statusEscrita = 500;
     const r = await comSessao(f.u.id, () => confirmarAcaoChat(p.proposta.id));
-    expect(r).toEqual({ ok: false, erro: ERRO_DO_SERVICO.trello.servidor });
+    expect(r).toEqual({ ok: false, erro: ERRO_DO_SERVICO.drive.servidor });
     const [linha] = await db.select().from(chatAcoes).where(eq(chatAcoes.id, p.proposta.id));
     expect(linha.situacao).toBe("falhou");
     expect(linha.resultado).toEqual({ classe: "servidor", status: 500 });
   });
 
   it("executando preso há mais de 2 min responde desconhecido e marca falhou", async () => {
-    const p = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "trello_comentar", { cartao: codigo, texto: "Oi" }));
+    const p = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "drive_criar_pasta", PASTA("Oi")));
     if (!("proposta" in p)) throw new Error(p.erro);
     await db
       .update(chatAcoes)
@@ -347,7 +316,7 @@ describe("ciclo de vida, concorrência e reconferência na execução", () => {
     const r = await comSessao(f.u.id, () => confirmarAcaoChat(p.proposta.id));
     expect(r).toEqual({
       ok: false,
-      erro: "Não sei se esta ação foi concluída. Confira no Trello antes de pedir de novo.",
+      erro: "Não sei se esta ação foi concluída. Confira no Drive antes de pedir de novo.",
     });
     const [linha] = await db.select().from(chatAcoes).where(eq(chatAcoes.id, p.proposta.id));
     expect(linha.situacao).toBe("falhou");
@@ -355,20 +324,7 @@ describe("ciclo de vida, concorrência e reconferência na execução", () => {
     expect(escritas).toEqual([]);
   });
 
-  it("recusa movimentação no Trello e no Drive se a origem mudou antes da confirmação (A -> B virou C -> B)", async () => {
-    const pTrello = await comSessao(f.u.id, () =>
-      proporAcao(ctxDo(f.u), "trello_mover_cartao", { cartao: codigo, lista: "lista-em" }),
-    );
-    if (!("proposta" in pTrello)) throw new Error(pTrello.erro);
-    estadoFalso.listaAtualCartao = "lista-c";
-    const rTrello = await comSessao(f.u.id, () => confirmarAcaoChat(pTrello.proposta.id));
-    expect(rTrello).toEqual({
-      ok: false,
-      erro: "O cartão mudou de lista desde a proposta. Peça de novo para confirmar a nova movimentação.",
-    });
-    expect((await db.select().from(chatAcoes).where(eq(chatAcoes.id, pTrello.proposta.id)))[0].situacao).toBe("falhou");
-    estadoFalso.listaAtualCartao = undefined;
-
+  it("recusa movimentação no Drive se a origem mudou antes da confirmação (A -> B virou C -> B)", async () => {
     const pDrive = await comSessao(f.u.id, () =>
       proporAcao(ctxDo(f.u), "drive_mover", { arquivo: "arq-1", destino: "pub-1" }),
     );
@@ -384,7 +340,7 @@ describe("ciclo de vida, concorrência e reconferência na execução", () => {
   });
 
   it("execução lenta que perde fencing para desconhecido nunca devolve ok: true sem gravar resultado e auditoria", async () => {
-    const p = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "trello_comentar", { cartao: codigo, texto: "Lento" }));
+    const p = await comSessao(f.u.id, () => proporAcao(ctxDo(f.u), "drive_criar_pasta", PASTA("Lento")));
     if (!("proposta" in p)) throw new Error(p.erro);
 
     let chegouNaEscrita!: () => void;
@@ -411,7 +367,7 @@ describe("ciclo de vida, concorrência e reconferência na execução", () => {
     const segunda = await comSessao(f.u.id, () => confirmarAcaoChat(p.proposta.id));
     expect(segunda).toEqual({
       ok: false,
-      erro: "Não sei se esta ação foi concluída. Confira no Trello antes de pedir de novo.",
+      erro: "Não sei se esta ação foi concluída. Confira no Drive antes de pedir de novo.",
     });
 
     // Agora a primeira execução termina o HTTP 200: como perdeu o fencing, NÃO pode responder ok: true.
@@ -419,7 +375,7 @@ describe("ciclo de vida, concorrência e reconferência na execução", () => {
     const primeira = await primeiraPromessa;
     expect(primeira).toEqual({
       ok: false,
-      erro: "Não sei se esta ação foi concluída. Confira no Trello antes de pedir de novo.",
+      erro: "Não sei se esta ação foi concluída. Confira no Drive antes de pedir de novo.",
     });
 
     const [linha] = await db.select().from(chatAcoes).where(eq(chatAcoes.id, p.proposta.id));

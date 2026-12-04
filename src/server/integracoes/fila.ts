@@ -2,8 +2,8 @@ import "server-only";
 import { after } from "next/server";
 import { and, asc, eq, inArray, lt, lte, sql } from "drizzle-orm";
 import {
+  ehIntegracaoFila,
   ENVIANDO_PRESO_MIN,
-  ESPERA_AGUARDANDO_MIN,
   INTEGRACOES_FILA,
   LOTE_FILA,
   MAX_TENTATIVAS,
@@ -11,20 +11,19 @@ import {
   repete,
   type ClasseErro,
   type IntegracaoFila,
-  type MotivoEspera,
 } from "@/domain/integracoes";
 import { registrarAuditoria } from "@/server/auditoria";
 import { db, type Transacao } from "@/server/db/client";
 import { integracaoEnvios, type ErroEnvio } from "@/server/db/schema";
 import { estadoIntegracao } from "./config";
-import { ErroIntegracao, EsperaIntegracao, type Buscar } from "./http";
+import { ErroIntegracao, type Buscar } from "./http";
 import { processarDrive } from "./drive";
-import { processarTrello } from "./trello";
 
 // Fila de envios às integrações (outbox). `enfileirar` roda na transação do evento; `processarFila` toma os envios
 // numa transação curta (FOR UPDATE SKIP LOCKED → `enviando`), faz a chamada externa FORA de qualquer transação e
 // grava o resultado em outra transação curta. As mudanças de situação feitas pela fila são auditadas como ação do
-// sistema (usuario_id nulo).
+// sistema (usuario_id nulo). Linhas antigas do Trello (removido em 04/12/2026) ficam no banco e nunca são tomadas
+// nem reenviadas: a fila só olha `INTEGRACOES_FILA`.
 
 const t = integracaoEnvios;
 
@@ -47,7 +46,7 @@ export type DepsProcessador = {
   buscar: Buscar;
   agora: Date;
   /**
-   * Grava um resultado parcial já (ex.: o id do cartão criado antes do checklist), mantido se a tentativa falhar.
+   * Grava um resultado parcial já (ex.: o id da pasta criada antes das subpastas), mantido se a tentativa falhar.
    * Substitui o `resultado` inteiro. Lança se o envio já não é desta execução (foi solto e tomado por outra): o
    * processador para ali, sem mais chamadas externas.
    */
@@ -61,7 +60,7 @@ export type DepsProcessador = {
 export type Processador = (envio: EnvioTomado, deps: DepsProcessador) => Promise<unknown>;
 
 // Integração sem processador não é tomada da fila.
-const PROCESSADORES: Partial<Record<IntegracaoFila, Processador>> = { trello: processarTrello, drive: processarDrive };
+const PROCESSADORES: Partial<Record<IntegracaoFila, Processador>> = { drive: processarDrive };
 
 const substitutos = new Map<IntegracaoFila, Processador | null>();
 
@@ -151,7 +150,7 @@ async function soltarPresos(agora: Date): Promise<void> {
         ultimoErro: sql`case when ${t.tentativas} >= ${MAX_TENTATIVAS} then ${JSON.stringify(ERRO_PRESO)}::jsonb else ${t.ultimoErro} end`,
         proximaEm: agora,
       })
-      .where(and(eq(t.situacao, "enviando"), lt(t.tomadoEm, limite)))
+      .where(and(eq(t.situacao, "enviando"), lt(t.tomadoEm, limite), inArray(t.integracao, [...INTEGRACOES_FILA])))
       .returning();
     for (const l of soltos) {
       await registrarAuditoria(tx, {
@@ -182,9 +181,13 @@ async function tomar(integracoes: IntegracaoFila[], agora: Date, limite: number)
       .where(inArray(t.id, alvo.map((a) => a.id)))
       .returning();
   });
-  return linhas
-    .sort((a, b) => a.proximaEm.getTime() - b.proximaEm.getTime() || a.criadoEm.getTime() - b.criadoEm.getTime())
-    .map((l) => ({
+  const tomados: EnvioTomado[] = [];
+  for (const l of linhas.sort(
+    (a, b) => a.proximaEm.getTime() - b.proximaEm.getTime() || a.criadoEm.getTime() - b.criadoEm.getTime(),
+  )) {
+    // O `where` acima só toma integrações de `INTEGRACOES_FILA`; a conferência aqui só estreita o tipo.
+    if (!ehIntegracaoFila(l.integracao)) continue;
+    tomados.push({
       id: l.id,
       integracao: l.integracao,
       tipo: l.tipo,
@@ -194,7 +197,9 @@ async function tomar(integracoes: IntegracaoFila[], agora: Date, limite: number)
       tentativas: l.tentativas,
       resultado: l.resultado,
       tomadoEm: l.tomadoEm!,
-    }));
+    });
+  }
+  return tomados;
 }
 
 /** O envio ainda é desta execução: `enviando` com a marca desta tomada. */
@@ -253,33 +258,6 @@ async function gravarFalha(envio: EnvioTomado, erro: ErroServico, agora: Date): 
 }
 
 /**
- * O envio depende de outro que ainda não saiu: volta a `pendente` daqui a `ESPERA_AGUARDANDO_MIN` sem gastar a
- * tentativa (a tomada a tinha contado) e com o motivo em `ultimo_erro`. Devolve se gravou.
- */
-async function gravarEspera(envio: EnvioTomado, motivo: MotivoEspera, agora: Date): Promise<boolean> {
-  const proxima = new Date(agora.getTime() + ESPERA_AGUARDANDO_MIN * 60_000);
-  const espera: ErroEnvio = { classe: "aguardando", status: null, motivo };
-  return db.transaction(async (tx) => {
-    const [l] = await tx
-      .update(t)
-      .set({ situacao: "pendente", proximaEm: proxima, ultimoErro: espera, tentativas: sql`greatest(${t.tentativas} - 1, 0)` })
-      .where(aindaMeu(envio))
-      .returning();
-    if (!l) return false;
-    await registrarAuditoria(tx, {
-      usuarioId: null,
-      tabela: "integracao_envios",
-      registroId: l.id,
-      acao: "alterar",
-      // A tomada contou esta tentativa e a espera a devolveu: o registro mostra as que o envio tinha antes dela.
-      antes: { situacao: "enviando", tentativas: l.tentativas },
-      depois: { ...situacaoAuditada(l), proximaEm: proxima },
-    });
-    return true;
-  });
-}
-
-/**
  * Manda o que está na fila: solta os `enviando` presos e, até `limite` vezes, toma o pendente vencido mais antigo das
  * integrações configuradas e com processador e o chama fora de transação. `enviado_em` e a próxima tentativa contam
  * da hora em que a chamada terminou.
@@ -323,18 +301,14 @@ export async function processarFila(
     // gravado pelo processador evita criar de novo.
     let resultado: unknown;
     let erro: ErroServico | null = null;
-    let espera: MotivoEspera | null = null;
     try {
       if (!processador) throw new ErroIntegracao("servidor", null);
       resultado = await processador(envio, deps);
     } catch (e) {
-      if (e instanceof EsperaIntegracao) espera = e.motivo;
-      else erro = erroDe(e);
+      erro = erroDe(e);
     }
     try {
-      // Espera não é envio nem falha: não conta em nenhum dos dois.
-      if (espera) await gravarEspera(envio, espera, relogio());
-      else if (erro) {
+      if (erro) {
         logarFalha(envio.integracao, erro);
         if (await gravarFalha(envio, erro, relogio())) falhas++;
       } else if (await gravarSucesso(envio, resultado, relogio())) {
@@ -376,12 +350,12 @@ export async function reenviar(envioId: string, usuarioId: string | null = null)
   return db.transaction((tx) => reenviarNaTransacao(tx, envioId, usuarioId));
 }
 
-/** `reenviar` dentro da transação de quem chama (ex.: "Enviar para o Trello" retomando o checklist do roteiro). */
+/** `reenviar` dentro da transação de quem chama. Só integrações de `INTEGRACOES_FILA` (envio antigo do Trello: não). */
 export async function reenviarNaTransacao(tx: Transacao, envioId: string, usuarioId: string | null): Promise<boolean> {
   const [antes] = await tx
     .select()
     .from(t)
-    .where(and(eq(t.id, envioId), inArray(t.situacao, ["falhou", "pendente"])))
+    .where(and(eq(t.id, envioId), inArray(t.situacao, ["falhou", "pendente"]), inArray(t.integracao, [...INTEGRACOES_FILA])))
     .for("update");
   if (!antes) return false;
   const [l] = await tx

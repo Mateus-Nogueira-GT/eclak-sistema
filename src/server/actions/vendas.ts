@@ -39,7 +39,7 @@ import {
 } from "@/server/db/schema";
 import { auditarAlteracao, Desfazer, ehFalha, falha, naViagemVendidaNa, validarFornecedorCartaoNa, type Falha, type Feito, type Ok } from "@/server/financeiro/baixas-viagem";
 import { lancarVendaNa } from "@/server/financeiro/venda";
-import { agendarEnvios, enfileirarCartaoDaViagem, enfileirarPastaDaViagem } from "@/server/integracoes/eventos";
+import { agendarEnvios, enfileirarPastaDaViagem } from "@/server/integracoes/eventos";
 import { criarTarefasAutomaticas } from "@/server/operacao/tarefas-automaticas";
 import { regrasDaVersao, regrasVigentes } from "@/server/queries/regras";
 import { travarViagem } from "@/server/trava-viagem";
@@ -198,11 +198,9 @@ export async function fecharVenda(viagemId: string, dados: FechamentoEntrada): P
         // As 5 tarefas da venda nascem na mesma transação (viagem travada); "venda" = o dia de `vendidaEm` em Cuiabá.
         const daVenda = tarefasDaVenda(hojeEmCuiaba(agora), v.inicio);
         await criarTarefasAutomaticas(tx, usuario.id, v, daVenda, "venda");
-        // Cartão no Trello (se ligado): entra na fila nesta transação; a chamada vai depois do commit.
-        const cartao = await enfileirarCartaoDaViagem(tx, viagemId, daVenda.map((x) => x.item));
-        // Pastas no Drive (se ligado), idem.
+        // Pastas no Drive (se ligado): entram na fila nesta transação; a chamada vai depois do commit.
         const pasta = await enfileirarPastaDaViagem(tx, viagemId);
-        enfileirou = cartao !== null || pasta !== null;
+        enfileirou = pasta !== null;
         return { id: venda.id };
       });
     } catch (x) {
