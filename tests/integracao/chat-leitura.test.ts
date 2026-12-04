@@ -14,7 +14,6 @@ import { definirBuscarDoChatParaTestes, ferramentasDoChat } from "@/server/ia/fe
 import { executarLeituraDrive } from "@/server/ia/ferramentas-drive";
 import { esquecerTokensGoogle, GOOGLE_TOKEN_URL } from "@/server/integracoes/google";
 import { definirProvedorIAParaTestes, type PedidoIA, type ProvedorIA, type RespostaIA } from "@/server/integracoes/ia";
-import { esquecerQuadrosTrello } from "@/server/integracoes/trello";
 import { comSessao, limparBanco } from "../helpers/db";
 import { vendida, type Fixture } from "../helpers/venda";
 
@@ -47,11 +46,6 @@ function pdfMinimo(texto: string): Uint8Array {
   return new TextEncoder().encode(out);
 }
 
-function ligarTrello() {
-  vi.stubEnv("TRELLO_API_KEY", "chave");
-  vi.stubEnv("TRELLO_TOKEN", "token");
-  vi.stubEnv("TRELLO_LISTA_ID", "lista-op");
-}
 function ligarDrive() {
   vi.stubEnv("GOOGLE_SA_EMAIL", "sa@eclak.test");
   vi.stubEnv("GOOGLE_SA_CHAVE", privateKey);
@@ -88,12 +82,8 @@ let codigo: string;
 
 beforeEach(async () => {
   await limparBanco();
-  esquecerQuadrosTrello();
   esquecerTokensGoogle();
   vi.stubEnv("OPENROUTER_API_KEY", "");
-  vi.stubEnv("TRELLO_API_KEY", "");
-  vi.stubEnv("TRELLO_TOKEN", "");
-  vi.stubEnv("TRELLO_LISTA_ID", "");
   vi.stubEnv("GOOGLE_SA_EMAIL", "");
   vi.stubEnv("GOOGLE_SA_CHAVE", "");
   vi.stubEnv("GOOGLE_DRIVE_PASTA_RAIZ_ID", "");
@@ -112,169 +102,40 @@ beforeEach(async () => {
 afterEach(() => {
   definirProvedorIAParaTestes(null);
   definirBuscarDoChatParaTestes(null);
-  esquecerQuadrosTrello();
   esquecerTokensGoogle();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
 describe("R-A1: ferramentas disponíveis conforme integrações", () => {
-  it("sem Trello e Drive, só as 4 ferramentas base; ligando Trello/Drive, entram as de leitura", () => {
+  it("sem Drive, só as 4 ferramentas base; ligando o Drive, entram as dele; nenhuma do Trello (removido em 04/12/2026)", () => {
     expect(ferramentasDoChat().map((t) => t.name)).toEqual([
       "buscar_viagens",
       "resumo_da_viagem",
       "minhas_tarefas",
       "dailies_da_semana",
     ]);
-    ligarTrello();
-    expect(ferramentasDoChat().map((t) => t.name)).toContain("trello_listas");
-    expect(ferramentasDoChat().map((t) => t.name)).toContain("trello_buscar_cartoes");
-    expect(ferramentasDoChat().map((t) => t.name)).toContain("trello_cartao");
-    expect(ferramentasDoChat().map((t) => t.name)).not.toContain("drive_listar");
+    // Variáveis antigas do Trello no ambiente não ligam nada.
+    vi.stubEnv("TRELLO_API_KEY", "chave");
+    vi.stubEnv("TRELLO_TOKEN", "token");
+    vi.stubEnv("TRELLO_LISTA_ID", "lista-op");
+    expect(ferramentasDoChat().map((t) => t.name)).toHaveLength(4);
     ligarDrive();
     expect(ferramentasDoChat().map((t) => t.name)).toContain("drive_listar");
     expect(ferramentasDoChat().map((t) => t.name)).toContain("drive_buscar");
     expect(ferramentasDoChat().map((t) => t.name)).toContain("drive_ler_arquivo");
-  });
-});
-
-describe("ferramentas de leitura do Trello", () => {
-  const ID_11_DIGITOS = "5f1a11122233344455566677";
-
-  beforeEach(async () => {
-    ligarTrello();
-    await db.insert(integracaoEnvios).values({
-      integracao: "trello",
-      tipo: "cartao_viagem",
-      viagemId: f.viagemId,
-      chave: `venda:${f.viagemId}`,
-      payload: {},
-      situacao: "enviado",
-      enviadoEm: new Date(),
-      resultado: { cartaoId: ID_11_DIGITOS, url: `https://trello.com/c/${ID_11_DIGITOS}` },
-    });
+    expect(ferramentasDoChat().some((t) => t.name.startsWith("trello_"))).toBe(false);
   });
 
-  function trelloBuscar(opcoes: { status?: number } = {}): typeof fetch {    return (async (url: string | URL | Request) => {
-      if (opcoes.status) return new Response("err", { status: opcoes.status });
-      const u = new URL(String(url));
-      if (u.pathname === "/1/lists/lista-op") return Response.json({ id: "lista-op", idBoard: "b1", name: "Operações" });
-      if (u.pathname === "/1/boards/b1/lists") {
-        return Response.json([
-          { id: "lista-op", name: "Operações" },
-          { id: "lista-em", name: "Emissão" },
-        ]);
-      }
-      if (u.pathname === "/1/boards/b1/cards/open") {
-        const cards = [
-          {
-            id: ID_11_DIGITOS,
-            name: `${codigo} · Emissão Itália`,
-            idList: "lista-em",
-            due: "2027-08-14T16:00:00.000Z",
-            dueComplete: false,
-            shortUrl: `https://trello.com/c/${ID_11_DIGITOS}`,
-          },
-          ...Array.from({ length: 34 }, (_, i) => ({
-            id: `card-${i}`,
-            name: `Cartão ${i}`,
-            idList: "lista-op",
-            due: null,
-            dueComplete: false,
-            shortUrl: `https://trello.com/c/card-${i}`,
-          })),
-        ];
-        return Response.json(cards);
-      }
-      if (u.pathname === `/1/cards/${ID_11_DIGITOS}`) {
-        return Response.json({
-          id: ID_11_DIGITOS,
-          idBoard: "b1",
-          name: `${codigo} · SOUZA`,
-          desc: `Viagem no sistema: https://sistema.eclak.test/viagens/${f.viagemId}\nHotel Roma confirmado.`,
-          idList: "lista-em",
-          due: null,
-          dueComplete: false,
-          shortUrl: `https://trello.com/c/${ID_11_DIGITOS}`,
-          checklists: [{ id: "chk1", name: "Tarefas", checkItems: [{ id: "i1", name: "Emitir voucher", state: "incomplete" }] }],
-          actions: [
-            {
-              type: "commentCard",
-              date: "2026-11-25T10:00:00.000Z",
-              memberCreator: { fullName: "Maria" },
-              data: { text: "CPF 529.982.247-25 e nascimento 15/06/1982 conferidos." },
-            },
-          ],
-        });
-      }
-      if (u.pathname === "/1/cards/outro-quadro") {
-        return Response.json({ id: "outro-quadro", idBoard: "b-outro", name: "Segredo", idList: "x", desc: "" });
-      }
-      return new Response(null, { status: 404 });
-    }) as typeof fetch;
-  }
-
-  it("trello_buscar_cartoes limita em 30 com total 35, busca sem acento, marca viagem e preserva id com 11 dígitos", async () => {
-    definirBuscarDoChatParaTestes(trelloBuscar());
+  it("ferramenta do Trello pedida pelo modelo vira erro de ferramenta inexistente e a conversa segue", async () => {
     const pedidos = provedorFalso([
-      {
-        parada: "tool_use",
-        conteudo: [
-          usoDe("t1", "trello_buscar_cartoes", { busca: "", lista: "" }),
-          usoDe("t2", "trello_buscar_cartoes", { busca: "emissao", lista: "" }),
-        ],
-      },
-      { parada: "end_turn", texto: "Encontrei.", conteudo: [textoDe("Encontrei.")] },
+      { parada: "tool_use", conteudo: [usoDe("t1", "trello_listas", {}), usoDe("t2", "trello_comentar", { cartao: "c1", texto: "oi" })] },
+      { parada: "end_turn", texto: "Não tenho o Trello.", conteudo: [textoDe("Não tenho o Trello.")] },
     ]);
-    const r = await comSessao(f.u.id, () => conversar([{ de: "eu", texto: "Cartões" }]));
-    expect(r).toMatchObject({ ok: true, texto: "Encontrei." });
-
-    const r1 = JSON.parse(resultado(pedidos[1], 0).content);
-    expect(r1.total).toBe(35);
-    expect(r1.cartoes).toHaveLength(30);
-    expect(r1.cartoes[0]).toMatchObject({ id: ID_11_DIGITOS, viagem: codigo, lista: "Emissão" });
-
-    const r2 = JSON.parse(resultado(pedidos[1], 1).content);
-    expect(r2.total).toBe(1);
-    expect(r2.cartoes[0].id).toBe(ID_11_DIGITOS);
-  });
-
-  it("trello_cartao por código e por id: remove /viagens/<uuid>, mascara CPF e nascimento, recusa outro quadro", async () => {
-    definirBuscarDoChatParaTestes(trelloBuscar());
-    const pedidos = provedorFalso([
-      {
-        parada: "tool_use",
-        conteudo: [
-          usoDe("t1", "trello_cartao", { cartao: codigo }),
-          usoDe("t2", "trello_cartao", { cartao: "outro-quadro" }),
-        ],
-      },
-      { parada: "end_turn", texto: "Ok.", conteudo: [textoDe("Ok.")] },
-    ]);
-    await comSessao(f.u.id, () => conversar([{ de: "eu", texto: "Ver cartão" }]));
-
-    const okRes = resultado(pedidos[1], 0);
-    expect(okRes.is_error).toBeFalsy();
-    const dados = JSON.parse(okRes.content);
-    expect(dados.descricao).toContain("Hotel Roma confirmado.");
-    expect(dados.descricao).not.toContain(f.viagemId);
-    expect(dados.descricao).not.toContain("/viagens/");
-    expect(dados.comentarios[0].texto).toBe("CPF [CPF] e nascimento [NASCIMENTO] conferidos.");
-
-    const foraRes = resultado(pedidos[1], 1);
-    expect(foraRes.is_error).toBe(true);
-    expect(foraRes.content).toContain("Cartão não encontrado");
-  });
-
-  it("serviço fora do ar (503) vira tool_result com ERRO_DO_SERVICO.trello.servidor e conversa segue", async () => {
-    definirBuscarDoChatParaTestes(trelloBuscar({ status: 503 }));
-    const pedidos = provedorFalso([
-      { parada: "tool_use", conteudo: [usoDe("t1", "trello_listas", {})] },
-      { parada: "end_turn", texto: "Trello fora do ar.", conteudo: [textoDe("Trello fora do ar.")] },
-    ]);
-    const r = await comSessao(f.u.id, () => conversar([{ de: "eu", texto: "Listas" }]));
-    expect(r).toMatchObject({ ok: true, texto: "Trello fora do ar." });
-    expect(resultado(pedidos[1], 0)).toMatchObject({ is_error: true, content: ERRO_DO_SERVICO.trello.servidor });
+    const r = await comSessao(f.u.id, () => conversar([{ de: "eu", texto: "Listas do Trello" }]));
+    expect(r).toMatchObject({ ok: true, texto: "Não tenho o Trello." });
+    expect(resultado(pedidos[1], 0)).toMatchObject({ is_error: true, content: "Ferramenta trello_listas não existe." });
+    expect(resultado(pedidos[1], 1)).toMatchObject({ is_error: true, content: "Ferramenta trello_comentar não existe." });
   });
 });
 
@@ -426,6 +287,20 @@ describe("ferramentas de leitura do Drive", () => {
       return new Response(null, { status: 404 });
     }) as typeof fetch;
   }
+
+  it("serviço fora do ar (503) vira tool_result com ERRO_DO_SERVICO.drive.servidor e conversa segue", async () => {
+    definirBuscarDoChatParaTestes((async (url: string | URL | Request) => {
+      if (String(url) === GOOGLE_TOKEN_URL) return Response.json({ access_token: "tok", expires_in: 3600 });
+      return new Response(null, { status: 503 });
+    }) as typeof fetch);
+    const pedidos = provedorFalso([
+      { parada: "tool_use", conteudo: [usoDe("d1", "drive_listar", { pasta: "" })] },
+      { parada: "end_turn", texto: "Drive fora do ar.", conteudo: [textoDe("Drive fora do ar.")] },
+    ]);
+    const r = await comSessao(f.u.id, () => conversar([{ de: "eu", texto: "Listar" }]));
+    expect(r).toMatchObject({ ok: true, texto: "Drive fora do ar." });
+    expect(resultado(pedidos[1], 0)).toMatchObject({ is_error: true, content: ERRO_DO_SERVICO.drive.servidor });
+  });
 
   it("drive_listar lista raiz e viagem e recusa pasta fora da raiz", async () => {
     definirBuscarDoChatParaTestes(driveBuscar());

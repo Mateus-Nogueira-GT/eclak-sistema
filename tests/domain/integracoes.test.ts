@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ehIntegracaoFila,
   ESPERAS_MIN,
   INTEGRACOES,
   INTEGRACOES_FILA,
@@ -11,7 +12,7 @@ import {
   linkHttps,
   rotuloDoErro,
 } from "@/domain/integracoes";
-import { VARIAVEIS, configDrive, configIA, configTrello, estadoIntegracao } from "@/server/integracoes/config";
+import { VARIAVEIS, configDrive, configIA, estadoIntegracao } from "@/server/integracoes/config";
 import { ErroIntegracao, chamar, type Buscar } from "@/server/integracoes/http";
 
 const MIN = 60_000;
@@ -19,8 +20,8 @@ const t = new Date("2027-01-10T12:00:00.000Z");
 
 describe("constantes", () => {
   it("valores exatos", () => {
-    expect(INTEGRACOES).toEqual(["trello", "drive", "ia", "hotelaria", "agendador"]);
-    expect(INTEGRACOES_FILA).toEqual(["trello", "drive"]);
+    expect(INTEGRACOES).toEqual(["drive", "ia", "hotelaria", "agendador"]);
+    expect(INTEGRACOES_FILA).toEqual(["drive"]);
     expect(SITUACOES_ENVIO).toEqual(["pendente", "enviando", "enviado", "falhou"]);
     expect(MAX_TENTATIVAS).toBe(6);
     expect(ESPERAS_MIN).toEqual([1, 5, 15, 60, 180]);
@@ -67,21 +68,32 @@ describe("classificarStatus e repete", () => {
   });
 });
 
+describe("Trello removido (04/12/2026)", () => {
+  it("não é integração nem integração da fila; linha antiga `trello` no banco é ignorada", () => {
+    expect((INTEGRACOES as readonly string[]).includes("trello")).toBe(false);
+    expect(ehIntegracaoFila("trello")).toBe(false);
+    expect(ehIntegracaoFila("drive")).toBe(true);
+    expect(ehIntegracaoFila(null)).toBe(false);
+    expect(Object.hasOwn(VARIAVEIS, "trello")).toBe(false);
+    expect(Object.values(VARIAVEIS).flat().some((n) => n.startsWith("TRELLO_"))).toBe(false);
+  });
+});
+
 describe("estadoIntegracao", () => {
-  const trello = { TRELLO_API_KEY: "k", TRELLO_TOKEN: "t", TRELLO_LISTA_ID: "l" };
-  it("trello sem nada: faltam as três, na ordem", () => {
-    expect(estadoIntegracao("trello", {})).toEqual({
+  const drive = { GOOGLE_SA_EMAIL: "e", GOOGLE_SA_CHAVE: "c", GOOGLE_DRIVE_PASTA_RAIZ_ID: "r" };
+  it("drive sem nada: faltam as três, na ordem", () => {
+    expect(estadoIntegracao("drive", {})).toEqual({
       configurada: false,
-      faltam: ["TRELLO_API_KEY", "TRELLO_TOKEN", "TRELLO_LISTA_ID"],
+      faltam: ["GOOGLE_SA_EMAIL", "GOOGLE_SA_CHAVE", "GOOGLE_DRIVE_PASTA_RAIZ_ID"],
     });
   });
-  it("trello com as três: configurada", () => {
-    expect(estadoIntegracao("trello", trello)).toEqual({ configurada: true, faltam: [] });
+  it("drive com as três: configurada", () => {
+    expect(estadoIntegracao("drive", drive)).toEqual({ configurada: true, faltam: [] });
   });
   it("variável só com espaços conta como faltando", () => {
-    expect(estadoIntegracao("trello", { ...trello, TRELLO_TOKEN: "   " })).toEqual({
+    expect(estadoIntegracao("drive", { ...drive, GOOGLE_SA_CHAVE: "   " })).toEqual({
       configurada: false,
-      faltam: ["TRELLO_TOKEN"],
+      faltam: ["GOOGLE_SA_CHAVE"],
     });
   });
   it("hotelaria: sempre desligada, sem variável", () => {
@@ -95,30 +107,22 @@ describe("estadoIntegracao", () => {
     expect(estadoIntegracao("agendador", {}).faltam).toEqual(["CRON_SECRET"]);
   });
   it("faltam só tem nomes, nunca valores", () => {
-    const r = estadoIntegracao("trello", { TRELLO_API_KEY: "segredo-123" });
+    const r = estadoIntegracao("drive", { GOOGLE_SA_EMAIL: "segredo-123" });
     expect(JSON.stringify(r)).not.toContain("segredo-123");
   });
   it("lê o ambiente na chamada (process.env por padrão)", () => {
-    const antes = process.env.TRELLO_API_KEY;
-    process.env.TRELLO_API_KEY = "agora";
+    const antes = process.env.GOOGLE_SA_EMAIL;
+    process.env.GOOGLE_SA_EMAIL = "agora";
     try {
-      expect(estadoIntegracao("trello").faltam).not.toContain("TRELLO_API_KEY");
+      expect(estadoIntegracao("drive").faltam).not.toContain("GOOGLE_SA_EMAIL");
     } finally {
-      if (antes === undefined) delete process.env.TRELLO_API_KEY;
-      else process.env.TRELLO_API_KEY = antes;
+      if (antes === undefined) delete process.env.GOOGLE_SA_EMAIL;
+      else process.env.GOOGLE_SA_EMAIL = antes;
     }
   });
 });
 
 describe("leitores de configuração", () => {
-  it("trello: null quando desligada, valores aparados quando ligada", () => {
-    expect(configTrello({})).toBeNull();
-    expect(configTrello({ TRELLO_API_KEY: " k ", TRELLO_TOKEN: "t", TRELLO_LISTA_ID: "l" })).toEqual({
-      apiKey: "k",
-      token: "t",
-      listaId: "l",
-    });
-  });
   it("drive: troca \\n literal por quebra de linha na chave", () => {
     expect(configDrive({ GOOGLE_SA_EMAIL: "e" })).toBeNull();
     const c = configDrive({
@@ -230,8 +234,9 @@ describe("ErroIntegracao", () => {
 });
 
 describe("rotuloDoErro", () => {
-  it("o motivo de espera vem antes da classe", () => {
-    expect(rotuloDoErro({ classe: "aguardando", status: null, motivo: "aguardando_cartao" })).toBe("Aguardando o cartão da venda");
+  it("a espera `aguardando` do antigo envio ao Trello (linha antiga no banco) cai em Erro no serviço", () => {
+    const antigo = { classe: "aguardando", status: null, motivo: "aguardando_cartao" };
+    expect(rotuloDoErro(antigo)).toBe("Erro no serviço");
   });
   it("cada classe tem rótulo em pt-BR", () => {
     expect(rotuloDoErro({ classe: "rede", status: null })).toBe("Sem conexão");
@@ -243,14 +248,15 @@ describe("rotuloDoErro", () => {
   it("sem erro, ou com forma desconhecida, não inventa rótulo", () => {
     expect(rotuloDoErro(null)).toBeNull();
     expect(rotuloDoErro({ classe: "outra", status: null })).toBe("Erro no serviço");
-    expect(rotuloDoErro({ classe: "toString", status: null, motivo: "constructor" })).toBe("Erro no serviço");
+    const comChavesDoPrototipo = { classe: "toString", status: null, motivo: "constructor" };
+    expect(rotuloDoErro(comChavesDoPrototipo)).toBe("Erro no serviço");
   });
 });
 
 describe("linkHttps", () => {
   it("só https passa", () => {
-    expect(linkHttps("https://trello.com/c/x")).toBe("https://trello.com/c/x");
-    expect(linkHttps("http://trello.com/c/x")).toBeNull();
+    expect(linkHttps("https://drive.google.com/drive/folders/x")).toBe("https://drive.google.com/drive/folders/x");
+    expect(linkHttps("http://drive.google.com/drive/folders/x")).toBeNull();
     expect(linkHttps("javascript:alert(1)")).toBeNull();
     expect(linkHttps("não é url")).toBeNull();
     expect(linkHttps(42)).toBeNull();

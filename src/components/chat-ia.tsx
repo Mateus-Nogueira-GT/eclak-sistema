@@ -9,7 +9,6 @@ import {
   notaDeDecisao,
   partesComLink,
   rodapeDoChat,
-  rotuloLinkAcao,
   saudacaoDoChat,
 } from "@/domain/chat";
 import type { Proposta } from "@/domain/chat-acoes";
@@ -20,7 +19,7 @@ import { cx } from "./ui";
 
 // Painel lateral do chat (spec §8). A conversa fica só na memória da página (R-C5): some ao recarregar.
 // Toda ação proposta pelo modelo mostra um cartão de confirmação explícito; nada executa sem "Confirmar e executar".
-// Links de trello.com, drive.google.com e docs.google.com viram links clicáveis; o restante fica como texto.
+// Links de drive.google.com e docs.google.com viram links clicáveis; o restante fica como texto.
 
 type AnexoChat = { id: string; nome: string; tamanho: number };
 
@@ -154,7 +153,7 @@ function CartaoProposta({
               rel="noopener noreferrer"
               className="mt-1 inline-block text-[12.5px] font-semibold text-verde hover:underline"
             >
-              {rotuloLinkAcao(faseAtual.link)}
+              Abrir no Drive
             </a>
           )}
         </div>
@@ -183,13 +182,11 @@ export function ChatIA({
   aberto,
   onFechar,
   perfilNome,
-  trelloLigado = false,
   driveLigado = false,
 }: {
   aberto: boolean;
   onFechar: () => void;
   perfilNome: string;
-  trelloLigado?: boolean;
   driveLigado?: boolean;
 }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -203,8 +200,8 @@ export function ChatIA({
   const campoRef = useRef<HTMLTextAreaElement>(null);
   const arquivoRef = useRef<HTMLInputElement>(null);
 
-  const saudacao = saudacaoDoChat({ trello: trelloLigado, drive: driveLigado });
-  const rodape = rodapeDoChat({ trello: trelloLigado, drive: driveLigado });
+  const saudacao = saudacaoDoChat({ drive: driveLigado });
+  const rodape = rodapeDoChat({ drive: driveLigado });
 
   useEffect(() => {
     fimRef.current?.scrollIntoView({ block: "end" });
@@ -335,7 +332,7 @@ export function ChatIA({
 
   const visiveis = [{ de: "ia" as const, texto: saudacao }, ...msgs.filter((m) => !m.oculto)];
   const placeholder =
-    trelloLigado || driveLigado
+    driveLigado
       ? "Pergunte ou peça uma ação"
       : "Pergunte sobre viagens, tarefas ou dailies";
 

@@ -45,11 +45,6 @@ function desligarDrive() {
   vi.stubEnv("GOOGLE_SA_CHAVE", "");
   vi.stubEnv("GOOGLE_DRIVE_PASTA_RAIZ_ID", "");
 }
-function desligarTrello() {
-  vi.stubEnv("TRELLO_API_KEY", "");
-  vi.stubEnv("TRELLO_TOKEN", "");
-  vi.stubEnv("TRELLO_LISTA_ID", "");
-}
 
 type Chamada = {
   metodo: string;
@@ -127,7 +122,6 @@ beforeEach(async () => {
   await limparBanco();
   esquecerTokensGoogle();
   vi.mocked(processarDepois).mockReset();
-  desligarTrello();
   ligarDrive();
 });
 afterEach(() => {
@@ -367,12 +361,12 @@ describe("fechar venda", () => {
     expect(processarDepois).toHaveBeenCalledTimes(1);
   });
 
-  it("Drive e Trello ligados: os dois envios na mesma transação, um agendamento", async () => {
+  it("variáveis antigas do Trello (removido em 04/12/2026) no ambiente: só o envio da pasta, um agendamento", async () => {
     vi.stubEnv("TRELLO_API_KEY", "k");
     vi.stubEnv("TRELLO_TOKEN", "t");
     vi.stubEnv("TRELLO_LISTA_ID", "l");
     const f = await vendida();
-    expect((await envios()).map((e) => e.chave).sort()).toEqual([`pasta:${f.viagemId}`, `venda:${f.viagemId}`]);
+    expect((await envios()).map((e) => e.chave)).toEqual([`pasta:${f.viagemId}`]);
     expect(processarDepois).toHaveBeenCalledTimes(1);
   });
 

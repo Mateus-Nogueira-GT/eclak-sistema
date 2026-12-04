@@ -18,9 +18,6 @@ import { vendida, type Fixture } from "../helpers/venda";
 beforeEach(() => {
   vi.stubEnv("OPENROUTER_API_KEY", "");
   vi.stubEnv("IA_MODELO", "");
-  vi.stubEnv("TRELLO_API_KEY", "");
-  vi.stubEnv("TRELLO_TOKEN", "");
-  vi.stubEnv("TRELLO_LISTA_ID", "");
   vi.stubEnv("GOOGLE_SA_EMAIL", "");
   vi.stubEnv("GOOGLE_SA_CHAVE", "");
   vi.stubEnv("GOOGLE_DRIVE_PASTA_RAIZ_ID", "");

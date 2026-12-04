@@ -14,7 +14,6 @@ export default async function LayoutApp({ children }: { children: ReactNode }) {
       nome={u.nome}
       perfilNome={PERFIS[u.perfil].nome}
       iaLigada={estadoIntegracao("ia").configurada}
-      trelloLigado={estadoIntegracao("trello").configurada}
       driveLigado={estadoIntegracao("drive").configurada}
     >
       {children}

@@ -1,15 +1,21 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
-import { INTEGRACOES_FILA, SITUACOES_ENVIO, type ClasseErro, type MotivoEspera } from "@/domain/integracoes";
+import { SITUACOES_ENVIO, type ClasseErro } from "@/domain/integracoes";
 import { viagens } from "./viagens";
 
-export const integracaoFilaEnum = pgEnum("integracao_fila", INTEGRACOES_FILA);
+/**
+ * Valores do enum `integracao_fila` como estão no banco. `trello`: sem uso desde a remoção do Trello (04/12/2026);
+ * fica aqui para o schema bater com o banco (sem migração). O código usa `INTEGRACOES_FILA` (só `drive`).
+ */
+export const INTEGRACOES_FILA_NO_BANCO = ["trello", "drive"] as const;
+export const integracaoFilaEnum = pgEnum("integracao_fila", INTEGRACOES_FILA_NO_BANCO);
 export const situacaoEnvioEnum = pgEnum("situacao_envio", SITUACOES_ENVIO);
 
-/** Último erro do envio; `aguardando` não é erro do serviço (ver `MOTIVOS_ESPERA`) e não gasta tentativa. */
-export type ErroEnvio =
-  | { classe: ClasseErro; status: number | null }
-  | { classe: "aguardando"; status: null; motivo: MotivoEspera };
+/**
+ * Último erro do envio: só classe e status HTTP. Linhas antigas do Trello podem ter `{ classe: "aguardando", motivo }`
+ * (sem uso desde a remoção do Trello, 04/12/2026); `rotuloDoErro` tolera qualquer forma.
+ */
+export type ErroEnvio = { classe: ClasseErro; status: number | null };
 
 // Fila de envios às integrações (outbox): gravada na transação do evento, enviada fora dela (after() e cron).
 // `chave` é a idempotência por integração; `payload` e `resultado` sem dado sensível; `ultimo_erro` só classe e

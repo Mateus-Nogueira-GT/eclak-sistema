@@ -1,4 +1,4 @@
-// Proteção de dados antes de mandar texto à IA ou ao Trello (puro). Documentos, telefones e datas de nascimento
+// Proteção de dados antes de mandar texto à IA ou ao Drive (puro). Documentos, telefones e datas de nascimento
 // conhecidas viram marcadores; datas de viagem, horários, valores e códigos ECL ficam. A ordem importa: CNPJ antes de
 // CPF (14 dígitos contêm 11), CPF antes de telefone (11 dígitos sem separador ficam [CPF], o lado seguro) e os padrões
 // antes dos valores conhecidos.

@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import type { Proposta } from "@/domain/chat-acoes";
+import { ehTipoAcaoChat, type Proposta } from "@/domain/chat-acoes";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { formatarPercentual, formatarReais } from "@/domain/dinheiro";
 import { protegerTexto } from "@/domain/ia-privacidade";
@@ -10,19 +10,18 @@ import { ROTULO_CATEGORIA, ROTULO_SITUACAO_TAREFA } from "@/domain/tarefas";
 import { somarDias } from "@/domain/venda";
 import { ROTULOS_STATUS_ORCAMENTO } from "@/domain/viagens";
 import { ErroAcesso, type UsuarioAtual } from "@/server/auth";
-import { configDrive, configTrello } from "@/server/integracoes/config";
+import { configDrive } from "@/server/integracoes/config";
 import type { Buscar } from "@/server/integracoes/http";
 import type { FerramentaIA } from "@/server/integracoes/ia";
 import { cabecalhoDaViagem, listarDailies, listarTarefas, tarefasDaViagem } from "@/server/queries/operacao";
 import { obterVendaOperacional, obterViagemVendida } from "@/server/queries/vendas";
 import { listarOrcamentos, obterPrecificacao, type OrcamentoLista } from "@/server/queries/viagens";
 import { ehLeituraDrive, executarLeituraDrive, FERRAMENTAS_ACAO_DRIVE, FERRAMENTAS_LEITURA_DRIVE } from "./ferramentas-drive";
-import { ehLeituraTrello, executarLeituraTrello, FERRAMENTAS_ACAO_TRELLO, FERRAMENTAS_LEITURA_TRELLO } from "./ferramentas-trello";
-import { ehTipoAcaoChat, MSG_PROPOSTA_REGISTRADA, proporAcao } from "./acoes";
+import { MSG_PROPOSTA_REGISTRADA, proporAcao } from "./acoes";
 
-// Ferramentas do chat: as 4 do sistema (sempre só de leitura, R-C6) + leitura do Trello (se configTrello) + leitura
-// do Drive (se configDrive), seguindo R-A1. Cada ferramenta do sistema chama as queries existentes (com `exigirPerfil`);
-// as do Trello e do Drive conferem o alcance (R-A2) e aplicam `protegerTexto` campo a campo (R-A3, R-A4).
+// Ferramentas do chat: as 4 do sistema (sempre só de leitura, R-C6) + as do Drive (se configDrive), seguindo R-A1.
+// Cada ferramenta do sistema chama as queries existentes (com `exigirPerfil`); as do Drive conferem o alcance (R-A2) e
+// aplicam `protegerTexto` campo a campo (R-A3, R-A4). As do Trello saíram em 04/12/2026 (decisão do cliente).
 
 const MAX_VIAGENS = 20;
 const MAX_TAREFAS = 30;
@@ -44,7 +43,7 @@ export type ResultadoExecucaoFerramenta = {
 
 let buscarSubstituto: Buscar | null = null;
 
-/** Só em testes: substitui o `fetch` usado pelas ferramentas do chat (Trello e Drive). */
+/** Só em testes: substitui o `fetch` usado pelas ferramentas do chat (Drive). */
 export function definirBuscarDoChatParaTestes(b: Buscar | null): void {
   if (process.env.NODE_ENV === "production") throw new Error("Só em testes");
   buscarSubstituto = b;
@@ -93,10 +92,9 @@ export const FERRAMENTAS_CHAT: FerramentaIA[] = [
   },
 ];
 
-/** Lista de ferramentas enviadas ao modelo na pergunta atual (R-A1: Trello e Drive só entram se configurados). */
+/** Lista de ferramentas enviadas ao modelo na pergunta atual (R-A1: as do Drive só entram se configurado). */
 export function ferramentasDoChat(): FerramentaIA[] {
   const lista: FerramentaIA[] = [...FERRAMENTAS_CHAT];
-  if (configTrello()) lista.push(...FERRAMENTAS_LEITURA_TRELLO, ...FERRAMENTAS_ACAO_TRELLO);
   if (configDrive()) lista.push(...FERRAMENTAS_LEITURA_DRIVE, ...FERRAMENTAS_ACAO_DRIVE);
   return lista;
 }
@@ -294,7 +292,6 @@ export async function executarFerramenta(
   entrada: unknown,
   ctx: ContextoFerramenta,
 ): Promise<ResultadoExecucaoFerramenta> {
-  if (ehLeituraTrello(nome)) return executarLeituraTrello(nome, entrada, ctx);
   if (ehLeituraDrive(nome)) return executarLeituraDrive(nome, entrada, ctx);
   if (ehTipoAcaoChat(nome)) {
     const r = await proporAcao(ctx, nome, entrada);

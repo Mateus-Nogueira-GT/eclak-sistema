@@ -1,7 +1,6 @@
 import "server-only";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { chavePasta } from "@/domain/drive";
-import { chaveVenda } from "@/domain/trello";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { exigirPerfil } from "@/server/auth";
 import { db } from "@/server/db/client";
@@ -9,7 +8,7 @@ import { clientes, integracaoEnvios, pessoas, viagens } from "@/server/db/schema
 import type { ClienteDrive, ItemDrive } from "@/server/integracoes/drive";
 import { viagemPorCodigo } from "@/server/queries/operacao";
 
-// Alcance do agente do chat (spec §4): resolve referências externas (Trello e Drive) contra viagens não excluídas
+// Alcance do agente do chat (spec §4): resolve referências externas (Drive) contra viagens não excluídas
 // e confere descendência no Drive até 12 níveis. También lê os valores conhecidos para a máscara de privacidade (R-A4).
 
 export const MAX_NIVEIS_DRIVE = 12;
@@ -18,7 +17,6 @@ export type RefsDaViagem = {
   viagemId: string;
   codigo: string;
   cliente: string;
-  cartaoId: string | null;
   pastaId: string | null;
   publicaId: string | null;
   internaId: string | null;
@@ -29,37 +27,33 @@ const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? 
 
 function extrairRefs(
   base: { viagemId: string; codigo: string; cliente: string },
-  envios: { integracao: "trello" | "drive"; situacao: string; resultado: unknown }[],
+  envios: { situacao: string; resultado: unknown }[],
 ): RefsDaViagem {
-  const trello = envios.find((e) => e.integracao === "trello" && e.situacao === "enviado");
-  const drive = envios.find((e) => e.integracao === "drive" && e.situacao === "enviado");
-  const rt = (typeof trello?.resultado === "object" && trello.resultado !== null ? trello.resultado : null) as Json | null;
+  const drive = envios.find((e) => e.situacao === "enviado");
   const rd = (typeof drive?.resultado === "object" && drive.resultado !== null ? drive.resultado : null) as Json | null;
   return {
     ...base,
-    cartaoId: str(rt?.cartaoId),
     pastaId: str(rd?.pastaId),
     publicaId: str(rd?.publicaId),
     internaId: str(rd?.internaId),
   };
 }
 
+/** Envio `pasta:` (Drive) já enviado da viagem; o antigo cartão do Trello (removido em 04/12/2026) não é lido. */
 async function enviosEnviadosDaViagem(viagemId: string) {
   return db
-    .select({
-      integracao: integracaoEnvios.integracao,
-      situacao: integracaoEnvios.situacao,
-      resultado: integracaoEnvios.resultado,
-    })
+    .select({ situacao: integracaoEnvios.situacao, resultado: integracaoEnvios.resultado })
     .from(integracaoEnvios)
     .where(
-      sql`((${integracaoEnvios.integracao} = 'trello' and ${integracaoEnvios.chave} = ${chaveVenda(viagemId)})
-        or (${integracaoEnvios.integracao} = 'drive' and ${integracaoEnvios.chave} = ${chavePasta(viagemId)}))
-        and ${integracaoEnvios.situacao} = 'enviado'`,
+      and(
+        eq(integracaoEnvios.integracao, "drive"),
+        eq(integracaoEnvios.chave, chavePasta(viagemId)),
+        eq(integracaoEnvios.situacao, "enviado"),
+      ),
     );
 }
 
-/** Referências externas (cartão do Trello e pastas do Drive) de uma viagem pelo código `ECL-0001-01`. */
+/** Referências externas (pastas do Drive) de uma viagem pelo código `ECL-0001-01`. */
 export async function refsDaViagem(codigo: string): Promise<RefsDaViagem | null> {
   const v = await viagemPorCodigo(codigo);
   if (!v) return null;
@@ -79,65 +73,6 @@ export async function refsDaViagemPorId(viagemId: string): Promise<RefsDaViagem 
   if (!v) return null;
   const envios = await enviosEnviadosDaViagem(v.id);
   return extrairRefs({ viagemId: v.id, codigo: formatarCodigoViagem(v.clienteCodigo, v.seq), cliente: v.grupo }, envios);
-}
-
-/** Se o `cartaoId` pertence a uma viagem não excluída (envio `enviado`), devolve as refs dela; senão `null`. */
-export async function viagemDoCartao(cartaoId: string): Promise<RefsDaViagem | null> {
-  await exigirPerfil();
-  const [linha] = await db
-    .select({
-      viagemId: viagens.id,
-      seq: viagens.seq,
-      clienteCodigo: clientes.codigo,
-      grupo: clientes.grupo,
-    })
-    .from(integracaoEnvios)
-    .innerJoin(viagens, eq(viagens.id, integracaoEnvios.viagemId))
-    .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
-    .where(
-      and(
-        eq(integracaoEnvios.integracao, "trello"),
-        eq(integracaoEnvios.tipo, "cartao_viagem"),
-        eq(integracaoEnvios.situacao, "enviado"),
-        isNull(viagens.excluidoEm),
-        sql`${integracaoEnvios.resultado}->>'cartaoId' = ${cartaoId}`,
-      ),
-    )
-    .limit(1);
-  if (!linha) return null;
-  const envios = await enviosEnviadosDaViagem(linha.viagemId);
-  return extrairRefs(
-    { viagemId: linha.viagemId, codigo: formatarCodigoViagem(linha.clienteCodigo, linha.seq), cliente: linha.grupo },
-    envios,
-  );
-}
-
-/** Mapa `cartaoId -> código da viagem` para marcar cartões de viagem nas listagens do Trello. */
-export async function codigosPorCartao(): Promise<Map<string, string>> {
-  await exigirPerfil();
-  const linhas = await db
-    .select({
-      resultado: integracaoEnvios.resultado,
-      seq: viagens.seq,
-      clienteCodigo: clientes.codigo,
-    })
-    .from(integracaoEnvios)
-    .innerJoin(viagens, eq(viagens.id, integracaoEnvios.viagemId))
-    .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
-    .where(
-      and(
-        eq(integracaoEnvios.integracao, "trello"),
-        eq(integracaoEnvios.tipo, "cartao_viagem"),
-        eq(integracaoEnvios.situacao, "enviado"),
-        isNull(viagens.excluidoEm),
-      ),
-    );
-  const mapa = new Map<string, string>();
-  for (const l of linhas) {
-    const cid = str((l.resultado as Json | null)?.cartaoId);
-    if (cid) mapa.set(cid, formatarCodigoViagem(l.clienteCodigo, l.seq));
-  }
-  return mapa;
 }
 
 async function obterComCache(drive: ClienteDrive, id: string, cache?: Map<string, ItemDrive | null>): Promise<ItemDrive | null> {
@@ -204,7 +139,6 @@ export async function viagemDoItem(
       viagemId: l.viagemId,
       codigo: formatarCodigoViagem(l.clienteCodigo, l.seq),
       cliente: l.grupo,
-      cartaoId: null,
       pastaId,
       publicaId: str(r?.publicaId),
       internaId: str(r?.internaId),
