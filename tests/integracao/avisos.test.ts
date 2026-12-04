@@ -28,7 +28,7 @@ import { listarLancamentos } from "@/server/queries/financeiro";
 import { ErroAcesso } from "@/server/auth";
 import { db } from "@/server/db/client";
 import { auditoria, avisosComunicados, clientes, dailies, avisosDispensados as tabelaDispensados, categoriasFinanceiras, parcelasReceber, pessoas, reembolsos, vendas, versoesPrecificacao, viagemPassageiros, viagens } from "@/server/db/schema";
-import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
+import { comSessao, criarUsuarioTeste, limparBanco, totalGetUser, zerarGetUser } from "../helpers/db";
 import { cotacao, item, souza, vendida, type Fixture } from "../helpers/venda";
 
 const HOJE = hojeEmCuiaba();
@@ -800,5 +800,21 @@ describe("comunicados e contador", () => {
     expect(await conta(us.operacional.id)).toBe(1);
     ok(await comSessao(x.fin.id, () => criarComunicado({ setor: "Operacional", texto: "Conferir os vouchers da semana" })));
     expect(await conta(us.operacional.id)).toBe(2);
+  }, 60_000);
+
+  it("contarAvisos valida o token uma vez só: o Auth falhar depois da entrada não vira erro 500", async () => {
+    await db.update(parcelasReceber).set({ vencimento: somarDias(HOJE, -3) }).where(eq(parcelasReceber.id, x.parcelas[0].id));
+    ok(await comSessao(x.fin.id, () => criarComunicado({ setor: "Financeiro", texto: "Nota fiscal do hotel chegou" })));
+    // O Diretor recebe todos os setores: o caminho com mais fontes de aviso.
+    const esperado = await central(us.diretor.id).then((r) => r.abertos.length + r.comunicados.length);
+    expect(esperado).toBeGreaterThan(0);
+    try {
+      // A primeira validação (a da entrada da action) passa; qualquer outra falharia.
+      zerarGetUser(1);
+      expect(await comSessao(us.diretor.id, () => contarAvisos())).toBe(esperado);
+      expect(totalGetUser()).toBe(1);
+    } finally {
+      zerarGetUser();
+    }
   }, 60_000);
 });

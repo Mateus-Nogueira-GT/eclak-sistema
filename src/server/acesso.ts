@@ -1,7 +1,7 @@
 import "server-only";
 import type { z } from "zod";
 import type { Perfil } from "@/domain/perfis";
-import { ErroAcesso, exigirPerfilSemMemo, type UsuarioAtual } from "@/server/auth";
+import { comUsuarioValidado, ErroAcesso, exigirPerfilSemMemo, type UsuarioAtual } from "@/server/auth";
 
 export type SemPermissao = { ok: false; erro: "Sem permissão" };
 
@@ -20,7 +20,7 @@ export async function comPerfil<T>(
     if (e instanceof ErroAcesso) return { ok: false, erro: "Sem permissão" };
     throw e;
   }
-  return fn(usuario);
+  return comUsuarioValidado(usuario, () => fn(usuario));
 }
 
 /**
