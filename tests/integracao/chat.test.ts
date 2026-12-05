@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
+import { hojeEmCuiaba } from "@/domain/clientes";
 import type { Perfil } from "@/domain/perfis";
 import { db } from "@/server/db/client";
 import { iaUsos, pessoas, viagens } from "@/server/db/schema";
@@ -335,6 +336,61 @@ describe("ferramentas", () => {
     pedidos = provedorFalso([pedeFerramenta(1, usoDe("t", "buscar_viagens", { busca: "Itália" })), responde("Ok.")]);
     await comSessao(f.d.id, () => conversar(pergunta("Itália")));
     expect(JSON.parse(resultados(pedidos[1])[0].content).viagens[0]).toMatchObject({ margemLiquidaPct: expect.stringMatching(/%$/) });
+  });
+
+  /** Roda `buscar_viagens` com a entrada dada como `usuarioId` e devolve o tool_result. */
+  async function buscar(usuarioId: string, entrada: Record<string, unknown>) {
+    const pedidos = provedorFalso([pedeFerramenta(1, usoDe("t", "buscar_viagens", entrada)), responde("Ok.")]);
+    await comSessao(usuarioId, () => conversar(pergunta("Quantas viagens?")));
+    return resultados(pedidos[1])[0];
+  }
+  const diasDe = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
+  it("buscar_viagens por situação: \"em andamento hoje\" sem nenhuma devolve total 0 (não é erro)", async () => {
+    // A viagem do fixture é de 2027: vendida, mas ainda não começou.
+    const r = await buscar(f.d.id, { busca: "", situacao: "em_viagem" });
+    expect(r.is_error).toBeFalsy();
+    expect(JSON.parse(r.content)).toEqual({ total: 0, aviso: "Nenhuma viagem encontrada com esses filtros.", viagens: [] });
+  });
+
+  it.each(["consultor", "operacional", "diretor"] as const)("buscar_viagens em_viagem conta a viagem em andamento hoje (%s), com o acesso de sempre", async (perfil) => {
+    const hoje = hojeEmCuiaba();
+    await db.update(viagens).set({ inicio: diasDe(hoje, -2), fim: diasDe(hoje, 5) }).where(eq(viagens.id, f.viagemId));
+    const u = perfil === "consultor" ? f.u : perfil === "diretor" ? f.d : await criarUsuarioTeste(perfil);
+    const r = await buscar(u.id, { busca: "", situacao: "em_viagem" });
+    expect(r.is_error).toBeFalsy();
+    const d = JSON.parse(r.content);
+    expect(d.total).toBe(1);
+    expect(d.viagens[0]).toMatchObject({ codigo, situacao: "Em viagem" });
+    if (perfil === "diretor") expect(d.viagens[0]).toMatchObject({ margemLiquidaPct: expect.stringMatching(/%$/) });
+    else expect(r.content).not.toMatch(/custo|margem|preco|"id"/i);
+
+    // Conciliada no meio da viagem deixa de ser "Em viagem" na lista: sai da contagem também.
+    await db.update(viagens).set({ conciliadaEm: new Date() }).where(eq(viagens.id, f.viagemId));
+    expect(JSON.parse((await buscar(u.id, { busca: "", situacao: "em_viagem" })).content).total).toBe(0);
+  });
+
+  it("buscar_viagens: situações do filtro da lista /viagens, com ou sem texto", async () => {
+    expect(JSON.parse((await buscar(f.u.id, { busca: "", situacao: "vendida" })).content)).toMatchObject({ total: 1, viagens: [{ codigo }] });
+    expect(JSON.parse((await buscar(f.u.id, { busca: "Itália", situacao: "vendida" })).content).total).toBe(1);
+    expect(JSON.parse((await buscar(f.u.id, { busca: "Japão", situacao: "vendida" })).content).total).toBe(0);
+    expect(JSON.parse((await buscar(f.u.id, { busca: "", situacao: "aprovado" })).content).total).toBe(0);
+    // "" nos dois: todas as viagens.
+    expect(JSON.parse((await buscar(f.u.id, { busca: "", situacao: "" })).content).total).toBe(1);
+    // Situação fora da lista: erro de entrada, a conversa segue.
+    const r = await buscar(f.u.id, { busca: "", situacao: "em_andamento" });
+    expect(r).toMatchObject({ is_error: true, content: "Entrada inválida para buscar_viagens." });
+  });
+
+  it("buscar_viagens: o esquema enviado ao modelo traz a situação (estrito, com \"\" para qualquer)", () => {
+    const t = FERRAMENTAS_CHAT.find((x) => x.name === "buscar_viagens")!;
+    expect(t.strict).toBe(true);
+    expect(t.input_schema).toMatchObject({ required: ["busca", "situacao"], additionalProperties: false });
+    expect((t.input_schema.properties as Record<string, { enum?: string[] }>).situacao.enum).toEqual([
+      "", "em_edicao", "aguardando_aprovacao", "aprovado", "devolvido", "vendida", "em_viagem",
+    ]);
+    expect(t.description).toMatch(/em_viagem/);
+    expect(t.description).toMatch(/total/);
   });
 
   it("minhas_tarefas: só as de quem pergunta, sem observação", async () => {

@@ -8,7 +8,7 @@ import { veCamadaEstrategica } from "@/domain/perfis";
 import { FORMA_REFERENCIA } from "@/domain/precificacao";
 import { ROTULO_CATEGORIA, ROTULO_SITUACAO_TAREFA } from "@/domain/tarefas";
 import { somarDias } from "@/domain/venda";
-import { ROTULOS_STATUS_ORCAMENTO } from "@/domain/viagens";
+import { ROTULOS_STATUS_ORCAMENTO, STATUS_ORCAMENTO } from "@/domain/viagens";
 import { ErroAcesso, type UsuarioAtual } from "@/server/auth";
 import { configDrive } from "@/server/integracoes/config";
 import type { Buscar } from "@/server/integracoes/http";
@@ -26,6 +26,14 @@ import { MSG_PROPOSTA_REGISTRADA, proporAcao } from "./acoes";
 const MAX_VIAGENS = 20;
 const MAX_TAREFAS = 30;
 const MAX_DAILIES = 40;
+
+/**
+ * Situações do filtro de `buscar_viagens`: as mesmas do filtro "Todos os status" da lista /viagens (`STATUS_ORCAMENTO`;
+ * "vendida" = toda viagem vendida) + "em_viagem" (vendida e hoje entre a ida e a volta, a situação "Em viagem" da
+ * lista, igual para todos os perfis). "" = qualquer situação.
+ */
+const SITUACOES_BUSCA = [...STATUS_ORCAMENTO, "em_viagem"] as const;
+type SituacaoBusca = (typeof SITUACOES_BUSCA)[number];
 
 export type ContextoFerramenta = {
   usuario: UsuarioAtual;
@@ -58,11 +66,23 @@ export const FERRAMENTAS_CHAT: FerramentaIA[] = [
     name: "buscar_viagens",
     description:
       "Busca viagens e orçamentos (não excluídos), mais recentes primeiro, pelo código (ECL-0001 ou ECL-0001-02) ou por " +
-      `parte do nome do cliente, do destino ou de um passageiro. Devolve até ${MAX_VIAGENS} e o total encontrado.`,
+      "parte do nome do cliente, do destino ou de um passageiro, e/ou pela situação. Para contar (\"quantas viagens…\"), " +
+      `use o campo total: ele conta todas as encontradas, mesmo quando a lista traz só as ${MAX_VIAGENS} primeiras; ` +
+      "total 0 = nenhuma viagem. Viagens em andamento (viajando hoje) = situacao \"em_viagem\". \"vendida\" inclui " +
+      "todas as vendidas (a embarcar, em viagem e já terminadas).",
     input_schema: {
       type: "object",
-      properties: { busca: { type: "string", description: "Código, cliente, destino ou passageiro." } },
-      required: ["busca"],
+      properties: {
+        busca: { type: "string", description: 'Código, cliente, destino ou passageiro; "" para não filtrar por texto.' },
+        situacao: {
+          type: "string",
+          enum: ["", ...SITUACOES_BUSCA],
+          description:
+            '"" = qualquer situação; em_edicao, aguardando_aprovacao, aprovado, devolvido, vendida (todas as vendidas) ou ' +
+            "em_viagem (vendida e hoje entre a ida e a volta).",
+        },
+      },
+      required: ["busca", "situacao"],
       additionalProperties: false,
     },
     strict: true,
@@ -107,7 +127,16 @@ const textoCurto = z
   .transform((s) => s.trim())
   .refine((s) => s.length > 0 && s.length <= 100, "texto entre 1 e 100 caracteres");
 const ENTRADAS = {
-  buscar_viagens: z.object({ busca: textoCurto }).strict(),
+  buscar_viagens: z
+    .object({
+      busca: z
+        .string()
+        .transform((s) => s.trim())
+        .refine((s) => s.length <= 100, "texto até 100 caracteres"),
+      /** Opcional para quem chama sem ele (o modelo, com `strict`, sempre manda; "" = qualquer). */
+      situacao: z.enum(["", ...SITUACOES_BUSCA]).optional(),
+    })
+    .strict(),
   resumo_da_viagem: z.object({ codigo: textoCurto }).strict(),
   minhas_tarefas: z.object({}).strict(),
   dailies_da_semana: z.object({}).strict(),
@@ -128,11 +157,23 @@ function estrategicoDaLista(l: OrcamentoLista) {
   };
 }
 
-async function buscarViagens(usuario: UsuarioAtual, { busca }: { busca: string }) {
-  const lista = await listarOrcamentos({ busca });
+/**
+ * Mesma consulta da lista /viagens (`listarOrcamentos`, com o mesmo acesso por perfil). "em_viagem" busca as vendidas
+ * que cruzam hoje e fica com as que a lista mostra como "Em viagem" (a conciliada sai). O total conta todas.
+ */
+async function buscarViagens(usuario: UsuarioAtual, { busca, situacao }: { busca: string; situacao?: SituacaoBusca | "" }) {
+  const hoje = hojeEmCuiaba();
+  const emViagem = situacao === "em_viagem";
+  const achadas = await listarOrcamentos({
+    busca: busca || undefined,
+    status: emViagem ? "vendida" : situacao || undefined,
+    ...(emViagem ? { de: hoje, ate: hoje } : {}),
+  });
+  const lista = emViagem ? achadas.filter((l) => l.statusViagem?.status === "em_viagem") : achadas;
   const estrategico = veCamadaEstrategica(usuario.perfil);
   return {
     total: lista.length,
+    ...(lista.length === 0 ? { aviso: "Nenhuma viagem encontrada com esses filtros." } : {}),
     viagens: lista.slice(0, MAX_VIAGENS).map((l) => ({
       codigo: l.codigo,
       cliente: l.cliente,
@@ -306,7 +347,7 @@ export async function executarFerramenta(
   try {
     const saida =
       n === "buscar_viagens"
-        ? await buscarViagens(ctx.usuario, v.data as { busca: string })
+        ? await buscarViagens(ctx.usuario, v.data as { busca: string; situacao?: SituacaoBusca | "" })
         : n === "resumo_da_viagem"
           ? await resumoDaViagem(ctx.usuario, v.data as { codigo: string })
           : n === "minhas_tarefas"
