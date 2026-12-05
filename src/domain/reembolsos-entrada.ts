@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { FORMAS_DEVOLUCAO } from "./reembolsos";
-import { uuid, uuidOpcional } from "./financeiro-entrada";
+import { uuidOpcional } from "./financeiro-entrada";
 import { hojeEmCuiaba } from "./clientes";
-import { data, obrigatorio, reais, texto } from "./venda-entrada";
+import { data, escolha, obrigatorio, reais, texto } from "./venda-entrada";
 
 // Entrada do registro de um caso de reembolso (Zod). Valores em reais viram centavos; datas "AAAA-MM-DD".
 
@@ -18,7 +18,7 @@ const zeroSeVazio = reais(true).transform((v) => v ?? 0n);
 
 export const reembolsoSchema = z
   .strictObject({
-    viagemId: uuid,
+    viagemId: escolha("Escolha a viagem"),
     contaPagarId: uuidOpcional,
     servico: obrigatorio("Informe o serviço", 200),
     ocorridoEm: data("Informe quando aconteceu"),

@@ -314,7 +314,8 @@ describe("itens e cotações", () => {
     });
     const i = await item(u.id, id);
     const fornecedorId = await fornecedorPadrao(u.id);
-    for (const valor of ["", "abc", "-5,00", "1,234"]) {
+    expect(await comSessao(u.id, () => salvarCotacao(i, { moeda: "BRL", valor: "", fornecedorId }))).toMatchObject({ ok: false, erro: "Informe o valor" });
+    for (const valor of ["abc", "-5,00", "1,234"]) {
       expect(await comSessao(u.id, () => salvarCotacao(i, { moeda: "BRL", valor, fornecedorId }))).toMatchObject({ ok: false, erro: "Valor inválido" });
     }
     expect(await comSessao(u.id, () => salvarCotacao("00000000-0000-0000-0000-000000000000", { moeda: "BRL", valor: "1,00", fornecedorId }))).toEqual({

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { documentoValido } from "./venda";
+import { competencia } from "./financeiro-entrada";
 import { data, obrigatorio, reais, texto } from "./venda-entrada";
 
 // Notas fiscais emitidas (controle interno: número, emissão, competência, valor, destinatário, CPF/CNPJ, PDF).
@@ -13,7 +14,6 @@ export const MSG_DOCUMENTO_NOTA = "CPF ou CNPJ inválido";
 export const MSG_MOTIVO_NOTA = "Escreva o motivo do cancelamento";
 export const MSG_FORNECEDOR_OU_CLIENTE = "Escolha só um: fornecedor ou cliente";
 const MSG_ID = "Identificador inválido";
-const MSG_COMPETENCIA = "Competência inválida";
 const MSG_DATA = "Informe a data";
 const MSG_VALOR_ZERO = "Informe um valor maior que zero";
 
@@ -45,8 +45,8 @@ const documento = z
 export const notaFiscalSchema = z
   .strictObject({
     numero: obrigatorio("Informe o número da nota", 40),
-    emitidaEm: data(MSG_DATA),
-    competencia: z.string({ error: MSG_COMPETENCIA }).regex(/^\d{4}-(0[1-9]|1[0-2])$/, MSG_COMPETENCIA),
+    emitidaEm: data("Informe a data de emissão"),
+    competencia,
     valor: reais(false).refine((v) => v > 0n, MSG_VALOR_ZERO),
     destinatario: obrigatorio("Informe o destinatário", 200),
     documento,
