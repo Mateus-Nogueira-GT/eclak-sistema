@@ -324,8 +324,11 @@ function FormularioCaso({ hoje, registro, caso, onFechar }: { hoje: string; regi
   const router = useRouter();
   const acao = useAcao();
   const topo = useRef<HTMLDivElement>(null);
-  // Aberto a partir de um cartão lá embaixo: traz o formulário para a vista.
-  useEffect(() => topo.current?.scrollIntoView({ block: "start", behavior: "smooth" }), []);
+  // Aberto a partir de um cartão lá embaixo: traz o formulário para a vista. Entre chaves: com "smooth" o Chrome
+  // devolve uma Promise de scrollIntoView, que o React tomaria por limpeza e chamaria ao sair da tela.
+  useEffect(() => {
+    topo.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, []);
   const [contaPagarId, setContaPagarId] = useState(caso ? (caso.contaPagarId ?? OUTRO) : (registro?.contaId ?? ""));
   const [servicoLivre, setServicoLivre] = useState(caso?.servico ?? "");
   const [ocorridoEm, setOcorridoEm] = useState(caso?.ocorridoEm ?? hoje);
