@@ -126,7 +126,10 @@ export function ordenarTarefas<T extends { categoria: CategoriaTarefa; dia: stri
 
 const MSG_DIAS = "Informe de 0 a 365 dias";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MSG_DATA_PRAZO = "Informe a data do prazo";
 const data = z.string({ error: "Data inválida" }).trim().refine(dataReal, "Data inválida");
+/** Prazo "em uma data": em branco pede a data; preenchida e inexistente é inválida. */
+const dataPrazo = z.string({ error: MSG_DATA_PRAZO }).trim().min(1, { message: MSG_DATA_PRAZO, abort: true }).refine(dataReal, "Data inválida");
 
 const opcional = (max: number) =>
   z
@@ -148,7 +151,7 @@ export const tarefaSchema = z.object({
     .transform((v) => v ?? ""),
   prazo: z
     .discriminatedUnion("tipo", [
-      z.object({ tipo: z.literal("data"), data }),
+      z.object({ tipo: z.literal("data"), data: dataPrazo }),
       z.object({
         tipo: z.literal("dias_antes"),
         dias: z.number({ error: MSG_DIAS }).int(MSG_DIAS).min(0, MSG_DIAS).max(365, MSG_DIAS),

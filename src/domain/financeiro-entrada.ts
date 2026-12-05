@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { hojeEmCuiaba } from "./clientes";
 import { CENTROS, FORMAS_FINANCEIRO, FREQUENCIAS, LADOS, ORIGENS, SITUACOES } from "./financeiro";
-import { contaBancariaId, data, MSG_CARTAO_CORPORATIVO, MSG_COMPRA_NO_CARTAO, obrigatorio, reais, texto } from "./venda-entrada";
+import { contaBancariaId, data, escolha, MSG_CARTAO_CORPORATIVO, MSG_COMPRA_NO_CARTAO, MSG_VENCIMENTO, obrigatorio, reais, texto, vazioOu } from "./venda-entrada";
 
 // Entradas das actions do financeiro (Zod). Datas "AAAA-MM-DD", competência "AAAA-MM".
 
 export const MSG_PESSOA = "Escolha só um: fornecedor, cliente ou nome";
 export const MSG_VALOR_ZERO = "Informe um valor maior que zero";
 export const MSG_FORMA = "Forma de pagamento inválida";
+export const MSG_ESCOLHA_FORMA = "Escolha a forma de pagamento";
 export const MSG_DATA_FUTURA = "A data não pode ser futura";
 export const MSG_LINHA_REPETIDA = "Linha repetida no lote";
 export const MSG_FATURA_ESTRANGEIRA = "Fatura do cartão com compra em moeda estrangeira: dê baixa individual com o valor em reais cobrado";
@@ -16,8 +17,10 @@ export const MSG_LOTE_RECUSADO = "Tire do lote as linhas indicadas: elas pedem b
 export const MSG_LOTE_LADOS = "Escolha linhas de um lado só (a pagar ou a receber)";
 const MSG_DATA = "Informe a data";
 const MSG_COMPETENCIA = "Competência inválida";
+const MSG_INFORME_COMPETENCIA = "Informe a competência";
 const MSG_ID = "Identificador inválido";
 const MSG_FINAL = "Informe os 4 últimos dígitos do cartão";
+const MSG_CATEGORIA = "Escolha a categoria";
 
 export const uuid = z.string({ error: MSG_ID }).uuid(MSG_ID);
 /** Select vazio de formulário chega como "" e vale null. */
@@ -37,9 +40,15 @@ const zeroSeVazio = reais(true).transform((v) => v ?? 0n);
 
 const dataAteHoje = (hoje: string) => data(MSG_DATA).refine((v) => v <= hoje, MSG_DATA_FUTURA);
 
-const competencia = z
-  .string({ error: MSG_COMPETENCIA })
+/** Competência "AAAA-MM": em branco pede para informar; fora do formato é inválida. */
+export const competencia = z
+  .string({ error: vazioOu(MSG_INFORME_COMPETENCIA, MSG_COMPETENCIA) })
+  .trim()
+  .min(1, { message: MSG_INFORME_COMPETENCIA, abort: true })
   .regex(/^\d{4}-(0[1-9]|1[0-2])$/, MSG_COMPETENCIA);
+
+/** Forma de pagamento do financeiro (select): vazia pede a escolha; fora da lista é inválida. */
+export const formaFinanceiro = z.enum(FORMAS_FINANCEIRO, { error: vazioOu(MSG_ESCOLHA_FORMA, MSG_FORMA) });
 
 const lado = z.enum(LADOS, { error: "Lado inválido" });
 const centro = z.enum(CENTROS, { error: "Centro de custo inválido" });
@@ -51,12 +60,12 @@ const repeticao = z.discriminatedUnion(
     z.strictObject({ tipo: z.literal("unica") }),
     z.strictObject({
       tipo: z.literal("parcelado"),
-      parcelas: z.number({ error: "Parcelas inválidas" }).int("Parcelas inválidas").min(2, "Mínimo de 2 parcelas").max(60, "Máximo de 60 parcelas"),
+      parcelas: z.number({ error: vazioOu("Informe o número de parcelas", "Parcelas inválidas") }).int("Parcelas inválidas").min(2, "Mínimo de 2 parcelas").max(60, "Máximo de 60 parcelas"),
     }),
     z.strictObject({
       tipo: z.literal("recorrente"),
-      frequencia: z.enum(FREQUENCIAS, { error: "Frequência inválida" }),
-      quantidade: z.number({ error: "Quantidade inválida" }).int("Quantidade inválida").min(2, "Mínimo de 2 repetições").max(60, "Máximo de 60 repetições"),
+      frequencia: z.enum(FREQUENCIAS, { error: vazioOu("Escolha a frequência", "Frequência inválida") }),
+      quantidade: z.number({ error: vazioOu("Informe quantas vezes repetir", "Quantidade inválida") }).int("Quantidade inválida").min(2, "Mínimo de 2 repetições").max(60, "Máximo de 60 repetições"),
     }),
   ],
   { error: "Repetição inválida" },
@@ -72,13 +81,13 @@ export const lancamentoSchema = z
     fornecedorId: uuidOpcional,
     clienteId: uuidOpcional,
     pessoaTexto: texto(200),
-    categoriaId: uuid,
+    categoriaId: escolha(MSG_CATEGORIA),
     centro,
     competencia,
-    emissao: data(MSG_DATA),
-    vencimento: data(MSG_DATA),
+    emissao: data("Informe a data de emissão"),
+    vencimento: data(MSG_VENCIMENTO),
     valor: positivo,
-    forma: z.enum(FORMAS_FINANCEIRO, { error: MSG_FORMA }),
+    forma: formaFinanceiro,
     contaBancariaId: uuidOpcional,
     observacao: texto(2000),
     repeticao,
@@ -103,7 +112,7 @@ export function baixaLancamentoSchema(hoje: string = hojeEmCuiaba()) {
     valorPago: positivo,
     juros: zeroSeVazio,
     desconto: zeroSeVazio,
-    contaBancariaId: uuid,
+    contaBancariaId,
     observacao: texto(2000),
   });
 }
@@ -117,7 +126,7 @@ export function loteSchema(hoje: string = hojeEmCuiaba()) {
       .max(200, "No máximo 200 linhas por lote")
       .refine((is) => new Set(is.map((i) => `${i.origem}:${i.id}`)).size === is.length, MSG_LINHA_REPETIDA),
     data: dataAteHoje(hoje),
-    contaBancariaId: uuid,
+    contaBancariaId,
   });
 }
 
@@ -129,7 +138,7 @@ export function loteSchema(hoje: string = hojeEmCuiaba()) {
 export function baixaFaturaCartaoSchema(hoje: string = hojeEmCuiaba()) {
   return z.strictObject({
     data: dataAteHoje(hoje),
-    contaBancariaId: uuid,
+    contaBancariaId,
     estrangeiras: z
       .array(z.strictObject({ pagamentoId: uuid, valorBrl: z.string({ error: MSG_VALOR_BRL_CARTAO }).nullish() }), { error: "Compras estrangeiras inválidas" })
       .max(200, "Compras demais")
@@ -205,7 +214,7 @@ const reaisComSinal = z
   .transform((v, ctx) => {
     const t = v.trim();
     const negativo = t.startsWith("-");
-    const r = reais(false).safeParse(negativo ? t.slice(1).trim() : t);
+    const r = reais(false, "Informe o saldo inicial").safeParse(negativo ? t.slice(1).trim() : t);
     if (!r.success) {
       ctx.addIssue({ code: "custom", message: r.error.issues[0]?.message ?? "Valor inválido" });
       return z.NEVER;
@@ -217,7 +226,7 @@ export const contaBancariaSchema = z.strictObject({
   nome: obrigatorio("Informe o nome", 80),
   banco: texto(80),
   saldoInicial: reaisComSinal,
-  saldoInicialEm: data(MSG_DATA),
+  saldoInicialEm: data("Informe a data do saldo inicial"),
 });
 
 const opcional = <T extends z.ZodType>(s: T) => s.optional();
@@ -285,11 +294,10 @@ export type CartaoValidado = z.output<typeof cartaoSchema>;
 // ---------- Conciliação do extrato OFX (fatia 6b) ----------
 
 export const MSG_MOTIVO_IGNORAR = "Informe o motivo (3 a 200 caracteres)";
-const MSG_CATEGORIA = "Escolha a categoria";
 
 /** Lançamento criado a partir de uma transação do extrato: o resto (lado, valor, datas, conta) vem da transação. */
 export const lancamentoDaTransacaoSchema = z.strictObject({
-  categoriaId: z.string({ error: MSG_CATEGORIA }).uuid(MSG_CATEGORIA),
+  categoriaId: escolha(MSG_CATEGORIA),
   descricao: obrigatorio("Informe a descrição", 200),
   centro,
 });

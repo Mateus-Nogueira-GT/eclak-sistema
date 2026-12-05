@@ -48,7 +48,19 @@ export const obrigatorio = (msg: string, max: number) =>
   z.string({ error: msg }).trim().min(1, msg).max(max, "Texto muito longo");
 
 export const data = (msg: string) =>
-  z.string({ error: msg }).trim().min(1, msg).refine(dataReal, "Data inválida");
+  z.string({ error: msg }).trim().min(1, { message: msg, abort: true }).refine(dataReal, "Data inválida");
+
+/** Vazio para o usuário: ausente, nulo, texto em branco ou número que não deu para ler (NaN). */
+const vazio = (v: unknown) => v === undefined || v === null || (typeof v === "string" && v.trim() === "") || Number.isNaN(v);
+
+/**
+ * Mensagem de erro de tipo/opção para o Zod: `seVazio` quando o campo veio vazio (select sem escolha, campo em
+ * branco), `seInvalido` quando veio preenchido com algo fora do esperado.
+ */
+export const vazioOu = (seVazio: string, seInvalido: string) => (i: { input?: unknown }) => (vazio(i.input) ? seVazio : seInvalido);
+
+/** Id escolhido num select (categoria, viagem, produto…): vazio pede a escolha com `msg`. */
+export const escolha = (msg: string) => z.string({ error: msg }).uuid(msg);
 
 export const MSG_DADOS_INVALIDOS = "Dados inválidos: recarregue a página e tente de novo";
 
@@ -220,21 +232,25 @@ function lerValor(v: string | null | undefined): bigint | null | string {
   try {
     c = lerReais(v);
   } catch {
-    return "Valor inválido";
+    return MSG_VALOR_INVALIDO;
   }
   return c > MAX_CENTAVOS ? "Valor muito alto" : c;
 }
 
+export const MSG_VALOR = "Informe o valor";
+export const MSG_VALOR_INVALIDO = "Valor inválido";
+
+/** Dinheiro em formato brasileiro. Obrigatório e vazio: `msgVazio` ("Informe o valor"); ilegível: "Valor inválido". */
 export function reais(opcional: true): z.ZodType<bigint | null, string | null | undefined>;
-export function reais(opcional: false): z.ZodType<bigint, string | null | undefined>;
-export function reais(opcional: boolean): z.ZodType<bigint | null, string | null | undefined> {
+export function reais(opcional: false, msgVazio?: string): z.ZodType<bigint, string | null | undefined>;
+export function reais(opcional: boolean, msgVazio: string = MSG_VALOR): z.ZodType<bigint | null, string | null | undefined> {
   return z
-    .string({ error: "Valor inválido" })
+    .string({ error: MSG_VALOR_INVALIDO })
     .nullish()
     .transform((v, ctx) => {
       const c = lerValor(v);
       if (typeof c === "string" || (c === null && !opcional)) {
-        ctx.addIssue({ code: "custom", message: typeof c === "string" ? c : "Valor inválido" });
+        ctx.addIssue({ code: "custom", message: typeof c === "string" ? c : msgVazio });
         return z.NEVER;
       }
       return c;

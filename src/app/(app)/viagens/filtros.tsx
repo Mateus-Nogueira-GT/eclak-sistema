@@ -1,5 +1,6 @@
 "use client";
 
+import { FiltroData } from "@/components/filtro-data";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Search } from "lucide-react";
@@ -9,11 +10,6 @@ import { ROTULOS_STATUS_ORCAMENTO, STATUS_ORCAMENTO } from "@/domain/viagens";
 type Valores = { busca: string; status: string; consultor: string; de: string; ate: string; encerradas: boolean };
 
 const campoData = "rounded-[5px] border border-[#C9CDD1] bg-white px-3 py-2 text-[14px] text-texto outline-none focus:border-verde";
-
-/** Vazia ou com o ano já completo: o input de data do Chrome emite "0002-…", "0202-…" enquanto se digita o ano. */
-function dataPronta(x: string): boolean {
-  return x === "" || (/^\d{4}-\d{2}-\d{2}$/.test(x) && Number(x.slice(0, 4)) >= 1900);
-}
 
 export function Filtros({ inicial, consultores }: { inicial: Valores; consultores: { id: string; nome: string }[] }) {
   const router = useRouter();
@@ -65,23 +61,11 @@ export function Filtros({ inicial, consultores }: { inicial: Valores; consultore
       </Select>
       <label className="flex items-center gap-2 text-[13px] text-cinza">
         De
-        <input type="date" aria-label="Viagens de" className={campoData} value={v.de}
-          onChange={(e) => {
-            const novo = { ...v, de: e.target.value };
-            if (dataPronta(novo.de)) aplicar(novo);
-            else setV(novo);
-          }}
-        />
+        <FiltroData aria-label="Viagens de" className={campoData} valor={v.de} permitirVazio onAplicar={(de) => aplicar({ ...v, de })} />
       </label>
       <label className="flex items-center gap-2 text-[13px] text-cinza">
         Até
-        <input type="date" aria-label="Viagens até" className={campoData} value={v.ate}
-          onChange={(e) => {
-            const novo = { ...v, ate: e.target.value };
-            if (dataPronta(novo.ate)) aplicar(novo);
-            else setV(novo);
-          }}
-        />
+        <FiltroData aria-label="Viagens até" className={campoData} valor={v.ate} permitirVazio onAplicar={(ate) => aplicar({ ...v, ate })} />
       </label>
       <label className="flex cursor-pointer items-center gap-2 text-[14px] text-texto">
         <input type="checkbox" className="h-4 w-4 accent-verde" checked={v.encerradas} onChange={(e) => aplicar({ ...v, encerradas: e.target.checked })} />

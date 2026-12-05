@@ -23,10 +23,13 @@ const texto = (max: number) =>
 
 const obrigatorio = (msg: string, max: number) => z.string({ error: msg }).trim().min(1, msg).max(max, "Texto muito longo");
 
-const dataObrigatoria = z
-  .string({ error: "Data inválida" })
-  .trim()
-  .refine(dataReal, "Data inválida");
+/** Data obrigatória: em branco pede `msg` ("Informe a data de ida"); preenchida e inexistente é inválida. */
+const dataObrigatoria = (msg: string) =>
+  z
+    .string({ error: msg })
+    .trim()
+    .min(1, { message: msg, abort: true })
+    .refine(dataReal, "Data inválida");
 
 const dataOpcional = z
   .string()
@@ -43,8 +46,8 @@ const dataOpcional = z
 
 const camposViagem = {
   destino: obrigatorio("Informe o destino", 200),
-  inicio: dataObrigatoria,
-  fim: dataObrigatoria,
+  inicio: dataObrigatoria("Informe a data de ida"),
+  fim: dataObrigatoria("Informe a data de volta"),
   observacoes: texto(4000),
   /** Viagem internacional (aviso de passaporte × volta). Omitido: no novo, `true`; na edição, mantém. */
   internacional: z.boolean({ error: "Valor inválido" }).optional(),
@@ -134,7 +137,7 @@ const dinheiro = (opcional: boolean) =>
     .transform((v, ctx) => {
       if (!v || !v.trim()) {
         if (opcional) return 0n;
-        ctx.addIssue({ code: "custom", message: "Valor inválido" });
+        ctx.addIssue({ code: "custom", message: "Informe o valor" });
         return z.NEVER;
       }
       let c: bigint;

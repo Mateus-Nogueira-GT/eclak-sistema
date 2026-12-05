@@ -238,8 +238,8 @@ describe("baixa de parcela", () => {
     });
     expect(await comSessao(x.fin.id, () => baixarParcela(p.id, { contaBancariaId: cb, recebidaEm: "2026-11-21", valorRecebido: "" }))).toMatchObject({
       ok: false,
-      erro: "Valor inválido",
-      campos: { valorRecebido: "Valor inválido" },
+      erro: "Informe o valor",
+      campos: { valorRecebido: "Informe o valor" },
     });
   });
 });

@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { CENTROS, FORMAS_FINANCEIRO } from "./financeiro";
-import { ehCompraNoCartao, uuid, uuidOpcional } from "./financeiro-entrada";
+import { CENTROS } from "./financeiro";
+import { ehCompraNoCartao, formaFinanceiro, uuid, uuidOpcional } from "./financeiro-entrada";
 import { USOS_ESTOQUE } from "./estoque";
 import { data, MSG_CARTAO_CORPORATIVO, obrigatorio, reais, texto } from "./venda-entrada";
 
@@ -28,11 +28,11 @@ export const entradaSchema = z
     produtoId: uuid,
     filial,
     quantidade,
-    valorUnitario: reais(false),
+    valorUnitario: reais(false, "Informe o valor unitário"),
     fornecedorId: uuidOpcional,
     fornecedorTexto: texto(200),
     vencimento: data("Informe o vencimento"),
-    forma: z.enum(FORMAS_FINANCEIRO, { error: "Forma de pagamento inválida" }),
+    forma: formaFinanceiro,
     cartaoId: uuidOpcional,
   })
   .superRefine((v, ctx) => {
