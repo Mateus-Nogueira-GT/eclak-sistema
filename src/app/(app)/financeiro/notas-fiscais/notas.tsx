@@ -1,5 +1,6 @@
 "use client";
 
+import { FiltroData } from "@/components/filtro-data";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useState, useTransition } from "react";
@@ -131,8 +132,8 @@ export function NotasFiscais({
             <option value="todo">Todo o período</option>
             <option value="personalizado" disabled>Personalizado</option>
           </Select>
-          <input type="date" aria-label="De" className={cx(inputCls, "!w-[150px]")} value={f.de ?? ""} onChange={(e) => e.target.value && ir({ de: e.target.value })} />
-          <input type="date" aria-label="Até" className={cx(inputCls, "!w-[150px]")} value={f.ate ?? ""} onChange={(e) => e.target.value && ir({ ate: e.target.value })} />
+          <FiltroData aria-label="De" className={cx(inputCls, "!w-[150px]")} valor={f.de ?? ""} onAplicar={(de) => ir({ de })} />
+          <FiltroData aria-label="Até" className={cx(inputCls, "!w-[150px]")} valor={f.ate ?? ""} onAplicar={(ate) => ir({ ate })} />
           {f.busca && (
             <button type="button" className="cursor-pointer py-2 text-[13px] font-semibold text-verde hover:underline" onClick={() => { setBusca(""); ir({ busca: undefined }); }}>
               Limpar busca

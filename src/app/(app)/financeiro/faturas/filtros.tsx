@@ -1,5 +1,6 @@
 "use client";
 
+import { FiltroData } from "@/components/filtro-data";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Search } from "lucide-react";
@@ -60,10 +61,10 @@ export function FiltrosDoArquivo({ filtro: f }: { filtro: FiltroFaturas }) {
           </span>
         </Campo>
         <Campo label="Período de" className="w-[calc(50%-6px)] sm:w-[150px]">
-          <input type="date" className={cx(inputCls, "num")} value={f.de ?? ""} max={f.ate} onChange={(e) => ir({ de: e.target.value || undefined })} />
+          <FiltroData className={cx(inputCls, "num")} valor={f.de ?? ""} max={f.ate} permitirVazio onAplicar={(de) => ir({ de: de || undefined })} />
         </Campo>
         <Campo label="até" className="w-[calc(50%-6px)] sm:w-[150px]">
-          <input type="date" className={cx(inputCls, "num")} value={f.ate ?? ""} min={f.de} onChange={(e) => ir({ ate: e.target.value || undefined })} />
+          <FiltroData className={cx(inputCls, "num")} valor={f.ate ?? ""} min={f.de} permitirVazio onAplicar={(ate) => ir({ ate: ate || undefined })} />
         </Campo>
         <Campo label="Situação" className="w-full sm:w-[170px]">
           <Select value={f.situacao} onChange={(v) => ir({ situacao: v })} className="w-full">

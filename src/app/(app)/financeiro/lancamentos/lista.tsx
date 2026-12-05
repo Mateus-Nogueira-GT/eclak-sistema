@@ -1,5 +1,6 @@
 "use client";
 
+import { FiltroData } from "@/components/filtro-data";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -251,8 +252,8 @@ export function ListaLancamentos(p: Props) {
             ))}
             <option value="personalizado" disabled>Personalizado</option>
           </Select>
-          <input type="date" aria-label="De" className={cx(inputCls, "!w-[150px]")} value={f.de} onChange={(e) => e.target.value && ir({ de: e.target.value })} />
-          <input type="date" aria-label="Até" className={cx(inputCls, "!w-[150px]")} value={f.ate} onChange={(e) => e.target.value && ir({ ate: e.target.value })} />
+          <FiltroData aria-label="De" className={cx(inputCls, "!w-[150px]")} valor={f.de} onAplicar={(de) => ir({ de })} />
+          <FiltroData aria-label="Até" className={cx(inputCls, "!w-[150px]")} valor={f.ate} onAplicar={(ate) => ir({ ate })} />
         </form>
         <div className="flex flex-wrap items-end gap-3 px-5 pt-3">
           <Select value={f.situacao ?? ""} onChange={(s) => ir({ situacao: s || undefined })}>
