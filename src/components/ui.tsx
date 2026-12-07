@@ -107,14 +107,17 @@ export function Stat({ label, value, sub, grande }: { label: string; value: Reac
 
 export function Tabs<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode }[] }) {
   return (
-    <div className="flex max-w-full gap-6 overflow-x-auto border-b border-linha">
+    // A linha de baixo é uma sombra interna (não borda + -mb-px), para a faixa não ganhar 1px de rolagem vertical.
+    <div role="tablist" className="flex max-w-full gap-6 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-linha)]">
       {options.map((o) => (
         <button
           type="button"
+          role="tab"
+          aria-selected={value === o.value}
           key={o.value}
           onClick={() => onChange(o.value)}
           className={cx(
-            "-mb-px cursor-pointer whitespace-nowrap border-b-2 pb-2.5 pt-1 text-[14px] transition-colors",
+            "cursor-pointer whitespace-nowrap border-b-2 pb-2.5 pt-1 text-[14px] transition-colors",
             value === o.value ? "border-verde font-bold text-verde" : "border-transparent font-medium text-cinza hover:text-texto",
           )}
         >

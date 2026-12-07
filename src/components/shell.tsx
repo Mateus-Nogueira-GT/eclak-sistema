@@ -88,9 +88,9 @@ export function Shell({
   const visiveis = areas
     .map((a) => ({ ...a, itens: a.itens.filter((i) => podeAcessar(perfil, i.href)) }))
     .filter((a) => a.itens.length);
-  // Fora das áreas (por exemplo, /avisos, que só tem o sino): nenhuma área marcada; a barra de baixo mostra a primeira.
   const casada = visiveis.find((a) => a.itens.some((i) => ativo(path, i.href)));
-  const atual = casada ?? visiveis[0];
+  // Fora das áreas (por exemplo, /avisos): sem barra de baixo, para não sugerir o submenu de outra área.
+  const atual = casada;
 
   return (
     <div className="flex min-h-screen flex-col bg-white">
@@ -127,18 +127,18 @@ export function Shell({
             </div>
           </div>
         </div>
-        <div className="border-b border-linha bg-fundo">
-          <nav className="mx-auto flex h-[46px] max-w-[1440px] items-stretch gap-6 overflow-x-auto px-4 md:gap-7 md:px-8" aria-label={atual.titulo}>
+        {atual && <div className="bg-fundo shadow-[inset_0_-1px_0_var(--color-linha)]">
+          <nav className="mx-auto flex h-[46px] max-w-[1440px] items-stretch gap-6 overflow-x-auto overflow-y-hidden px-4 md:gap-7 md:px-8" aria-label={atual.titulo}>
             {atual.itens.map((m) => {
               const on = ativo(path, m.href);
               return (
-                <Link key={m.href} href={m.href} className={cx("-mb-px flex items-center gap-2 whitespace-nowrap border-b-2 text-[14px] transition-colors", on ? "border-verde font-bold text-verde" : "border-transparent font-medium text-cinza hover:text-texto")}>
+                <Link key={m.href} href={m.href} className={cx("flex items-center gap-2 whitespace-nowrap border-b-2 text-[14px] transition-colors", on ? "border-verde font-bold text-verde" : "border-transparent font-medium text-cinza hover:text-texto")}>
                   {m.label}
                 </Link>
               );
             })}
           </nav>
-        </div>
+        </div>}
       </header>
       {iaLigada && (
         <ChatIA
@@ -157,7 +157,7 @@ export function Shell({
           onClick={() => setChatAberto(true)}
           aria-label="Abrir o chat com IA"
           aria-expanded={chatAberto}
-          className="fixed bottom-5 right-5 z-40 flex h-14 cursor-pointer items-center gap-2 rounded-full bg-terracota pl-4 pr-5 text-[14.5px] font-bold text-white shadow-[0_8px_24px_rgba(51,49,50,0.28)] hover:brightness-95 max-md:w-14 max-md:justify-center max-md:p-0 print:hidden"
+          className="fixed bottom-5 right-5 z-40 flex h-14 cursor-pointer items-center gap-2 rounded-full bg-terracota-forte pl-4 pr-5 text-[14.5px] font-bold text-white shadow-[0_8px_24px_rgba(51,49,50,0.28)] hover:brightness-95 max-md:w-14 max-md:justify-center max-md:p-0 print:hidden"
         >
           <MessagesSquare size={20} /> <span className="max-md:hidden">Chat com IA</span>
         </button>

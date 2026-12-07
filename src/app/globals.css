@@ -4,12 +4,14 @@
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-bodoni), "Newsreader", Georgia, serif;
   --color-terracota: #F26531;
+  /* Terracota para fundo de texto branco (4,7:1, WCAG AA). */
+  --color-terracota-forte: #C84B1C;
   --color-petroleo: #2E5C71;
   --color-verde: #2E5C71;
   --color-grafite: #2E5C71;
   --color-agua: #2F8F6B;
   --color-ouro: #D9A441;
-  --color-cinza: #6B7A86;
+  --color-cinza: #5F6E7A; /* 5,2:1 no branco e 4,9:1 no fundo (WCAG AA) */
   --color-texto: #333132;
   --color-linha: #E1E3E5;
   --color-fundo: #F6F7F8;
