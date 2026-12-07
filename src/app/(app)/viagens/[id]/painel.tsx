@@ -72,6 +72,11 @@ export function Painel({
   /** Resposta do último envio de negociação ("Negociação aprovada: V3" / "A negociação foi para o Diretor"). */
   const [aviso, setAviso] = useState<string | null>(null);
   const negociacao = modo === "negociacao";
+  /** Cotação, na barra de etapas: abre a comparação de fornecedores e rola até as abas. */
+  function irParaCotacao() {
+    setAba("comparacao");
+    document.getElementById("cotacao")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
   const aguardando = ficha.status === "aguardando_aprovacao";
   const editavel = !aguardando;
@@ -123,6 +128,7 @@ export function Painel({
         consultor={ficha.consultor.nome}
         etapa={ficha.status === "aguardando_aprovacao" || ficha.status === "aprovado" ? "aprovacao" : "precificacao"}
         href={`/viagens/${ficha.id}`}
+        aoIrParaCotacao={irParaCotacao}
         right={
           <>
             <StatusOrcamentoBadge status={ficha.status} />
@@ -295,7 +301,7 @@ export function Painel({
         )}
       </div>
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+      <div id="cotacao" className="mb-4 flex scroll-mt-28 flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <Tabs value={aba} onChange={setAba} options={abas} />
         {!negociacao && <div className="flex flex-wrap gap-2">
           {!aguardando && (

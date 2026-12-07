@@ -34,6 +34,7 @@ export function Bilhete({
   etapa,
   href,
   vendida = false,
+  aoIrParaCotacao,
   right,
 }: {
   codigo: string;
@@ -48,6 +49,8 @@ export function Bilhete({
   href?: string;
   /** Viagem vendida: libera os links de Roteiro, Tarefas e Dailies. */
   vendida?: boolean;
+  /** Antes da venda, o clique em Cotação chama esta função (a página abre a aba da cotação e rola até ela). */
+  aoIrParaCotacao?: () => void;
   right?: ReactNode;
 }) {
   const iAtual = ETAPAS.findIndex((e) => e.id === etapa);
@@ -119,7 +122,9 @@ export function Bilhete({
           );
           return (
             <span key={e.id} className="flex items-center gap-1">
-              {destino ? (
+              {e.id === "cotacao" && !vendida && aoIrParaCotacao ? (
+                <button type="button" onClick={aoIrParaCotacao} className={cx(cls, !on && "hover:bg-fundo")}>{dentro}</button>
+              ) : destino ? (
                 <Link href={destino} className={cx(cls, !on && "hover:bg-fundo")} aria-current={on ? "step" : undefined}>{dentro}</Link>
               ) : (
                 <span className={cls} aria-disabled={!ativa || undefined} title={dica}>
