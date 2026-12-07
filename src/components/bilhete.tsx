@@ -19,7 +19,9 @@ export type PassageiroBilhete = { nome: string; removido?: boolean };
 
 /**
  * Cabeçalho de viagem, no formato de um bilhete: o código no canhoto azul, os dados da viagem ao lado e, embaixo,
- * em que etapa a viagem está. Só Precificação e Aprovação existem nesta fatia; as demais aparecem desabilitadas.
+ * em que etapa a viagem está. Precificação (e Cotação, antes da venda) leva à própria página da viagem; Roteiro, Tarefas e Dailies
+ * viram links quando a viagem está vendida (antes, desabilitados com a dica "Disponível depois da venda"); Compras
+ * ainda não existe ("Em breve").
  */
 export function Bilhete({
   codigo,
@@ -31,6 +33,7 @@ export function Bilhete({
   consultor,
   etapa,
   href,
+  vendida = false,
   right,
 }: {
   codigo: string;
@@ -41,8 +44,10 @@ export function Bilhete({
   passageiros: PassageiroBilhete[];
   consultor: string;
   etapa: EtapaViagem;
-  /** Rota da precificação (a etapa vira link). */
+  /** Rota da página da viagem (Cotação e Precificação viram link; com a viagem vendida, Roteiro, Tarefas e Dailies também). */
   href?: string;
+  /** Viagem vendida: libera os links de Roteiro, Tarefas e Dailies. */
+  vendida?: boolean;
   right?: ReactNode;
 }) {
   const iAtual = ETAPAS.findIndex((e) => e.id === etapa);
@@ -90,11 +95,20 @@ export function Bilhete({
       <nav aria-label="Etapas da viagem" className="mt-3 flex items-center gap-1 overflow-x-auto text-[13.5px]">
         {ETAPAS.map((e, i) => {
           const on = e.id === etapa;
+          const operacao = e.id === "roteiro" || e.id === "tarefas" || e.id === "dailies";
           const feita = i < iAtual && (e.id === "precificacao" || e.id === "aprovacao");
-          const ativa = e.id === "precificacao" || e.id === "aprovacao";
+          const destino = !href
+            ? undefined
+            : e.id === "precificacao" || (e.id === "cotacao" && !vendida)
+              ? href
+              : operacao && vendida
+                ? `${href}/${e.id}`
+                : undefined;
+          const ativa = e.id === "cotacao" || e.id === "precificacao" || e.id === "aprovacao" || (operacao && vendida);
+          const dica = e.id === "compras" ? "Em breve" : operacao && !vendida ? "Disponível depois da venda" : undefined;
           const cls = cx(
             "flex items-center gap-1.5 whitespace-nowrap rounded-[5px] px-2.5 py-1.5",
-            on ? "bg-verde font-bold text-white" : feita ? "font-semibold text-verde" : "font-medium text-cinza",
+            on ? "bg-verde font-bold text-white" : feita ? "font-semibold text-verde" : ativa ? "font-medium text-texto" : "font-medium text-cinza",
             !ativa && "cursor-not-allowed opacity-60",
           );
           const dentro = (
@@ -103,13 +117,15 @@ export function Bilhete({
               {e.nome}
             </>
           );
-          const linkavel = e.id === "precificacao" && href;
           return (
             <span key={e.id} className="flex items-center gap-1">
-              {linkavel ? (
-                <Link href={href} className={cx(cls, !on && "hover:bg-fundo")}>{dentro}</Link>
+              {destino ? (
+                <Link href={destino} className={cx(cls, !on && "hover:bg-fundo")} aria-current={on ? "step" : undefined}>{dentro}</Link>
               ) : (
-                <span className={cls} aria-disabled={!ativa || undefined}>{dentro}</span>
+                <span className={cls} aria-disabled={!ativa || undefined} title={dica}>
+                  {dentro}
+                  {dica && <span className="sr-only">: {dica.toLowerCase()}</span>}
+                </span>
               )}
               {i < ETAPAS.length - 1 && <span className="h-px w-5 bg-[#C9CDD1]" />}
             </span>

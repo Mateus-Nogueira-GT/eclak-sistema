@@ -18,6 +18,7 @@ export function BilheteVenda({ v, tom }: { v: Cabecalho; tom: "agua" | "ouro" | 
       consultor={v.consultor}
       etapa="aprovacao"
       href={`/viagens/${v.id}`}
+      vendida
       right={<Badge tom={tom}>{v.rotuloStatus}</Badge>}
     />
   );
