@@ -58,6 +58,12 @@ function periodos(hoje: string): { id: string; rotulo: string; de: string; ate: 
   ];
 }
 
+/** Estado de tela que sobrevive à remontagem da lista (cada filtro remonta). */
+const memoria = { avancados: false, personalizado: false };
+function lembrar(mudar: Partial<typeof memoria>) {
+  Object.assign(memoria, mudar);
+}
+
 /** Etiqueta da conta com vínculo (só se baixa pela lista: edita e cancela pelo Estoque ou pelo caso de reembolso). */
 const ROTULO_VINCULO: Record<NonNullable<LinhaLancamento["vinculo"]>, string> = { estoque: "Estoque", reembolso: "Reembolso" };
 
@@ -92,15 +98,15 @@ export function ListaLancamentos(p: Props) {
   const router = useRouter();
   const [pendente, iniciar] = useTransition();
   const [busca, setBusca] = useState(f.busca ?? "");
-  // "Mais filtros": começa aberto quando algum filtro do painel está em uso e abre sozinho quando a contagem passa a
-  // ser maior que zero (por exemplo, ao chegar por um link com `base=baixa`).
+  // A lista é remontada a cada filtro (`key` em page.tsx), então o que a pessoa abriu fica em `memoria` (vale até
+  // recarregar a página). "Mais filtros" começa aberto quando algum filtro do painel está em uso ou quando a pessoa
+  // o deixou aberto; as datas De/Até aparecem com "Personalizado" (escolhido ou porque o intervalo não é um atalho).
   const nAvancados = filtrosAvancadosAtivos(f);
-  const [avancados, setAvancados] = useState(nAvancados > 0);
-  const [nAnterior, setNAnterior] = useState(nAvancados);
-  if (nAvancados !== nAnterior) {
-    setNAnterior(nAvancados);
-    if (nAvancados > 0) setAvancados(true);
-  }
+  const [avancados, setAvancadosLocal] = useState(nAvancados > 0 || memoria.avancados);
+  const setAvancados = (v: boolean) => {
+    lembrar({ avancados: v });
+    setAvancadosLocal(v);
+  };
   const [baixando, setBaixando] = useState<LinhaLancamento | null>(null);
   const [marcadas, setMarcadas] = useState<Map<Chave, LinhaLancamento>>(new Map());
   const [dataLote, setDataLote] = useState(hoje);
@@ -121,7 +127,9 @@ export function ListaLancamentos(p: Props) {
   };
   const nomeCategoria = new Map(p.categorias.flatMap((g) => g.categorias.map((c) => [c.id, c.nome] as const)));
   const lista = periodos(hoje);
-  const periodoAtual = lista.find((x) => x.de === f.de && x.ate === f.ate)?.id ?? "personalizado";
+  const atalho = lista.find((x) => x.de === f.de && x.ate === f.ate)?.id;
+  const [pediuDatas, setPediuDatas] = useState(memoria.personalizado);
+  const periodoAtual = pediuDatas || !atalho ? "personalizado" : atalho;
   const pagar = f.lado === "pagar";
   const ladoMarcado = marcadas.size > 0 ? [...marcadas.values()][0].lado : null;
   const somaMarcadas = [...marcadas.values()].reduce((t, l) => t + l.valorPrevisto, 0n);
@@ -256,23 +264,35 @@ export function ListaLancamentos(p: Props) {
           <Select
             value={periodoAtual}
             onChange={(id) => {
+              if (id === "personalizado") {
+                lembrar({ personalizado: true });
+                setPediuDatas(true);
+                return;
+              }
               const x = lista.find((y) => y.id === id);
-              if (x) ir({ de: x.de, ate: x.ate });
+              if (!x) return;
+              lembrar({ personalizado: false });
+              setPediuDatas(false);
+              ir({ de: x.de, ate: x.ate });
             }}
           >
             {lista.map((x) => (
               <option key={x.id} value={x.id}>{x.rotulo}</option>
             ))}
-            <option value="personalizado" disabled>Personalizado</option>
+            <option value="personalizado">Personalizado</option>
           </Select>
-          <FiltroData aria-label="De" className={cx(inputCls, "!w-[150px]")} valor={f.de} onAplicar={(de) => ir({ de })} />
-          <FiltroData aria-label="Até" className={cx(inputCls, "!w-[150px]")} valor={f.ate} onAplicar={(ate) => ir({ ate })} />
+          {periodoAtual === "personalizado" && (
+            <>
+              <FiltroData aria-label="De" className={cx(inputCls, "!w-[150px]")} valor={f.de} onAplicar={(de) => ir({ de })} />
+              <FiltroData aria-label="Até" className={cx(inputCls, "!w-[150px]")} valor={f.ate} onAplicar={(ate) => ir({ ate })} />
+            </>
+          )}
           <Botao
             type="button"
             variante="secundario"
             aria-expanded={avancados}
             aria-controls="filtros-avancados"
-            onClick={() => setAvancados((a) => !a)}
+            onClick={() => setAvancados(!avancados)}
           >
             Mais filtros{nAvancados > 0 ? ` (${nAvancados})` : ""}
             <ChevronDown size={14} aria-hidden className={cx("transition-transform motion-reduce:transition-none", avancados && "rotate-180")} />

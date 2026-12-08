@@ -34,12 +34,20 @@ export function MenuMais({ itens, ativo, atual }: { itens: ItemMenu[]; ativo: bo
       setAberto(false);
       botao.current?.focus();
     }
+    // Foco saiu do botão e do menu (Tab depois do último item): fecha.
+    function saiu(e: FocusEvent) {
+      if (e.relatedTarget && !caixa.current?.contains(e.relatedTarget as Node)) setAberto(false);
+    }
+    // Esc no documento (em captura): no Safari e no Firefox do Mac o clique não dá foco ao botão. O stopPropagation
+    // impede que o Esc feche também o painel do chat.
     document.addEventListener("pointerdown", fora);
+    document.addEventListener("keydown", tecla, true);
     const el = caixa.current;
-    el?.addEventListener("keydown", tecla);
+    el?.addEventListener("focusout", saiu);
     return () => {
       document.removeEventListener("pointerdown", fora);
-      el?.removeEventListener("keydown", tecla);
+      document.removeEventListener("keydown", tecla, true);
+      el?.removeEventListener("focusout", saiu);
     };
   }, [aberto]);
 
@@ -50,7 +58,7 @@ export function MenuMais({ itens, ativo, atual }: { itens: ItemMenu[]; ativo: bo
         type="button"
         aria-haspopup="menu"
         aria-expanded={aberto}
-        aria-controls={id}
+        aria-controls={aberto ? id : undefined}
         onClick={() => setAberto((a) => !a)}
         className={cx(
           "flex cursor-pointer items-center gap-1 whitespace-nowrap border-b-2 text-[14px] transition-colors",

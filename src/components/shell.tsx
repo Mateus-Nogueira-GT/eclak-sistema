@@ -90,7 +90,8 @@ export function Shell({
   const [chatAberto, setChatAberto] = useState(false);
   // Botão do chat: recolhe para o ícone ao rolar (só a passagem pelo limite muda o estado, não cada pixel).
   const [rolado, setRolado] = useState(false);
-  const [chatEmFoco, setChatEmFoco] = useState(false);
+  const [chatSobMouse, setChatSobMouse] = useState(false);
+  const [chatComFoco, setChatComFoco] = useState(false);
   useEffect(() => {
     function aoRolar() {
       setRolado(chatRecolhido(window.scrollY, false));
@@ -101,7 +102,7 @@ export function Shell({
       window.removeEventListener("scroll", aoRolar);
     };
   }, []);
-  const recolhido = rolado && !chatEmFoco;
+  const recolhido = rolado && !chatSobMouse && !chatComFoco;
   const visiveis = areas
     .map((a) => ({ ...a, itens: a.itens.filter((i) => podeAcessar(perfil, i.href)) }))
     .filter((a) => a.itens.length);
@@ -174,13 +175,18 @@ export function Shell({
       {iaLigada && !chatAberto && (
         <button
           type="button"
-          onClick={() => setChatAberto(true)}
+          onClick={() => {
+            // O botão some ao abrir o chat (sem blur nem mouseleave): volta limpo quando o chat fecha.
+            setChatSobMouse(false);
+            setChatComFoco(false);
+            setChatAberto(true);
+          }}
           aria-label="Abrir o chat com IA"
           aria-expanded={chatAberto}
-          onMouseEnter={() => setChatEmFoco(true)}
-          onMouseLeave={() => setChatEmFoco(false)}
-          onFocus={() => setChatEmFoco(true)}
-          onBlur={() => setChatEmFoco(false)}
+          onMouseEnter={() => setChatSobMouse(true)}
+          onMouseLeave={() => setChatSobMouse(false)}
+          onFocus={() => setChatComFoco(true)}
+          onBlur={() => setChatComFoco(false)}
           className={cx(
             "fixed bottom-5 right-5 z-40 flex h-14 cursor-pointer items-center gap-2 rounded-full bg-terracota-forte pl-4 pr-5 text-[14.5px] font-bold text-white shadow-[0_8px_24px_rgba(51,49,50,0.28)] transition-[width,padding] duration-150 hover:brightness-95 motion-reduce:transition-none max-md:w-14 max-md:justify-center max-md:p-0 print:hidden",
             recolhido && "md:w-14 md:justify-center md:p-0",
