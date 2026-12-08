@@ -1,6 +1,8 @@
 import { viagemClienteNovoSchema } from "@/domain/viagens-entrada";
 import { describe, expect, it } from "vitest";
 import {
+  margemAbaixo,
+  margemDaLinha,
   GRUPOS_VIAGENS,
   ROTULOS_STATUS_ORCAMENTO,
   STATUS_ORCAMENTO,
@@ -88,5 +90,37 @@ describe("filtroDaListaDeViagens", () => {
     expect(filtroDaListaDeViagens({}).incluirConciliadas).toBe(false);
     expect(filtroDaListaDeViagens({ encerradas: "1" }).incluirConciliadas).toBe(true);
     expect(filtroDaListaDeViagens({ busca: ["a", "b"], status: ["vendida", "aprovado"] })).toMatchObject({ busca: "a", status: "vendida" });
+  });
+});
+
+describe("margemDaLinha", () => {
+  it("vendida: planejada → real, abaixo da referência", () => {
+    expect(margemDaLinha({ status: "vendida", margemVendida: { planejadaPct: "21.0", realPct: "8.1" } }, "19"))
+      .toEqual({ tipo: "vendida", planejadaPct: "21.0", realPct: "8.1", abaixo: true });
+  });
+  it("vendida sem margem real: real nula e sem destaque", () => {
+    expect(margemDaLinha({ status: "vendida", margemVendida: { planejadaPct: "21.0", realPct: null } }, "19"))
+      .toEqual({ tipo: "vendida", planejadaPct: "21.0", realPct: null, abaixo: false });
+  });
+  it("vendida sem margemVendida: vazio", () => {
+    expect(margemDaLinha({ status: "vendida" }, "19")).toEqual({ tipo: "vazio" });
+  });
+  it("em edição com margem calculada: líquida", () => {
+    expect(margemDaLinha({ status: "em_edicao", estrategico: { preco: 100n, margemPct: "17.2" } }, "19"))
+      .toEqual({ tipo: "liquida", pct: "17.2" });
+  });
+  it("erro, sem camada ou margem nula: vazio", () => {
+    expect(margemDaLinha({ status: "em_edicao", estrategico: { erro: "x" } }, null)).toEqual({ tipo: "vazio" });
+    expect(margemDaLinha({ status: "em_edicao" }, null)).toEqual({ tipo: "vazio" });
+    expect(margemDaLinha({ status: "em_edicao", estrategico: { preco: null, margemPct: null } }, null)).toEqual({ tipo: "vazio" });
+  });
+  it("sem referência: nunca abaixo", () => {
+    expect(margemDaLinha({ status: "vendida", margemVendida: { planejadaPct: "21.0", realPct: "8.1" } }, null))
+      .toMatchObject({ abaixo: false });
+  });
+  it("margemAbaixo compara texto sem ponto flutuante", () => {
+    expect(margemAbaixo("8.1", "19")).toBe(true);
+    expect(margemAbaixo("19.000", "19")).toBe(false);
+    expect(margemAbaixo("-2", "0")).toBe(true);
   });
 });

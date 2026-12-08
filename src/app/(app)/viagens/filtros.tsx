@@ -59,14 +59,19 @@ export function Filtros({ inicial, consultores }: { inicial: Valores; consultore
         <option value="">Todos os consultores</option>
         {consultores.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
       </Select>
-      <label className="flex items-center gap-2 text-[13px] text-cinza">
-        De
-        <FiltroData aria-label="Viagens de" className={campoData} valor={v.de} permitirVazio onAplicar={(de) => aplicar({ ...v, de })} />
-      </label>
-      <label className="flex items-center gap-2 text-[13px] text-cinza">
-        Até
-        <FiltroData aria-label="Viagens até" className={campoData} valor={v.ate} permitirVazio onAplicar={(ate) => aplicar({ ...v, ate })} />
-      </label>
+      {/* De e Até num grupo só: ao quebrar a linha, os dois descem juntos. */}
+      <fieldset className="flex flex-wrap items-center gap-2 text-[13px] text-cinza sm:flex-nowrap">
+        <legend className="sr-only">Período</legend>
+        <span aria-hidden className="font-semibold text-texto">Período</span>
+        <label className="flex items-center gap-2">
+          De
+          <FiltroData aria-label="Viagens de" className={campoData} valor={v.de} permitirVazio onAplicar={(de) => aplicar({ ...v, de })} />
+        </label>
+        <label className="flex items-center gap-2">
+          Até
+          <FiltroData aria-label="Viagens até" className={campoData} valor={v.ate} permitirVazio onAplicar={(ate) => aplicar({ ...v, ate })} />
+        </label>
+      </fieldset>
       <label className="flex cursor-pointer items-center gap-2 text-[14px] text-texto">
         <input type="checkbox" className="h-4 w-4 accent-verde" checked={v.encerradas} onChange={(e) => aplicar({ ...v, encerradas: e.target.checked })} />
         Incluir concluídas

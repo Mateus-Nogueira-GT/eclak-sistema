@@ -83,3 +83,43 @@ export function filtroDaListaDeViagens(sp: Record<string, string | string[] | un
   }
   return { busca, status, consultorId, de: de || undefined, ate: ate || undefined, incluirConciliadas: um("encerradas") === "1" };
 }
+
+/** Percentuais em texto ("17.2", "19.000"): a < b sem ponto flutuante. */
+export function margemAbaixo(a: string, b: string): boolean {
+  const m = (p: string) => {
+    const neg = p.trim().startsWith("-");
+    const [i, d = ""] = p.trim().replace("-", "").split(".");
+    const v = BigInt(i || "0") * 1000n + BigInt(d.padEnd(3, "0").slice(0, 3));
+    return neg ? -v : v;
+  };
+  return m(a) < m(b);
+}
+
+export type MargemDaLinha =
+  | { tipo: "vazio" }
+  | { tipo: "liquida"; pct: string }
+  | { tipo: "vendida"; planejadaPct: string; realPct: string | null; abaixo: boolean };
+
+/**
+ * Coluna "Margem" da lista de viagens (spec 2026-12-07-ajustes-layout-auditoria §4.2): vendida mostra planejada → real
+ * (destaque quando a real fica abaixo da referência); não vendida mostra a margem líquida; o resto, vazio. Tipo
+ * estrutural para o domínio não depender de `src/server`.
+ */
+export function margemDaLinha(
+  o: {
+    status: StatusOrcamento;
+    estrategico?: { preco: bigint | null; margemPct: string | null } | { erro: string };
+    margemVendida?: { planejadaPct: string; realPct: string | null };
+  },
+  referenciaPct: string | null,
+): MargemDaLinha {
+  if (o.status === "vendida") {
+    if (!o.margemVendida) return { tipo: "vazio" };
+    const { planejadaPct, realPct } = o.margemVendida;
+    return { tipo: "vendida", planejadaPct, realPct, abaixo: realPct !== null && referenciaPct !== null && margemAbaixo(realPct, referenciaPct) };
+  }
+  if (o.estrategico && "margemPct" in o.estrategico && o.estrategico.margemPct !== null) {
+    return { tipo: "liquida", pct: o.estrategico.margemPct };
+  }
+  return { tipo: "vazio" };
+}
