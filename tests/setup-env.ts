@@ -18,6 +18,16 @@ export const VARIAVEIS_DE_INTEGRACAO = [
   "IA_MODELO",
   // Vazio é o endereço oficial (e os testes usam `fetch` falso).
   "OPENROUTER_API_URL",
+  "WOOBA_DEVELOPER_TOKEN",
+  "WOOBA_DEVELOPER_ACCESS_CODE",
+  "WOOBA_CHAVE_PUBLICA",
+  "WOOBA_AEREO_URL",
+  "WOOBA_AEREO_LOGIN",
+  "WOOBA_AEREO_SENHA",
+  "WOOBA_VENDAS_URL",
+  "WOOBA_VENDAS_IDENTIFICADOR",
+  "WOOBA_VENDAS_SENHA",
+  "WOOBA_WEBHOOK_SEGREDO",
 ] as const;
 
 for (const nome of VARIAVEIS_DE_INTEGRACAO) process.env[nome] = "";

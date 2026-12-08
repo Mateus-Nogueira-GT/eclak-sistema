@@ -3,7 +3,7 @@
 // continua no enum `integracao_fila` do banco (sem migração). Linhas antigas com ele são ignoradas pela fila e pelas
 // telas (ver `ehIntegracaoFila`).
 
-export const INTEGRACOES = ["drive", "ia", "hotelaria", "agendador"] as const;
+export const INTEGRACOES = ["drive", "ia", "hotelaria", "agendador", "wooba_aereo", "wooba_vendas"] as const;
 export type Integracao = (typeof INTEGRACOES)[number];
 
 /** Integrações que mandam pela fila `integracao_envios` (as outras chamam na hora ou não chamam). */

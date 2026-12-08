@@ -20,7 +20,7 @@ const t = new Date("2027-01-10T12:00:00.000Z");
 
 describe("constantes", () => {
   it("valores exatos", () => {
-    expect(INTEGRACOES).toEqual(["drive", "ia", "hotelaria", "agendador"]);
+    expect(INTEGRACOES).toEqual(["drive", "ia", "hotelaria", "agendador", "wooba_aereo", "wooba_vendas"]);
     expect(INTEGRACOES_FILA).toEqual(["drive"]);
     expect(SITUACOES_ENVIO).toEqual(["pendente", "enviando", "enviado", "falhou"]);
     expect(MAX_TENTATIVAS).toBe(6);

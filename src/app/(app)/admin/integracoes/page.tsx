@@ -121,12 +121,24 @@ function CorpoDoCartao({ c, site }: { c: CartaoIntegracao; site: string }) {
           {soLeitura && <p className="text-[13px] leading-relaxed text-cinza">{soLeitura}</p>}
         </>
       )}
+      {c.integracao === "wooba_vendas" && (
+        <ul className="space-y-2">
+          <Rota
+            metodo="POST"
+            caminho={`${site}/api/wooba/notificacao/<WOOBA_WEBHOOK_SEGREDO>`}
+            quando="Quando uma venda muda no SakuraClick"
+            faz="Notification Url para a Sakura cadastrar; só recebe o aviso por enquanto"
+          />
+        </ul>
+      )}
     </div>
   );
 }
 
 /** O "Testar conexão" do Drive só lê: passar não prova que o envio (que escreve) vai funcionar. */
 const SO_LEITURA: Partial<Record<CartaoIntegracao["integracao"], string>> = {
+  wooba_aereo: "O teste só pergunta quais sistemas aéreos atendem São Paulo → Rio. Nada é reservado nem emitido.",
+  wooba_vendas: "O teste só lista as vendas das últimas 24 horas. Nada é alterado na Sakura.",
   drive:
     "O teste só lê a pasta raiz. Para os envios e ações pelo chat, a conta de serviço precisa ser Editor (ou Gerente de conteúdo) do drive compartilhado.",
 };

@@ -35,6 +35,14 @@ const NOMES: Record<Integracao, { nome: string; descricao: string }> = {
     nome: "Expedia TAAP e Infotera (New Age)",
     descricao: "Busca de hotelaria direto nas plataformas.",
   },
+  wooba_aereo: {
+    nome: "Sakura (Wooba): busca de voos",
+    descricao: "Busca voos e tarifas reais pela API Aéreo da Wooba, usada pela Sakura.",
+  },
+  wooba_vendas: {
+    nome: "Sakura (Wooba): vendas",
+    descricao: "Lê as vendas feitas no SakuraClick pela API Sales da Wooba e recebe os avisos de mudança.",
+  },
   agendador: {
     nome: "Agendador",
     descricao: "Chama o sistema em horários fixos para mandar o que ficou na fila e gerar os dailies.",

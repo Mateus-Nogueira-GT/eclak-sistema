@@ -1,0 +1,308 @@
+{
+ "Data": "/Date(1760449477909-0300)/",
+ "DataVersao": "12/09/2025",
+ "SessaoExpirada": false,
+ "Cia": [
+  {
+   "Id": 0,
+   "CodigoIata": "JJ",
+   "Descricao": "Tam"
+  }
+ ],
+ "DataIda": "/Date(1765681200000-0300)/",
+ "DataVolta": "/Date(1766199600000-0300)/",
+ "Destino": {
+  "Id": 0,
+  "CodigoIata": "RIO",
+  "Descricao": "RIO DE JANEIRO (RIO)"
+ },
+ "Exception": null,
+ "ExceptionPorSistema": null,
+ "Origem": {
+  "Id": 0,
+  "CodigoIata": "SAO",
+  "Descricao": "SAO PAULO (SAO)"
+ },
+ "QuantidadeAdultos": 1,
+ "QuantidadeBebes": 0,
+ "QuantidadeCriancas": 0,
+ "Recomendacoes": null,
+ "Rota": "D",
+ "TempoPesquisa": "00:00:01.7300000",
+ "ViagensMultiplosTrechos": null,
+ "ViagensTrecho1": [
+  {
+   "CiaMandatoria": {
+    "Id": 0,
+    "CodigoIata": "JJ",
+    "Descricao": "Tam"
+   },
+   "Destino": {
+    "Id": 0,
+    "CodigoIata": "GIG",
+    "Descricao": "GIG - RIO DE JANEIRO"
+   },
+   "Duracao": 60,
+   "Fornecedor": {
+    "Id": 0,
+    "Codigo": 62,
+    "Nome": "Latam"
+   },
+   "HouveAlteracaoDeValores": false,
+   "Id": 1179687,
+   "IdentificacaoDaViagem": "dAsAAB+LCAAAAAAABAC9lm9v",
+   "NumeroParadas": 0,
+   "Origem": {
+    "Id": 0,
+    "CodigoIata": "GRU",
+    "Descricao": "GRU - SAO PAULO"
+   },
+   "Preco": {
+    "Id": 0,
+    "EqCambio": 0,
+    "EqMoeda": null,
+    "Moeda": "BRL",
+    "PrecoAdulto": {
+     "Id": 0,
+     "EqValorTarifa": 0,
+     "EqValorTaxaServico": 0,
+     "FaixaEtaria": "ADT",
+     "Quantidade": 1,
+     "TaxasConsolidador": 0,
+     "ValorFee": 0,
+     "ValorRav": 0,
+     "ValorTarifa": 202.9,
+     "ValorTarifaNet": 202.9,
+     "ValorTaxaAssento": 0,
+     "ValorTaxaBagagem": 0,
+     "ValorTaxaCombustivel": 0,
+     "ValorTaxaEmbarque": 33.64,
+     "ValorTaxaMenorDesacompanhado": 0,
+     "ValorTaxaServico": 40
+    },
+    "PrecoBebe": null,
+    "PrecoCrianca": null,
+    "Tarifa": 0,
+    "TarifaOperadora": false,
+    "TarifaPrivada": false,
+    "Taxa": 73.64,
+    "TaxasConsolidador": 0,
+    "Total": 276.54,
+    "TotalGeral": 276.54,
+    "TotalTarifa": 202.9,
+    "TotalTarifaNet": 202.9,
+    "TotalTaxaAssento": 0,
+    "TotalTaxaBagagem": 0,
+    "TotalTaxaDeCombustivel": 0,
+    "TotalTaxaEmbarque": 33.64,
+    "TotalTaxaMenorDesacompanhado": 0,
+    "TotalTaxaServico": 40,
+    "TourCodeIdAplicado": 0,
+    "ValorEMD": 0,
+    "ValorFEE": 0,
+    "ValorRAV": 0
+   },
+   "Rota": "D",
+   "Segmento": "I",
+   "SubFornecedor": null,
+   "TempoDeDuracao": "01:00",
+   "Voos": [
+    {
+     "Id": 0,
+     "BagagemInclusa": false,
+     "BagagemIndicador": 2,
+     "BagagemPeso": 0,
+     "BagagemQuantidade": 0,
+     "BagagemUnidadeDeMedida": "KG PER BAG",
+     "Bagagens": null,
+     "BaseTarifariasReferenciaId": null,
+     "Cabine": "",
+     "Campo1": null,
+     "CiaMandatoria": {
+      "Id": 0,
+      "CodigoIata": "LA",
+      "Descricao": "Latam"
+     },
+     "CiaOperacional": {
+      "Id": 0,
+      "CodigoIata": "LA",
+      "Descricao": "Latam"
+     },
+     "Classe": "G",
+     "Companhia": null,
+     "Conexao": false,
+     "DataChegada": "/Date(1765728900000-0300)/",
+     "DataSaida": "/Date(1765725300000-0300)/",
+     "Destino": {
+      "Id": 0,
+      "CodigoIata": "GIG",
+      "Descricao": "GIG - RIO DE JANEIRO"
+     },
+     "Duracao": "01:00",
+     "DuracaoDaConexao": null,
+     "Equipamento": "321",
+     "Escalas": null,
+     "Familia": "Light",
+     "FamiliaCodigo": "LIG",
+     "GrupoDeSegmento": 0,
+     "HoraChegada": "1315",
+     "HoraSaida": "1215",
+     "Icone": "https://conteudo.travellink.com.br/woobasandbo/Logomarcas/companhiaico31.gif",
+     "InicioDoSegmento": false,
+     "Linha": null,
+     "LocalizadorCompanhia": null,
+     "Numero": "4672",
+     "Origem": {
+      "Id": 0,
+      "CodigoIata": "GRU",
+      "Descricao": "GRU - SAO PAULO"
+     },
+     "QuantidadeParadas": 0,
+     "Referencia": null,
+     "ReferenciaDoSegmento": null,
+     "Segmento": "I",
+     "SegmentoDeReferencia": null,
+     "Status": null
+    }
+   ],
+   "VoosReferenciaId": null
+  },
+  {
+   "CiaMandatoria": {
+    "Id": 0,
+    "CodigoIata": "JJ",
+    "Descricao": "Tam"
+   },
+   "Destino": {
+    "Id": 0,
+    "CodigoIata": "GIG",
+    "Descricao": "GIG - RIO DE JANEIRO"
+   },
+   "Duracao": 60,
+   "Fornecedor": {
+    "Id": 0,
+    "Codigo": 62,
+    "Nome": "Latam"
+   },
+   "HouveAlteracaoDeValores": false,
+   "Id": 2097191,
+   "IdentificacaoDaViagem": "dAsAAB+LCAAAAAAABAC9ll1v",
+   "NumeroParadas": 0,
+   "Origem": {
+    "Id": 0,
+    "CodigoIata": "GRU",
+    "Descricao": "GRU - SAO PAULO"
+   },
+   "Preco": {
+    "Id": 0,
+    "EqCambio": 0,
+    "EqMoeda": null,
+    "Moeda": "BRL",
+    "PrecoAdulto": {
+     "Id": 0,
+     "EqValorTarifa": 0,
+     "EqValorTaxaServico": 0,
+     "FaixaEtaria": "ADT",
+     "Quantidade": 1,
+     "TaxasConsolidador": 0,
+     "ValorFee": 0,
+     "ValorRav": 0,
+     "ValorTarifa": 202.9,
+     "ValorTarifaNet": 202.9,
+     "ValorTaxaAssento": 0,
+     "ValorTaxaBagagem": 0,
+     "ValorTaxaCombustivel": 0,
+     "ValorTaxaEmbarque": 33.64,
+     "ValorTaxaMenorDesacompanhado": 0,
+     "ValorTaxaServico": 40
+    },
+    "PrecoBebe": null,
+    "PrecoCrianca": null,
+    "Tarifa": 0,
+    "TarifaOperadora": false,
+    "TarifaPrivada": false,
+    "Taxa": 73.64,
+    "TaxasConsolidador": 0,
+    "Total": 276.54,
+    "TotalGeral": 276.54,
+    "TotalTarifa": 202.9,
+    "TotalTarifaNet": 202.9,
+    "TotalTaxaAssento": 0,
+    "TotalTaxaBagagem": 0,
+    "TotalTaxaDeCombustivel": 0,
+    "TotalTaxaEmbarque": 33.64,
+    "TotalTaxaMenorDesacompanhado": 0,
+    "TotalTaxaServico": 40,
+    "TourCodeIdAplicado": 0,
+    "ValorEMD": 0,
+    "ValorFEE": 0,
+    "ValorRAV": 0
+   },
+   "Rota": "D",
+   "Segmento": "I",
+   "SubFornecedor": null,
+   "TempoDeDuracao": "01:00",
+   "Voos": [
+    {
+     "Id": 0,
+     "BagagemInclusa": false,
+     "BagagemIndicador": 2,
+     "BagagemPeso": 0,
+     "BagagemQuantidade": 0,
+     "BagagemUnidadeDeMedida": "KG PER BAG",
+     "Bagagens": null,
+     "BaseTarifariasReferenciaId": null,
+     "Cabine": "",
+     "Campo1": null,
+     "CiaMandatoria": {
+      "Id": 0,
+      "CodigoIata": "LA",
+      "Descricao": "Latam"
+     },
+     "CiaOperacional": {
+      "Id": 0,
+      "CodigoIata": "LA",
+      "Descricao": "Latam"
+     },
+     "Classe": "G",
+     "Companhia": null,
+     "Conexao": false,
+     "DataChegada": "/Date(1765766400000-0300)/",
+     "DataSaida": "/Date(1765762800000-0300)/",
+     "Destino": {
+      "Id": 0,
+      "CodigoIata": "GIG",
+      "Descricao": "GIG - RIO DE JANEIRO"
+     },
+     "Duracao": "01:00",
+     "DuracaoDaConexao": null,
+     "Equipamento": "320",
+     "Escalas": null,
+     "Familia": "Light",
+     "FamiliaCodigo": "LIG",
+     "GrupoDeSegmento": 0,
+     "HoraChegada": "2340",
+     "HoraSaida": "2240",
+     "Icone": "https://conteudo.travellink.com.br/woobasandbo/Logomarcas/companhiaico31.gif",
+     "InicioDoSegmento": false,
+     "Linha": null,
+     "LocalizadorCompanhia": null,
+     "Numero": "3352",
+     "Origem": {
+      "Id": 0,
+      "CodigoIata": "GRU",
+      "Descricao": "GRU - SAO PAULO"
+     },
+     "QuantidadeParadas": 0,
+     "Referencia": null,
+     "ReferenciaDoSegmento": null,
+     "Segmento": "I",
+     "SegmentoDeReferencia": null,
+     "Status": null
+    }
+   ],
+   "VoosReferenciaId": null
+  }
+ ],
+ "ViagensTrecho2": null
+}

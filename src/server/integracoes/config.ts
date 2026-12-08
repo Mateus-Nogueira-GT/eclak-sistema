@@ -7,12 +7,17 @@ import { urlDeTeste } from "./http";
 
 type Ambiente = Record<string, string | undefined>;
 
+/** Comuns às APIs da Wooba (Sakura/Travellink): headers `Developer-Token` e `Developer-Access-Code`. */
+const WOOBA_COMUM = ["WOOBA_DEVELOPER_TOKEN", "WOOBA_DEVELOPER_ACCESS_CODE", "WOOBA_CHAVE_PUBLICA"] as const;
+
 export const VARIAVEIS: Record<Integracao, readonly string[]> = {
   drive: ["GOOGLE_SA_EMAIL", "GOOGLE_SA_CHAVE", "GOOGLE_DRIVE_PASTA_RAIZ_ID"],
   ia: ["OPENROUTER_API_KEY"],
   // Sem contrato nem documentação: nenhuma variável e sempre desligada.
   hotelaria: [],
   agendador: ["CRON_SECRET"],
+  wooba_aereo: [...WOOBA_COMUM, "WOOBA_AEREO_URL", "WOOBA_AEREO_LOGIN", "WOOBA_AEREO_SENHA"],
+  wooba_vendas: [...WOOBA_COMUM, "WOOBA_VENDAS_URL", "WOOBA_VENDAS_IDENTIFICADOR", "WOOBA_VENDAS_SENHA"],
 };
 
 export const IA_MODELO_PADRAO = "openai/gpt-6.2-sol";
@@ -49,4 +54,57 @@ export function configIA(env: Ambiente = process.env): ConfigIA | null {
   const apiKey = ler(env, "OPENROUTER_API_KEY");
   if (!apiKey) return null;
   return { apiKey, modelo: ler(env, "IA_MODELO") ?? IA_MODELO_PADRAO, url: urlDeTeste(env.OPENROUTER_API_URL, OPENROUTER_URL) };
+}
+
+// Wooba (spec 2026-12-08-integracao-wooba). Os endereços vêm do ambiente porque a produção é passada pelo
+// consolidador (Sakura); só `https:` vale, ou loopback HTTP para o servidor falso local. Qualquer outro valor deixa
+// a integração desligada.
+
+export type ConfigWoobaComum = { developerToken: string; accessCode: string; chavePublica: string };
+export type ConfigWoobaAereo = ConfigWoobaComum & { url: string; login: string; senha: string };
+export type ConfigWoobaVendas = ConfigWoobaComum & { url: string; identificador: string; senha: string };
+
+/** Base de endereço aceita (sem barra no fim) ou null. */
+export function urlWooba(valor: string | null): string | null {
+  if (!valor) return null;
+  try {
+    const u = new URL(valor);
+    if (u.username || u.password || u.search || u.hash) return null;
+    if (u.protocol === "https:") return valor.replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+  const teste = urlDeTeste(valor, "");
+  return teste === "" ? null : teste;
+}
+
+function woobaComum(env: Ambiente): ConfigWoobaComum | null {
+  const developerToken = ler(env, "WOOBA_DEVELOPER_TOKEN");
+  const accessCode = ler(env, "WOOBA_DEVELOPER_ACCESS_CODE");
+  const chavePublica = ler(env, "WOOBA_CHAVE_PUBLICA");
+  return developerToken && accessCode && chavePublica ? { developerToken, accessCode, chavePublica } : null;
+}
+
+export function configWoobaAereo(env: Ambiente = process.env): ConfigWoobaAereo | null {
+  const comum = woobaComum(env);
+  const url = urlWooba(ler(env, "WOOBA_AEREO_URL"));
+  const login = ler(env, "WOOBA_AEREO_LOGIN");
+  const senha = ler(env, "WOOBA_AEREO_SENHA");
+  return comum && url && login && senha ? { ...comum, url, login, senha } : null;
+}
+
+export function configWoobaVendas(env: Ambiente = process.env): ConfigWoobaVendas | null {
+  const comum = woobaComum(env);
+  const url = urlWooba(ler(env, "WOOBA_VENDAS_URL"));
+  const identificador = ler(env, "WOOBA_VENDAS_IDENTIFICADOR");
+  const senha = ler(env, "WOOBA_VENDAS_SENHA");
+  return comum && url && identificador && senha ? { ...comum, url, identificador, senha } : null;
+}
+
+/** Tamanho mínimo do segredo do caminho do webhook; menor que isso vale como ausente. */
+export const SEGREDO_WEBHOOK_MIN = 32;
+
+export function segredoWebhookWooba(env: Ambiente = process.env): string | null {
+  const s = ler(env, "WOOBA_WEBHOOK_SEGREDO");
+  return s && s.length >= SEGREDO_WEBHOOK_MIN ? s : null;
 }

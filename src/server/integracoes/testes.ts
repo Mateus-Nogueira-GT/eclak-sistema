@@ -1,9 +1,10 @@
 import "server-only";
 import type { ClasseErro, Integracao } from "@/domain/integracoes";
-import { configDrive, configIA } from "./config";
+import { configDrive, configIA, configWoobaAereo, configWoobaVendas } from "./config";
 import { clienteDrive } from "./drive";
 import type { Buscar } from "./http";
 import { testarIA } from "./ia";
+import { clienteWoobaAereo, clienteWoobaVendas } from "./wooba";
 
 // "Testar conexão" de Admin › Integrações: uma chamada de leitura ao serviço, com a configuração lida na hora.
 // Só sai daqui `{ ok, classe }` (nem nome de pasta, nem segredo). Integração sem entrada aqui não tem botão
@@ -26,6 +27,14 @@ export const TESTES_CONEXAO: Partial<Record<Integracao, Testador>> = {
   ia: async (buscar) => {
     const cfg = configIA();
     return cfg ? resumo(await testarIA(cfg, buscar)) : null;
+  },
+  wooba_aereo: async (buscar) => {
+    const cfg = configWoobaAereo();
+    return cfg ? resumo(await clienteWoobaAereo(cfg, buscar).testar()) : null;
+  },
+  wooba_vendas: async (buscar) => {
+    const cfg = configWoobaVendas();
+    return cfg ? resumo(await clienteWoobaVendas(cfg, buscar).testar()) : null;
   },
 };
 
