@@ -34,7 +34,7 @@ const intervalo = (d: string | null) => {
 function Par({ de, para, mudou }: { de: ReactNode; para: ReactNode; mudou: boolean }) {
   if (!mudou) return <>{para ?? de}</>;
   return (
-    <span className="text-terracota">
+    <span className="text-terracota-forte">
       {de ?? <span>sem</span>} <span aria-hidden>→</span>
       <span className="sr-only">para</span> {para ?? <span>sem</span>}
     </span>
@@ -42,7 +42,7 @@ function Par({ de, para, mudou }: { de: ReactNode; para: ReactNode; mudou: boole
 }
 
 function Diferente({ mudou, children, className }: { mudou: boolean; children: ReactNode; className?: string }) {
-  return <span className={cx(mudou ? "font-semibold text-terracota" : "text-texto", className)}>{children}</span>;
+  return <span className={cx(mudou ? "font-semibold text-terracota-forte" : "text-texto", className)}>{children}</span>;
 }
 
 export function TabelaComparacao({ c }: { c: Comparacao }) {
@@ -79,7 +79,7 @@ export function TabelaComparacao({ c }: { c: Comparacao }) {
                 return (
                   <tr key={i.itemId} className="border-b border-linha/70 align-top">
                     <td className="py-3 pl-6 pr-4 text-[14px]">
-                      <span className={cx("block font-semibold", i.situacao === "entrou" || i.situacao === "saiu" ? "text-terracota" : "text-texto")}>{i.servico}</span>
+                      <span className={cx("block font-semibold", i.situacao === "entrou" || i.situacao === "saiu" ? "text-terracota-forte" : "text-texto")}>{i.servico}</span>
                       <span className="block text-[12.5px] text-cinza">
                         {i.tipo}
                         {i.cidade ? ` · ${i.cidade}` : ""}
@@ -90,7 +90,7 @@ export function TabelaComparacao({ c }: { c: Comparacao }) {
                         </span>
                       )}
                       {i.situacao === "mudou" && i.campos.length > 0 && (
-                        <span className="mt-0.5 block text-[12.5px] text-terracota">Mudou: {i.campos.map((k) => CAMPO[k]).join(", ")}</span>
+                        <span className="mt-0.5 block text-[12.5px] text-terracota-forte">Mudou: {i.campos.map((k) => CAMPO[k]).join(", ")}</span>
                       )}
                     </td>
                     <td className="px-4 py-3 text-[14px]">

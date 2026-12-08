@@ -43,7 +43,7 @@ function pagina(tokenHash: string, tipo: "invite" | "recovery") {
 <meta name="referrer" content="no-referrer">
 <title>Criar minha senha · ECLAK Viagens</title>
 <style>
-  :root { --verde: #2E5C71; --terracota: #F26531; --texto: #333132; --cinza: #6B7A86; --linha: #E1E3E5; }
+  :root { --verde: #2E5C71; --terracota: #C84B1C; --texto: #333132; --cinza: #6B7A86; --linha: #E1E3E5; }
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: #fff; color: var(--texto);
     font-family: "Hanken Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15px; }

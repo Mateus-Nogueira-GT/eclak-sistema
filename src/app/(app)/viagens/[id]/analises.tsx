@@ -84,7 +84,7 @@ export function Comparacao({ ficha, editavel, fornecedores }: { ficha: FichaPrec
                             <p className="text-[14px] font-bold text-texto"><NomeFornecedor nome={c.fornecedor?.nome} excluido={c.fornecedor?.excluido} /></p>
                             {cidade && <p className="text-[12.5px] text-cinza">{cidade}</p>}
                           </div>
-                          {menor && <span className="shrink-0 text-[11px] font-bold uppercase tracking-[0.06em] text-terracota">Menor custo</span>}
+                          {menor && <span className="shrink-0 text-[11px] font-bold uppercase tracking-[0.06em] text-terracota-forte">Menor custo</span>}
                         </div>
                         {ehBase && (
                           <p className="mt-1 inline-flex items-center gap-1.5 text-[12px] text-texto">
@@ -98,7 +98,7 @@ export function Comparacao({ ficha, editavel, fornecedores }: { ficha: FichaPrec
                           <Dado rotulo="Comissão">{formatarPercentual(c.comissaoPct)}</Dado>
                           <Dado rotulo="Desconto à vista">{c.descontoAVistaPct ? formatarPercentual(c.descontoAVistaPct) : ""}</Dado>
                           <Dado rotulo="Custo líquido" ajuda="Valor em reais menos a comissão.">
-                            <span className={`text-[16px] font-bold ${menor ? "text-terracota" : "text-verde"}`}>{cu ? reais(cu.liquido) : ""}</span>
+                            <span className={`text-[16px] font-bold ${menor ? "text-terracota-forte" : "text-verde"}`}>{cu ? reais(cu.liquido) : ""}</span>
                           </Dado>
                           <Dado rotulo="Custo à vista" ajuda="Se a ECLAK pagar à vista.">{cu ? reais(cu.avista) : ""}</Dado>
                           {ehBase && x && (

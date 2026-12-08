@@ -87,7 +87,7 @@ function Total({ l }: { l: LinhaConferencia }) {
         {formatarReais(de)} → {formatarReais(para)}
       </span>
       {dif !== 0n && (
-        <span className="block font-semibold text-terracota">
+        <span className="block font-semibold text-terracota-forte">
           {dif > 0n ? "+ " : "− "}
           {formatarReais(dif < 0n ? -dif : dif)}
         </span>

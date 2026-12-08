@@ -64,7 +64,7 @@ export function FormularioLogin({ aviso }: { aviso: string | null }) {
               {estado.erro && (
                 <p role="alert" className="mt-4 text-[14px] font-bold text-texto">{estado.erro}</p>
               )}
-              <button type="submit" disabled={enviando} className="mt-7 w-full cursor-pointer rounded-[5px] bg-terracota py-3.5 text-[15px] font-bold text-white hover:brightness-95 disabled:opacity-60">
+              <button type="submit" disabled={enviando} className="mt-7 w-full cursor-pointer rounded-[5px] bg-terracota-forte py-3.5 text-[15px] font-bold text-white hover:brightness-95 disabled:opacity-60">
                 {enviando ? "Entrando..." : "Entrar"}
               </button>
               <p className="mt-5 text-[13.5px] text-cinza">

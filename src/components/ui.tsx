@@ -44,7 +44,7 @@ export function CardHeader({ eyebrow, title, right }: { eyebrow?: string; title:
   );
 }
 
-/** `terracota`: só nos selos de negociação (marca). */
+/** `terracota`: só nos selos de negociação (marca). O texto usa o tom forte (contraste 4,7:1 no branco). */
 type Tom = "verde" | "agua" | "ouro" | "cinza" | "grafite" | "terracota";
 
 const pontos: Record<Tom, string> = {
@@ -60,7 +60,7 @@ const pontos: Record<Tom, string> = {
 export function Badge({ tom = "cinza", children, className }: { tom?: Tom; children: ReactNode; className?: string }) {
   if (tom === "grafite") return <span className={cx("inline-flex items-center whitespace-nowrap rounded-[3px] bg-verde px-1.5 py-0.5 text-[11.5px] font-bold text-white", className)}>{children}</span>;
   return (
-    <span className={cx("inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold", tom === "terracota" ? "text-terracota" : "text-texto", className)}>
+    <span className={cx("inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold", tom === "terracota" ? "text-terracota-forte" : "text-texto", className)}>
       <span className={cx("h-[7px] w-[7px] shrink-0 rounded-full", pontos[tom])} />
       {children}
     </span>
