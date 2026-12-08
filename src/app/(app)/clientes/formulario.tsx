@@ -1,5 +1,6 @@
 "use client";
 
+import { digitarComMascara, mascararCpf, mascararTelefone } from "@/domain/mascaras";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -123,7 +124,7 @@ export function FormularioCliente({
     valor: string,
     aoMudar: (x: string) => void,
     chave: string,
-    extra?: { type?: string; placeholder?: string; lista?: string; className?: string; faturar?: boolean },
+    extra?: { type?: string; placeholder?: string; lista?: string; className?: string; faturar?: boolean; mascara?: (t: string) => string },
   ) => (
     <Campo label={rotulo} className={extra?.className}>
       <input
@@ -133,7 +134,8 @@ export function FormularioCliente({
         className={`${inputCls} ${marca(chave)}`}
         aria-invalid={erros[chave] ? true : undefined}
         value={valor}
-        onChange={(e) => aoMudar(e.target.value)}
+        inputMode={extra?.mascara ? "numeric" : undefined}
+        onChange={(e) => aoMudar(extra?.mascara ? digitarComMascara(e.target.value, valor, extra.mascara) : e.target.value)}
       />
       {erro(chave)}
       {extra?.faturar && paraFaturar}
@@ -147,7 +149,8 @@ export function FormularioCliente({
         aria-invalid={erros[k] ? true : undefined}
         placeholder={placeholder}
         value={v[k]}
-        onChange={(e) => mudar(k, e.target.value)}
+        inputMode={k === "telefone" ? "tel" : undefined}
+        onChange={(e) => mudar(k, k === "telefone" ? digitarComMascara(e.target.value, v[k], mascararTelefone) : e.target.value)}
       />
       {erro(k)}
     </Campo>
@@ -216,7 +219,7 @@ export function FormularioCliente({
           <div className="mt-4 grid grid-cols-1 gap-4 px-6 sm:grid-cols-2 lg:grid-cols-3">
             {campoPessoa("Nome completo", v.titular.nome, (x) => mudarTitular("nome", x), "titular.nome", { className: "sm:col-span-2" })}
             {campoPessoa("Nascimento", v.titular.nascimento, (x) => mudarTitular("nascimento", x), "titular.nascimento", { type: "date" })}
-            {campoPessoa("CPF", v.titular.cpf, (x) => mudarTitular("cpf", x), "titular.cpf", { placeholder: "000.000.000-00", faturar: true })}
+            {campoPessoa("CPF", v.titular.cpf, (x) => mudarTitular("cpf", x), "titular.cpf", { placeholder: "000.000.000-00", faturar: true, mascara: mascararCpf })}
             {campoPessoa("Passaporte", v.titular.passaporte, (x) => mudarTitular("passaporte", x), "titular.passaporte", { faturar: true })}
             {campoPessoa("Validade do passaporte", v.titular.validadePassaporte, (x) => mudarTitular("validadePassaporte", x), "titular.validadePassaporte", { type: "date", faturar: true })}
           </div>
@@ -249,7 +252,7 @@ export function FormularioCliente({
                 {campoPessoa("Nome completo", p.nome, (x) => mudarAcompanhante(i, "nome", x), `acompanhantes.${i}.nome`)}
                 {campoPessoa("Parentesco", p.parentesco, (x) => mudarAcompanhante(i, "parentesco", x), `acompanhantes.${i}.parentesco`, { lista: "parentescos" })}
                 {campoPessoa("Nascimento", p.nascimento, (x) => mudarAcompanhante(i, "nascimento", x), `acompanhantes.${i}.nascimento`, { type: "date" })}
-                {campoPessoa("CPF", p.cpf, (x) => mudarAcompanhante(i, "cpf", x), `acompanhantes.${i}.cpf`, { placeholder: "000.000.000-00" })}
+                {campoPessoa("CPF", p.cpf, (x) => mudarAcompanhante(i, "cpf", x), `acompanhantes.${i}.cpf`, { placeholder: "000.000.000-00", mascara: mascararCpf })}
                 {campoPessoa("Passaporte", p.passaporte, (x) => mudarAcompanhante(i, "passaporte", x), `acompanhantes.${i}.passaporte`, { faturar: true })}
                 {campoPessoa("Validade", p.validadePassaporte, (x) => mudarAcompanhante(i, "validadePassaporte", x), `acompanhantes.${i}.validadePassaporte`, { type: "date", faturar: true })}
                 <div className="flex items-end gap-1">

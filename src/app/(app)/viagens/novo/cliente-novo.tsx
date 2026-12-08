@@ -1,5 +1,6 @@
 "use client";
 
+import { digitarComMascara, mascararTelefone } from "@/domain/mascaras";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
@@ -136,7 +137,7 @@ export function FormularioViagemClienteNovo({ filial: filialInicial, nome: nomeI
               placeholder="(66) 9 0000-0000"
               value={telefone}
               onChange={(e) => {
-                setTelefone(e.target.value);
+                setTelefone(digitarComMascara(e.target.value, telefone, mascararTelefone));
                 setEmUso(null);
                 limpar("cliente.telefone");
               }}
