@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  filtrosAvancadosAtivos,
   baixaFaturaCartaoSchema,
   baixaLancamentoSchema,
   cartaoSchema,
@@ -228,5 +229,25 @@ describe("baixaFaturaCartaoSchema", () => {
     expect(s.safeParse({ data: HOJE, contaBancariaId: U1, estrangeiras: [{ pagamentoId: U2, valorBrl: "0,00" }] }).success).toBe(false);
     const rep = s.safeParse({ data: HOJE, contaBancariaId: U1, estrangeiras: [{ pagamentoId: U2, valorBrl: "1,00" }, { pagamentoId: U2, valorBrl: "2,00" }] });
     expect(rep.success).toBe(false);
+  });
+});
+
+describe("filtrosAvancadosAtivos", () => {
+  const base = { base: "vencimento" as const };
+  it("nada escolhido: 0", () => expect(filtrosAvancadosAtivos(base)).toBe(0));
+  it("base competência ou baixa conta 1", () => {
+    expect(filtrosAvancadosAtivos({ base: "competencia" })).toBe(1);
+    expect(filtrosAvancadosAtivos({ base: "baixa" })).toBe(1);
+  });
+  it("categoria e grupo contam como um só", () => {
+    expect(filtrosAvancadosAtivos({ ...base, categoriaId: "00000000-0000-4000-8000-000000000001" })).toBe(1);
+    expect(filtrosAvancadosAtivos({ ...base, grupo: "Fornecedores" })).toBe(1);
+    expect(filtrosAvancadosAtivos({ ...base, categoriaId: "00000000-0000-4000-8000-000000000001", grupo: "Fornecedores" })).toBe(1);
+  });
+  it("filial, conta e origem somam", () => {
+    expect(filtrosAvancadosAtivos({ ...base, centro: "MT", contaBancariaId: "00000000-0000-4000-8000-000000000002", origem: "manual" })).toBe(3);
+  });
+  it("tudo junto: 5", () => {
+    expect(filtrosAvancadosAtivos({ base: "baixa", grupo: "X", centro: "RS", contaBancariaId: "00000000-0000-4000-8000-000000000002", origem: "viagem" })).toBe(5);
   });
 });

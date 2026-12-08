@@ -4,11 +4,11 @@ import { FiltroData } from "@/components/filtro-data";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { Paperclip, Plus, Search } from "lucide-react";
+import { ChevronDown, Paperclip, Plus, Search } from "lucide-react";
 import { Anexos } from "@/components/anexos";
 import { Badge, Botao, Card, Eyebrow, Select, Tabs, cx, inputCls } from "@/components/ui";
 import { desfazerDaParcela, rotuloForma, rotuloSituacao, type Lado, type Origem, type Situacao } from "@/domain/financeiro";
-import { motivoForaDoLote, type FiltroLancamentos } from "@/domain/financeiro-entrada";
+import { filtrosAvancadosAtivos, motivoForaDoLote, type FiltroLancamentos } from "@/domain/financeiro-entrada";
 import { formatarReais } from "@/domain/dinheiro";
 import { baixarEmLote, desfazerBaixaLinha, desfazerRepasse } from "@/server/actions/financeiro";
 import type { AnexoItem } from "@/server/queries/anexos";
@@ -92,6 +92,15 @@ export function ListaLancamentos(p: Props) {
   const router = useRouter();
   const [pendente, iniciar] = useTransition();
   const [busca, setBusca] = useState(f.busca ?? "");
+  // "Mais filtros": começa aberto quando algum filtro do painel está em uso e abre sozinho quando a contagem passa a
+  // ser maior que zero (por exemplo, ao chegar por um link com `base=baixa`).
+  const nAvancados = filtrosAvancadosAtivos(f);
+  const [avancados, setAvancados] = useState(nAvancados > 0);
+  const [nAnterior, setNAnterior] = useState(nAvancados);
+  if (nAvancados !== nAnterior) {
+    setNAnterior(nAvancados);
+    if (nAvancados > 0) setAvancados(true);
+  }
   const [baixando, setBaixando] = useState<LinhaLancamento | null>(null);
   const [marcadas, setMarcadas] = useState<Map<Chave, LinhaLancamento>>(new Map());
   const [dataLote, setDataLote] = useState(hoje);
@@ -225,7 +234,7 @@ export function ListaLancamentos(p: Props) {
             ir({ busca: busca.trim() || undefined });
           }}
         >
-          <label className="relative min-w-[240px] flex-1">
+          <label className="relative min-w-[200px] flex-1">
             <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-cinza" />
             <input
               value={busca}
@@ -235,10 +244,14 @@ export function ListaLancamentos(p: Props) {
               className={cx(inputCls, "pl-9")}
             />
           </label>
-          <Select value={f.base} onChange={(base) => ir({ base })}>
-            <option value="vencimento">Por vencimento</option>
-            <option value="competencia">Por competência</option>
-            <option value="baixa">Pela data da baixa</option>
+          <Select value={f.situacao ?? ""} onChange={(s) => ir({ situacao: s || undefined })}>
+            <option value="">Todas as situações</option>
+            <option value="em_aberto">Em aberto</option>
+            <option value="vencida">Vencidas</option>
+            <option value="vence_hoje">Vencem hoje</option>
+            <option value="a_vencer">A vencer</option>
+            <option value="baixada">{pagar ? "Pagas" : f.lado === "receber" ? "Recebidas" : "Pagas e recebidas"}</option>
+            <option value="cancelada">Canceladas</option>
           </Select>
           <Select
             value={periodoAtual}
@@ -254,55 +267,63 @@ export function ListaLancamentos(p: Props) {
           </Select>
           <FiltroData aria-label="De" className={cx(inputCls, "!w-[150px]")} valor={f.de} onAplicar={(de) => ir({ de })} />
           <FiltroData aria-label="Até" className={cx(inputCls, "!w-[150px]")} valor={f.ate} onAplicar={(ate) => ir({ ate })} />
-        </form>
-        <div className="flex flex-wrap items-end gap-3 px-5 pt-3">
-          <Select value={f.situacao ?? ""} onChange={(s) => ir({ situacao: s || undefined })}>
-            <option value="">Todas as situações</option>
-            <option value="em_aberto">Em aberto</option>
-            <option value="vencida">Vencidas</option>
-            <option value="vence_hoje">Vencem hoje</option>
-            <option value="a_vencer">A vencer</option>
-            <option value="baixada">{pagar ? "Pagas" : f.lado === "receber" ? "Recebidas" : "Pagas e recebidas"}</option>
-            <option value="cancelada">Canceladas</option>
-          </Select>
-          <Select
-            value={f.categoriaId ? `c:${f.categoriaId}` : f.grupo ? `g:${f.grupo}` : ""}
-            onChange={(v) => ir({ categoriaId: v.startsWith("c:") ? v.slice(2) : undefined, grupo: v.startsWith("g:") ? v.slice(2) : undefined })}
+          <Botao
+            type="button"
+            variante="secundario"
+            aria-expanded={avancados}
+            aria-controls="filtros-avancados"
+            onClick={() => setAvancados((a) => !a)}
           >
-            <option value="">Todas as categorias</option>
-            {p.categorias
-              .filter((g) => f.lado === "todos" || g.lado === f.lado)
-              .map((g) => (
-                <optgroup key={`${g.lado}:${g.grupo}`} label={`${g.grupo}${f.lado === "todos" ? (g.lado === "pagar" ? " (a pagar)" : " (a receber)") : ""}`}>
-                  <option value={`g:${g.grupo}`}>Todo o grupo {g.grupo}</option>
-                  {g.categorias.map((c) => (
-                    <option key={c.id} value={`c:${c.id}`}>{c.nome}</option>
-                  ))}
-                </optgroup>
-              ))}
-          </Select>
-          <Select value={f.centro ?? ""} onChange={(c) => ir({ centro: c || undefined })}>
-            <option value="">MT e RS</option>
-            <option value="MT">Só MT</option>
-            <option value="RS">Só RS</option>
-          </Select>
-          <Select value={f.contaBancariaId ?? ""} onChange={(c) => ir({ contaBancariaId: c || undefined })}>
-            <option value="">Todas as contas bancárias</option>
-            {p.contas.map((c) => (
-              <option key={c.id} value={c.id}>{c.nome}{c.ativa ? "" : " (desativada)"}</option>
-            ))}
-          </Select>
-          <Select value={f.origem ?? ""} onChange={(o) => ir({ origem: o || undefined })}>
-            <option value="">Viagens e lançados à mão</option>
-            <option value="viagem">Só de viagens</option>
-            <option value="manual">Só lançados à mão e faturas do cartão</option>
-          </Select>
+            Mais filtros{nAvancados > 0 ? ` (${nAvancados})` : ""}
+            <ChevronDown size={14} aria-hidden className={cx("transition-transform motion-reduce:transition-none", avancados && "rotate-180")} />
+          </Botao>
           {(f.situacao || f.categoriaId || f.grupo || f.centro || f.contaBancariaId || f.origem || f.busca || f.compras) && (
             <Link href={urlDe(f, { situacao: undefined, categoriaId: undefined, grupo: undefined, centro: undefined, contaBancariaId: undefined, origem: undefined, busca: undefined, compras: undefined })} className="py-2 text-[13px] font-semibold text-verde hover:underline" onClick={() => { setBusca(""); limparSelecao(); }}>
               Limpar filtros
             </Link>
           )}
-        </div>
+        </form>
+        {avancados && (
+          <div id="filtros-avancados" className="flex flex-wrap items-end gap-3 px-5 pt-3">
+            <Select value={f.base} onChange={(base) => ir({ base })}>
+              <option value="vencimento">Por vencimento</option>
+              <option value="competencia">Por competência</option>
+              <option value="baixa">Pela data da baixa</option>
+            </Select>
+            <Select
+              value={f.categoriaId ? `c:${f.categoriaId}` : f.grupo ? `g:${f.grupo}` : ""}
+              onChange={(v) => ir({ categoriaId: v.startsWith("c:") ? v.slice(2) : undefined, grupo: v.startsWith("g:") ? v.slice(2) : undefined })}
+            >
+              <option value="">Todas as categorias</option>
+              {p.categorias
+                .filter((g) => f.lado === "todos" || g.lado === f.lado)
+                .map((g) => (
+                  <optgroup key={`${g.lado}:${g.grupo}`} label={`${g.grupo}${f.lado === "todos" ? (g.lado === "pagar" ? " (a pagar)" : " (a receber)") : ""}`}>
+                    <option value={`g:${g.grupo}`}>Todo o grupo {g.grupo}</option>
+                    {g.categorias.map((c) => (
+                      <option key={c.id} value={`c:${c.id}`}>{c.nome}</option>
+                    ))}
+                  </optgroup>
+                ))}
+            </Select>
+            <Select value={f.centro ?? ""} onChange={(c) => ir({ centro: c || undefined })}>
+              <option value="">MT e RS</option>
+              <option value="MT">Só MT</option>
+              <option value="RS">Só RS</option>
+            </Select>
+            <Select value={f.contaBancariaId ?? ""} onChange={(c) => ir({ contaBancariaId: c || undefined })}>
+              <option value="">Todas as contas bancárias</option>
+              {p.contas.map((c) => (
+                <option key={c.id} value={c.id}>{c.nome}{c.ativa ? "" : " (desativada)"}</option>
+              ))}
+            </Select>
+            <Select value={f.origem ?? ""} onChange={(o) => ir({ origem: o || undefined })}>
+              <option value="">Viagens e lançados à mão</option>
+              <option value="viagem">Só de viagens</option>
+              <option value="manual">Só lançados à mão e faturas do cartão</option>
+            </Select>
+          </div>
+        )}
 
         {aviso && (
           <p role="status" className="mx-5 mt-4 rounded-[5px] border border-ouro bg-ouro/15 px-4 py-2.5 text-[13.5px] text-texto">

@@ -304,3 +304,14 @@ export const lancamentoDaTransacaoSchema = z.strictObject({
 
 /** Motivo de ignorar uma transação do extrato. */
 export const motivoIgnorarSchema = z.string({ error: MSG_MOTIVO_IGNORAR }).trim().min(3, MSG_MOTIVO_IGNORAR).max(200, MSG_MOTIVO_IGNORAR);
+
+/**
+ * Quantos filtros do painel "Mais filtros" de Lançamentos estão em uso (spec 2026-12-07-ajustes-layout-auditoria §4.4):
+ * base diferente de vencimento, categoria ou grupo (contam como um), filial, conta bancária e origem.
+ */
+export function filtrosAvancadosAtivos(
+  f: Pick<FiltroLancamentos, "base"> & Partial<Pick<FiltroLancamentos, "categoriaId" | "grupo" | "centro" | "contaBancariaId" | "origem">>,
+): number {
+  return [f.base !== "vencimento", Boolean(f.categoriaId || f.grupo), Boolean(f.centro), Boolean(f.contaBancariaId), Boolean(f.origem)].filter(Boolean)
+    .length;
+}
