@@ -40,14 +40,33 @@ export function MenuMais({ itens, ativo, atual }: { itens: ItemMenu[]; ativo: bo
     }
     // Esc no documento (em captura): no Safari e no Firefox do Mac o clique não dá foco ao botão. O stopPropagation
     // impede que o Esc feche também o painel do chat.
+    // Ao abrir, o foco vai para o item atual (ou o primeiro), como num menu.
+    const itens = () => Array.from(caixa.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    (itens().find((x) => x.getAttribute("aria-current") === "page") ?? itens()[0])?.focus();
+    // Setas, Home e End andam entre os itens.
+    function setas(e: KeyboardEvent) {
+      const lista = itens();
+      const i = lista.indexOf(document.activeElement as HTMLElement);
+      const alvo =
+        e.key === "ArrowDown" ? lista[(i + 1) % lista.length]
+        : e.key === "ArrowUp" ? lista[(i - 1 + lista.length) % lista.length]
+        : e.key === "Home" ? lista[0]
+        : e.key === "End" ? lista[lista.length - 1]
+        : null;
+      if (!alvo) return;
+      e.preventDefault();
+      alvo.focus();
+    }
     document.addEventListener("pointerdown", fora);
     document.addEventListener("keydown", tecla, true);
+    caixa.current?.addEventListener("keydown", setas);
     const el = caixa.current;
     el?.addEventListener("focusout", saiu);
     return () => {
       document.removeEventListener("pointerdown", fora);
       document.removeEventListener("keydown", tecla, true);
       el?.removeEventListener("focusout", saiu);
+      el?.removeEventListener("keydown", setas);
     };
   }, [aberto]);
 

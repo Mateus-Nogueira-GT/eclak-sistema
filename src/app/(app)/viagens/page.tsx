@@ -109,11 +109,17 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
                           {o.preCadastro && <Badge tom="ouro" className="ml-2">Pré-cadastro</Badge>}
                           <span className="block text-[13px] text-cinza">{o.destino}</span>
                         </Td>
-                        <Td className="num whitespace-nowrap text-[13px]">{dataBr(o.inicio)} a {dataBr(o.fim)}</Td>
+                        <Td className="num whitespace-nowrap text-[13px]">
+                          {dataBr(o.inicio)}
+                          <span className="block">a {dataBr(o.fim)}</span>
+                        </Td>
                         <Td>{o.consultor}</Td>
                         <Td>
-                          {o.statusViagem ? <Badge tom={TOM_STATUS_VIAGEM[o.statusViagem.status]}>{o.statusViagem.rotulo}</Badge> : <StatusOrcamentoBadge status={o.status} />}
-                          {o.negociacaoAberta && <Badge tom="terracota" className="ml-2">Negociação aberta</Badge>}
+                          {/* Um selo por linha: dois lado a lado alargam a tabela no notebook. */}
+                          <span className="flex flex-col items-start gap-1">
+                            {o.statusViagem ? <Badge tom={TOM_STATUS_VIAGEM[o.statusViagem.status]}>{o.statusViagem.rotulo}</Badge> : <StatusOrcamentoBadge status={o.status} />}
+                            {o.negociacaoAberta && <Badge tom="terracota">Negociação aberta</Badge>}
+                          </span>
                         </Td>
                         <Td className="num text-cinza">{o.versaoAprovada ? `Versão ${o.versaoAprovada}` : "-"}</Td>
                         {estrategico && (

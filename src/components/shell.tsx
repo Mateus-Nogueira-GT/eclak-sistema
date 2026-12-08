@@ -188,11 +188,12 @@ export function Shell({
           onFocus={() => setChatComFoco(true)}
           onBlur={() => setChatComFoco(false)}
           className={cx(
-            "fixed bottom-5 right-5 z-40 flex h-14 cursor-pointer items-center gap-2 rounded-full bg-terracota-forte pl-4 pr-5 text-[14.5px] font-bold text-white shadow-[0_8px_24px_rgba(51,49,50,0.28)] transition-[width,padding] duration-150 hover:brightness-95 motion-reduce:transition-none max-md:w-14 max-md:justify-center max-md:p-0 print:hidden",
-            recolhido && "md:w-14 md:justify-center md:p-0",
+            // Largura explícita nos dois estados para a transição animar (de `auto` não anima).
+            "fixed bottom-5 right-5 z-40 flex h-14 cursor-pointer items-center gap-2 overflow-hidden whitespace-nowrap rounded-full bg-terracota-forte pl-4 pr-5 text-[14.5px] font-bold text-white shadow-[0_8px_24px_rgba(51,49,50,0.28)] transition-[width,padding] duration-150 hover:brightness-95 motion-reduce:transition-none max-md:w-14 max-md:justify-center max-md:p-0 print:hidden",
+            recolhido ? "md:w-14 md:pl-[18px] md:pr-0" : "md:w-[156px]",
           )}
         >
-          <MessagesSquare size={20} className="shrink-0" /> <span className={cx("max-md:hidden", recolhido && "md:sr-only")}>Chat com IA</span>
+          <MessagesSquare size={20} className="shrink-0" /> <span className={cx("max-md:hidden", recolhido && "md:opacity-0")}>Chat com IA</span>
         </button>
       )}
     </div>
