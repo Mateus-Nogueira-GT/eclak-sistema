@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { LogOut, MessagesSquare } from "lucide-react";
+import { chatRecolhido } from "@/domain/chat-botao";
 import { dividirMenu, type ItemMenu } from "@/domain/menu";
 import { podeAcessar, ROTAS_POR_PERFIL, type Perfil } from "@/domain/perfis";
 import { sair } from "@/app/(app)/actions";
@@ -87,6 +88,20 @@ export function Shell({
 }) {
   const path = usePathname();
   const [chatAberto, setChatAberto] = useState(false);
+  // Botão do chat: recolhe para o ícone ao rolar (só a passagem pelo limite muda o estado, não cada pixel).
+  const [rolado, setRolado] = useState(false);
+  const [chatEmFoco, setChatEmFoco] = useState(false);
+  useEffect(() => {
+    function aoRolar() {
+      setRolado(chatRecolhido(window.scrollY, false));
+    }
+    aoRolar();
+    window.addEventListener("scroll", aoRolar, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", aoRolar);
+    };
+  }, []);
+  const recolhido = rolado && !chatEmFoco;
   const visiveis = areas
     .map((a) => ({ ...a, itens: a.itens.filter((i) => podeAcessar(perfil, i.href)) }))
     .filter((a) => a.itens.length);
@@ -153,7 +168,7 @@ export function Shell({
           driveLigado={driveLigado}
         />
       )}
-      <main className="mx-auto w-full min-w-0 max-w-[1440px] flex-1 px-4 pb-20 pt-6 md:px-8 md:pt-9 print:max-w-none print:p-0">{children}</main>
+      <main className="mx-auto w-full min-w-0 max-w-[1440px] flex-1 px-4 pb-28 pt-6 md:px-8 md:pt-9 print:max-w-none print:p-0">{children}</main>
 
       {/* Botão flutuante do chat (como no protótipo): canto inferior direito; no celular vira só o ícone. */}
       {iaLigada && !chatAberto && (
@@ -162,9 +177,16 @@ export function Shell({
           onClick={() => setChatAberto(true)}
           aria-label="Abrir o chat com IA"
           aria-expanded={chatAberto}
-          className="fixed bottom-5 right-5 z-40 flex h-14 cursor-pointer items-center gap-2 rounded-full bg-terracota-forte pl-4 pr-5 text-[14.5px] font-bold text-white shadow-[0_8px_24px_rgba(51,49,50,0.28)] hover:brightness-95 max-md:w-14 max-md:justify-center max-md:p-0 print:hidden"
+          onMouseEnter={() => setChatEmFoco(true)}
+          onMouseLeave={() => setChatEmFoco(false)}
+          onFocus={() => setChatEmFoco(true)}
+          onBlur={() => setChatEmFoco(false)}
+          className={cx(
+            "fixed bottom-5 right-5 z-40 flex h-14 cursor-pointer items-center gap-2 rounded-full bg-terracota-forte pl-4 pr-5 text-[14.5px] font-bold text-white shadow-[0_8px_24px_rgba(51,49,50,0.28)] transition-[width,padding] duration-150 hover:brightness-95 motion-reduce:transition-none max-md:w-14 max-md:justify-center max-md:p-0 print:hidden",
+            recolhido && "md:w-14 md:justify-center md:p-0",
+          )}
         >
-          <MessagesSquare size={20} /> <span className="max-md:hidden">Chat com IA</span>
+          <MessagesSquare size={20} className="shrink-0" /> <span className={cx("max-md:hidden", recolhido && "md:sr-only")}>Chat com IA</span>
         </button>
       )}
     </div>
