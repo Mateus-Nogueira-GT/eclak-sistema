@@ -102,15 +102,17 @@ describe("perfil", () => {
 });
 
 describe("obterIntegracoes", () => {
-  it("tudo desligado: os quatro cartões (sem o Trello), com os nomes das variáveis que faltam e sem teste; fila vazia", async () => {
+  it("tudo desligado: os seis cartões (sem o Trello), com os nomes das variáveis que faltam e sem teste; fila vazia", async () => {
     const r = await comSessao(diretor.id, () => obterIntegracoes());
     expect(r.cartoes.map((c) => c.integracao)).toEqual([...INTEGRACOES]);
-    expect(r.cartoes.map((c) => c.integracao)).toEqual(["drive", "ia", "hotelaria", "agendador"]);
+    expect(r.cartoes.map((c) => c.integracao)).toEqual(["drive", "ia", "hotelaria", "agendador", "wooba_aereo", "wooba_vendas"]);
     const por = Object.fromEntries(r.cartoes.map((c) => [c.integracao, c]));
     expect(por.drive.estado.faltam).toEqual(["GOOGLE_SA_EMAIL", "GOOGLE_SA_CHAVE", "GOOGLE_DRIVE_PASTA_RAIZ_ID"]);
     expect(por.ia.estado.faltam).toEqual(["OPENROUTER_API_KEY"]);
     expect(por.hotelaria.estado).toEqual({ configurada: false, faltam: [] });
     expect(por.agendador.estado.faltam).toEqual(["CRON_SECRET"]);
+    expect(por.wooba_aereo.estado.faltam).toEqual(["WOOBA_DEVELOPER_TOKEN", "WOOBA_DEVELOPER_ACCESS_CODE", "WOOBA_CHAVE_PUBLICA", "WOOBA_AEREO_URL", "WOOBA_AEREO_LOGIN", "WOOBA_AEREO_SENHA"]);
+    expect(por.wooba_vendas.estado.faltam).toEqual(["WOOBA_DEVELOPER_TOKEN", "WOOBA_DEVELOPER_ACCESS_CODE", "WOOBA_CHAVE_PUBLICA", "WOOBA_VENDAS_URL", "WOOBA_VENDAS_IDENTIFICADOR", "WOOBA_VENDAS_SENHA"]);
     for (const c of r.cartoes) {
       expect(c.ultimoTeste).toBeNull();
       expect(c.nome).not.toBe("");
@@ -120,6 +122,8 @@ describe("obterIntegracoes", () => {
     expect(por.ia.testavel).toBe(true);
     expect(por.hotelaria.testavel).toBe(false);
     expect(por.agendador.testavel).toBe(false);
+    expect(por.wooba_aereo.testavel).toBe(true);
+    expect(por.wooba_vendas.testavel).toBe(true);
     expect(r.fila).toEqual({ pendentes: [], falhas: [], enviadosRecentes: [] });
   });
 
