@@ -4,14 +4,15 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { LogOut, MessagesSquare } from "lucide-react";
+import { dividirMenu, type ItemMenu } from "@/domain/menu";
 import { podeAcessar, ROTAS_POR_PERFIL, type Perfil } from "@/domain/perfis";
 import { sair } from "@/app/(app)/actions";
 import { ChatIA } from "./chat-ia";
 import { ContadorAvisos } from "./contador-avisos";
+import { MenuMais } from "./menu-mais";
 import { cx } from "./ui";
 
-type Item = { href: string; label: string };
-const areas: { titulo: string; itens: Item[] }[] = [
+const areas: { titulo: string; itens: ItemMenu[] }[] = [
   {
     titulo: "Comercial",
     itens: [
@@ -39,18 +40,19 @@ const areas: { titulo: string; itens: Item[] }[] = [
   {
     titulo: "Financeiro",
     itens: [
+      // À vista: os 6 primeiros. O resto vai para o "Mais" (lista a conferir com a Valeska).
       { href: "/financeiro/lancamentos", label: "Lançamentos" },
       { href: "/financeiro/caixa", label: "Fluxo de caixa" },
-      { href: "/financeiro/relatorios", label: "Relatórios" },
       { href: "/financeiro/faturas", label: "Faturas" },
-      { href: "/financeiro/negociacoes", label: "Negociações" },
       { href: "/financeiro/notas-fiscais", label: "Notas fiscais" },
-      { href: "/financeiro/categorias", label: "Categorias" },
-      { href: "/financeiro/contas-bancarias", label: "Contas bancárias" },
       { href: "/financeiro/conciliacao", label: "Conciliação" },
-      { href: "/financeiro/cartoes", label: "Cartões corporativos" },
-      { href: "/financeiro/estoque", label: "Estoque" },
-      { href: "/financeiro/reembolsos", label: "Reembolsos" },
+      { href: "/financeiro/relatorios", label: "Relatórios" },
+      { href: "/financeiro/negociacoes", label: "Negociações", secundario: true },
+      { href: "/financeiro/reembolsos", label: "Reembolsos", secundario: true },
+      { href: "/financeiro/estoque", label: "Estoque", secundario: true },
+      { href: "/financeiro/cartoes", label: "Cartões corporativos", secundario: true },
+      { href: "/financeiro/contas-bancarias", label: "Contas bancárias", secundario: true },
+      { href: "/financeiro/categorias", label: "Categorias", secundario: true },
     ],
   },
   {
@@ -91,6 +93,7 @@ export function Shell({
   const casada = visiveis.find((a) => a.itens.some((i) => ativo(path, i.href)));
   // Fora das áreas (por exemplo, /avisos): sem barra de baixo, para não sugerir o submenu de outra área.
   const atual = casada;
+  const sub = atual ? dividirMenu(atual.itens, (h) => ativo(path, h)) : null;
 
   return (
     <div className="flex min-h-screen flex-col bg-white">
@@ -127,9 +130,10 @@ export function Shell({
             </div>
           </div>
         </div>
-        {atual && <div className="bg-fundo shadow-[inset_0_-1px_0_var(--color-linha)]">
-          <nav className="mx-auto flex h-[46px] max-w-[1440px] items-stretch gap-6 overflow-x-auto overflow-y-hidden px-4 md:gap-7 md:px-8" aria-label={atual.titulo}>
-            {atual.itens.map((m) => {
+        {atual && sub && <div className="bg-fundo shadow-[inset_0_-1px_0_var(--color-linha)]">
+          {/* Do md em diante a faixa cabe sem rolar e não corta o menu do "Mais"; no celular, rola de lado. */}
+          <nav className="mx-auto flex h-[46px] max-w-[1440px] items-stretch gap-6 overflow-x-auto overflow-y-hidden px-4 md:gap-7 md:overflow-visible md:px-8" aria-label={atual.titulo}>
+            {sub.linha.map((m) => {
               const on = ativo(path, m.href);
               return (
                 <Link key={m.href} href={m.href} className={cx("flex items-center gap-2 whitespace-nowrap border-b-2 text-[14px] transition-colors", on ? "border-verde font-bold text-verde" : "border-transparent font-medium text-cinza hover:text-texto")}>
@@ -137,6 +141,7 @@ export function Shell({
                 </Link>
               );
             })}
+            {sub.mais.length > 0 && <MenuMais itens={sub.mais} ativo={sub.maisAtivo} atual={(h) => ativo(path, h)} />}
           </nav>
         </div>}
       </header>
