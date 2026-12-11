@@ -80,12 +80,10 @@ describe("situacaoDaParcela (achado 7: situação na impressão)", () => {
 });
 
 describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
-  const semFaltas = { cpfTitular: false, semPassaporte: [] };
   const conferida: SituacaoParaFaturar = {
     conferidaEm: new Date("2026-11-21T12:00:00Z"),
     faturaNome: "Marcos Souza",
     faturaDocumento: "52998224725",
-    faltas: semFaltas,
     negociacaoAConferir: null,
   };
 
@@ -95,7 +93,7 @@ describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
   });
 
   it("não conferida: venda a completar, sem detalhe", () => {
-    const s = { conferidaEm: null, faturaNome: null, faturaDocumento: null, faltas: semFaltas, negociacaoAConferir: null };
+    const s = { conferidaEm: null, faturaNome: null, faturaDocumento: null, negociacaoAConferir: null };
     expect(motivosParaNaoFaturar(s)).toEqual([{ motivo: "venda_a_completar", detalhe: null }]);
     expect(podeFaturar(s)).toBe(false);
   });
@@ -108,12 +106,10 @@ describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
   it("rótulo e mensagem do motivo", () => {
     expect(ROTULO_BLOQUEIO_FATURA).toEqual({
       venda_a_completar: "Venda a completar",
-      dados_para_faturar: "Faltam dados para faturar",
       negociacao_a_conferir: "Negociação a conferir",
     });
     expect(MSG_BLOQUEIO_FATURA).toEqual({
       venda_a_completar: "Venda a completar: confira vencimentos e dados da fatura antes de emitir",
-      dados_para_faturar: "Faltam dados para faturar",
       negociacao_a_conferir: "Negociação a conferir",
     });
   });
@@ -140,37 +136,12 @@ describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
     );
   });
 
-  describe("dados_para_faturar (etapa 3 dos ajustes, §7)", () => {
-    it("titular sem CPF: o detalhe é o texto das faltas", () => {
-      const s = { ...conferida, faltas: { cpfTitular: true, semPassaporte: [] } };
-      expect(motivosParaNaoFaturar(s)).toEqual([{ motivo: "dados_para_faturar", detalhe: "Falta o CPF do titular" }]);
-      expect(podeFaturar(s)).toBe(false);
-    });
-
-    it("passageiros sem passaporte: contagem no detalhe (singular e plural), sem os nomes", () => {
-      expect(motivosParaNaoFaturar({ ...conferida, faltas: { cpfTitular: false, semPassaporte: ["Júlia Souza"] } })).toEqual([
-        { motivo: "dados_para_faturar", detalhe: "Falta o passaporte de 1 passageiro" },
-      ]);
-      expect(motivosParaNaoFaturar({ ...conferida, faltas: { cpfTitular: true, semPassaporte: ["Júlia Souza", "Marcos Souza"] } })).toEqual([
-        { motivo: "dados_para_faturar", detalhe: "Falta o CPF do titular e o passaporte de 2 passageiros" },
-      ]);
-    });
-
-    it("ordem: a venda primeiro, depois os dados", () => {
-      const s = { conferidaEm: null, faturaNome: null, faturaDocumento: null, faltas: { cpfTitular: false, semPassaporte: ["Júlia Souza"] }, negociacaoAConferir: 2 };
-      expect(motivosParaNaoFaturar(s)).toEqual([
-        { motivo: "venda_a_completar", detalhe: null },
-        { motivo: "dados_para_faturar", detalhe: "Falta o passaporte de 1 passageiro" },
-        { motivo: "negociacao_a_conferir", detalhe: "o financeiro ainda não conferiu a V2" },
-      ]);
-    });
-
-    it("mensagemDoBloqueio: com detalhe, o detalhe é a frase inteira; sem detalhe, o começo", () => {
-      expect(mensagemDoBloqueio({ motivo: "dados_para_faturar", detalhe: "Falta o passaporte de 1 passageiro" })).toBe(
-        "Falta o passaporte de 1 passageiro",
-      );
-      expect(mensagemDoBloqueio({ motivo: "dados_para_faturar", detalhe: null })).toBe("Faltam dados para faturar");
-    });
+  it("ordem: a venda primeiro, depois a negociação", () => {
+    const s = { conferidaEm: null, faturaNome: null, faturaDocumento: null, negociacaoAConferir: 2 };
+    expect(motivosParaNaoFaturar(s)).toEqual([
+      { motivo: "venda_a_completar", detalhe: null },
+      { motivo: "negociacao_a_conferir", detalhe: "o financeiro ainda não conferiu a V2" },
+    ]);
   });
 });
 
@@ -246,10 +217,9 @@ describe("nomeArquivoFatura", () => {
 });
 
 describe("ONDE_RESOLVER_BLOQUEIO", () => {
-  it("leva à viagem ou ao cadastro do cliente", () => {
+  it("leva à viagem ou às negociações", () => {
     const v = { viagemId: "v", clienteId: "c" };
     expect(ONDE_RESOLVER_BLOQUEIO.venda_a_completar(v)).toEqual({ href: "/viagens/v", rotulo: "Abrir a viagem" });
-    expect(ONDE_RESOLVER_BLOQUEIO.dados_para_faturar(v)).toEqual({ href: "/clientes/c", rotulo: "Abrir o cadastro do cliente" });
     expect(ONDE_RESOLVER_BLOQUEIO.negociacao_a_conferir(v)).toEqual({ href: "/financeiro/negociacoes", rotulo: "Conferir a negociação" });
   });
 });

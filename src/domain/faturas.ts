@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { temFaltas, textoDasFaltas, type FaltasParaFaturar } from "./clientes";
 import { dataReal } from "./clientes-entrada";
 import { nomeArquivo } from "./roteiro";
 import type { StatusParcela } from "./venda";
@@ -79,8 +78,11 @@ export function situacaoDaParcela(p: { status: StatusParcela; vencimento: string
 // em `motivosParaNaoFaturar`) e o campo que ele lê em `SituacaoParaFaturar`. Os mapas são `Record` para o compilador
 // cobrar o rótulo e a mensagem de cada motivo novo.
 
-/** Etapa 3: "dados_para_faturar" (CPF do titular e passaporte de quem viaja); etapa 4: "negociacao_a_conferir" (V2 aplicada e ainda não conferida). */
-export type MotivoBloqueioFatura = "venda_a_completar" | "dados_para_faturar" | "negociacao_a_conferir";
+/**
+ * Etapa 4: "negociacao_a_conferir" (V2 aplicada e ainda não conferida). Os documentos de quem viaja (CPF do titular e
+ * passaportes) deixaram de travar a fatura na revisão de 11/12/2026: viram aviso de embarque.
+ */
+export type MotivoBloqueioFatura = "venda_a_completar" | "negociacao_a_conferir";
 
 /** Um motivo e, quando houver, o que falta. */
 export type BloqueioFatura = { motivo: MotivoBloqueioFatura; detalhe: string | null };
@@ -88,24 +90,17 @@ export type BloqueioFatura = { motivo: MotivoBloqueioFatura; detalhe: string | n
 /** Rótulo do selo na fila. Mapa único: nenhuma outra etapa escreve outro texto para o mesmo motivo. */
 export const ROTULO_BLOQUEIO_FATURA: Record<MotivoBloqueioFatura, string> = {
   venda_a_completar: "Venda a completar",
-  dados_para_faturar: "Faltam dados para faturar",
   negociacao_a_conferir: "Negociação a conferir",
 };
 
 /** Começo da mensagem da recusa em `emitirFaturaNa` e `reemitirFaturaNa`. */
 export const MSG_BLOQUEIO_FATURA: Record<MotivoBloqueioFatura, string> = {
   venda_a_completar: "Venda a completar: confira vencimentos e dados da fatura antes de emitir",
-  /** Só sem detalhe; com detalhe, a mensagem é o próprio detalhe (`textoDasFaltas`). */
-  dados_para_faturar: "Faltam dados para faturar",
   negociacao_a_conferir: "Negociação a conferir",
 };
 
-/**
- * Mensagem completa: o começo e, quando houver, o detalhe depois de dois-pontos. Exceção (etapa 3):
- * em `dados_para_faturar` o detalhe já é a frase inteira ("Falta o passaporte de 2 passageiros").
- */
+/** Mensagem completa: o começo e, quando houver, o detalhe depois de dois-pontos. */
 export function mensagemDoBloqueio(b: BloqueioFatura): string {
-  if (b.motivo === "dados_para_faturar" && b.detalhe) return b.detalhe;
   return b.detalhe ? `${MSG_BLOQUEIO_FATURA[b.motivo]}: ${b.detalhe}` : MSG_BLOQUEIO_FATURA[b.motivo];
 }
 
@@ -116,18 +111,15 @@ export type SituacaoParaFaturar = {
   conferidaEm: Date | null;
   faturaNome: string | null;
   faturaDocumento: string | null;
-  /** Etapa 3: CPF do titular e passaporte de quem viaja (`faltasDasViagens`). */
-  faltas: FaltasParaFaturar;
   /** Etapa 4: o maior `numero` das versões da venda aplicadas e ainda não conferidas; `null` = nenhuma. */
   negociacaoAConferir: number | null;
 };
 
-/** Bloqueios na ordem de exibição (venda, dados, negociação); vazio = pode faturar. */
+/** Bloqueios na ordem de exibição (venda, negociação); vazio = pode faturar. */
 export function motivosParaNaoFaturar(s: SituacaoParaFaturar): BloqueioFatura[] {
   const bloqueios: BloqueioFatura[] = [];
   // O CHECK `vendas_conferida_completa` já garante nome e documento na conferida; a regra confere de novo por defesa.
   if (!s.conferidaEm || !s.faturaNome || !s.faturaDocumento) bloqueios.push({ motivo: "venda_a_completar", detalhe: null });
-  if (temFaltas(s.faltas)) bloqueios.push({ motivo: "dados_para_faturar", detalhe: textoDasFaltas(s.faltas) });
   if (s.negociacaoAConferir !== null) {
     bloqueios.push({ motivo: "negociacao_a_conferir", detalhe: `o financeiro ainda não conferiu a V${s.negociacaoAConferir}` });
   }
@@ -171,7 +163,6 @@ export function retratoMudou(retrato: RetratoComparavel, atual: VendaAtual): boo
 /** Aonde o financeiro vai para resolver cada bloqueio da fila. `Record`: motivo novo exige entrada nova. */
 export const ONDE_RESOLVER_BLOQUEIO: Record<MotivoBloqueioFatura, (v: { viagemId: string; clienteId: string }) => { href: string; rotulo: string }> = {
   venda_a_completar: (v) => ({ href: `/viagens/${v.viagemId}`, rotulo: "Abrir a viagem" }),
-  dados_para_faturar: (v) => ({ href: `/clientes/${v.clienteId}`, rotulo: "Abrir o cadastro do cliente" }),
   negociacao_a_conferir: () => ({ href: "/financeiro/negociacoes", rotulo: "Conferir a negociação" }),
 };
 

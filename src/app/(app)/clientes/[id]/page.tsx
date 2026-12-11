@@ -8,11 +8,9 @@ import { obterCliente } from "@/server/queries/clientes";
 import { ExcluirCliente } from "./acoes";
 
 const dataBr = (iso: string) => iso.split("-").reverse().join("/");
-const minusculaInicial = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 
-export default async function Pagina({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ salvo?: string | string[] }> }) {
-  const [{ id }, sp] = await Promise.all([params, searchParams]);
-  const salvo = (Array.isArray(sp.salvo) ? sp.salvo[0] : sp.salvo) === "1";
+export default async function Pagina({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
   const usuario = await exigirPerfil();
   const c = await obterCliente(id);
   if (!c || c.excluidoEm) notFound();
@@ -71,13 +69,8 @@ export default async function Pagina({ params, searchParams }: { params: Promise
         </div>
       )}
 
-      {(c.faltasPorViagem.length > 0 || c.foraDaViagem.length > 0) && (
+      {c.foraDaViagem.length > 0 && (
         <div className="mb-5 space-y-1.5 rounded-[6px] border border-ouro bg-ouro/15 px-5 py-4 text-[14px] text-texto">
-          {c.faltasPorViagem.map((f) => (
-            <p key={f.viagemId} role={salvo ? "status" : undefined}>
-              {salvo ? `Salvo. Para faturar a viagem ${f.viagem}, ainda ${minusculaInicial(f.texto)}.` : `Para faturar a viagem ${f.viagem}, ${f.comNomes}.`}
-            </p>
-          ))}
           {c.foraDaViagem.map((f, i) => (
             <p key={`${f.viagem}-${i}`}>{f.pessoa} não está na viagem {f.viagem}. Para incluir, registre uma negociação.</p>
           ))}

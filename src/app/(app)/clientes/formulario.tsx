@@ -103,7 +103,7 @@ export function FormularioCliente({
     iniciar(async () => {
       const r = await salvarCliente(paraEntrada(v), id, atualizadoEm);
       if (r.ok) {
-        router.push(`/clientes/${r.id}?salvo=1`);
+        router.push(`/clientes/${r.id}`);
         router.refresh();
       } else {
         setErros(r.campos ?? {});

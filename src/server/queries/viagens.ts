@@ -27,13 +27,12 @@ import {
 import type { TipoVersao } from "@/domain/negociacao";
 import { veCamadaEstrategica } from "@/domain/perfis";
 import type { Regras } from "@/domain/regras";
-import { hojeEmCuiaba, type FaltasParaFaturar } from "@/domain/clientes";
+import { hojeEmCuiaba } from "@/domain/clientes";
 import { ROTULO_STATUS_VIAGEM, statusDaViagem, statusOperacionalDaViagem, type StatusViagemOperacional, type StatusViagem } from "@/domain/venda";
 import { dataReal } from "@/domain/clientes-entrada";
 import { diasDaViagem, formatarCodigoViagem, noites, type StatusOrcamento, type StatusVersao } from "@/domain/viagens";
 import { ehUuid } from "@/server/acesso";
 import { exigirPerfil } from "@/server/auth";
-import { faltasDasViagens } from "@/server/clientes/faltas";
 import { db } from "@/server/db/client";
 import {
   clientes,
@@ -349,23 +348,21 @@ export async function consultoresDasViagens(): Promise<{ id: string; nome: strin
 }
 
 /**
- * Para a viagem (cinco perfis): o cliente, se é pré-cadastro e, só em viagem vendida não conciliada, as faltas
- * para faturar. null se a viagem não existe (ou foi excluída). Exige login.
+ * Para a viagem (cinco perfis): o cliente e se é pré-cadastro. null se a viagem não existe (ou foi excluída). Exige login.
  */
 export async function cadastroDaViagem(
   viagemId: string,
-): Promise<{ clienteId: string; preCadastro: boolean; clienteExcluido: boolean; faltas: FaltasParaFaturar | null } | null> {
+): Promise<{ clienteId: string; preCadastro: boolean; clienteExcluido: boolean } | null> {
   await exigirPerfil();
   if (!ehUuid(viagemId)) return null;
   const [v] = await db
-    .select({ clienteId: viagens.clienteId, status: viagens.status, conciliadaEm: viagens.conciliadaEm, preCadastro: clientes.preCadastro, clienteExcluidoEm: clientes.excluidoEm })
+    .select({ clienteId: viagens.clienteId, preCadastro: clientes.preCadastro, clienteExcluidoEm: clientes.excluidoEm })
     .from(viagens)
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
     .where(and(eq(viagens.id, viagemId), isNull(viagens.excluidoEm)))
     .limit(1);
   if (!v) return null;
-  const faltas = v.status === "vendida" && !v.conciliadaEm ? ((await faltasDasViagens(db, [viagemId])).get(viagemId) ?? null) : null;
-  return { clienteId: v.clienteId, preCadastro: v.preCadastro, clienteExcluido: v.clienteExcluidoEm !== null, faltas };
+  return { clienteId: v.clienteId, preCadastro: v.preCadastro, clienteExcluido: v.clienteExcluidoEm !== null };
 }
 
 /**

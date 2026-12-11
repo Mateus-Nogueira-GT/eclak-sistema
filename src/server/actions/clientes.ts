@@ -8,7 +8,6 @@ import type { Filial } from "@/domain/perfis";
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { agregado } from "@/server/clientes/agregado";
-import { viagensComFaltas } from "@/server/clientes/faltas";
 import { db } from "@/server/db/client";
 import { clientes, pessoas } from "@/server/db/schema";
 
@@ -49,8 +48,8 @@ const CONCORRENCIA: Falha = {
 /** Chave fixa do advisory lock que serializa a checagem de CPF entre transações. */
 const LOCK_CPF = 727_001;
 
-/** Cliente gravado; `faltasPorViagem`: viagens vendidas não conciliadas com dados para faturar faltando. */
-export type ClienteSalvo = { ok: true; id: string; codigo: string; faltasPorViagem: { viagem: string; texto: string }[] };
+/** Cliente gravado. */
+export type ClienteSalvo = { ok: true; id: string; codigo: string };
 
 type ClienteLinha = typeof clientes.$inferSelect;
 type PessoaLinha = typeof pessoas.$inferSelect;
@@ -229,14 +228,7 @@ async function salvar(
 
   revalidatePath("/clientes");
   revalidatePath(`/clientes/${r.id}`);
-  // O cliente já está gravado: se a leitura das faltas falhar, não derruba o salvamento (a ficha lê de novo).
-  let faltasPorViagem: ClienteSalvo["faltasPorViagem"] = [];
-  try {
-    faltasPorViagem = (await viagensComFaltas(db, r.id)).map((v) => ({ viagem: v.viagem, texto: v.texto }));
-  } catch (e) {
-    erroDeBanco("Erro ao ler as faltas para faturar", e);
-  }
-  return { ok: true, id: r.id, codigo: formatarCodigoCliente(r.codigo), faltasPorViagem };
+  return { ok: true, id: r.id, codigo: formatarCodigoCliente(r.codigo) };
 }
 
 /** Exclusão lógica. Só o Diretor. */

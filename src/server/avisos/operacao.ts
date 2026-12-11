@@ -1,14 +1,13 @@
 import "server-only";
 import { and, asc, eq, gte, isNull, lte, min, sql } from "drizzle-orm";
 import { PASSO_AVISO_CENTRAL, perfisDoSetor, SETOR_DO_TIPO, type AvisoCentral, type TipoAvisoCentral } from "@/domain/avisos";
-import { hojeEmCuiaba, temFaltas, textoDasFaltas } from "@/domain/clientes";
+import { hojeEmCuiaba } from "@/domain/clientes";
 import { aniversariosNaViagem } from "@/domain/roteiro";
 import { dataBr } from "@/domain/tarefas";
 import { somarDias } from "@/domain/venda";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { exigirPerfil } from "@/server/auth";
 import { db } from "@/server/db/client";
-import { faltasDasViagens } from "@/server/clientes/faltas";
 import { caixasExperiencia, clientes, dailies, pessoas, roteiros, tarefas, viagemPassageiros, viagens } from "@/server/db/schema";
 import { plural } from "./financeiros";
 
@@ -173,7 +172,7 @@ export async function avisosComerciais(): Promise<AvisoCentral[]> {
       );
     }
   }
-  avisos.push(...(await avisosPreCadastro(hoje)), ...(await avisosDadosParaFaturar()));
+  avisos.push(...(await avisosPreCadastro(hoje)));
   return avisos;
 }
 
@@ -204,30 +203,4 @@ async function avisosPreCadastro(hoje: string): Promise<AvisoCentral[]> {
         `/clientes/${l.clienteId}`,
       ),
     );
-}
-
-/** Um aviso por viagem vendida e não conciliada a que faltam o CPF do titular ou passaportes. */
-async function avisosDadosParaFaturar(): Promise<AvisoCentral[]> {
-  const vs = await db
-    .select({ id: viagens.id, clienteId: clientes.id, grupo: clientes.grupo, codigo: clientes.codigo, seq: viagens.seq, inicio: viagens.inicio })
-    .from(viagens)
-    .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
-    .where(and(vendidaAtiva, isNull(viagens.conciliadaEm), isNull(clientes.excluidoEm)))
-    .orderBy(asc(viagens.inicio), asc(clientes.codigo), asc(viagens.seq));
-  const faltas = await faltasDasViagens(db, vs.map((v) => v.id));
-  const avisos: AvisoCentral[] = [];
-  for (const v of vs) {
-    const f = faltas.get(v.id);
-    if (!f || !temFaltas(f)) continue;
-    avisos.push(
-      aviso(
-        "dados_para_faturar",
-        v.id,
-        `Faltam dados para faturar: ${formatarCodigoViagem(v.codigo, v.seq)}`,
-        `${v.grupo} · embarque em ${ddmm(v.inicio)} · ${textoDasFaltas(f)}.`,
-        `/clientes/${v.clienteId}`,
-      ),
-    );
-  }
-  return avisos;
 }

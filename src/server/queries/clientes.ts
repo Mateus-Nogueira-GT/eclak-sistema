@@ -14,7 +14,6 @@ import type { Filial } from "@/domain/perfis";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { ehUuid } from "@/server/acesso";
 import { exigirPerfil } from "@/server/auth";
-import { viagensComFaltas } from "@/server/clientes/faltas";
 import { db } from "@/server/db/client";
 import { auditoria, clientes, parcelasReceber, pessoas, vendas, viagemPassageiros, viagens } from "@/server/db/schema";
 
@@ -49,8 +48,6 @@ export type ClienteFicha = {
   excluidoEm: string | null;
   /** Tipo e filial ainda no padrão do atalho "Cliente novo": ninguém revisou o cadastro. */
   preCadastro: boolean;
-  /** Viagens vendidas não conciliadas com dados para faturar faltando (a mesma leitura de `salvarCliente`). */
-  faltasPorViagem: { viagemId: string; viagem: string; texto: string; comNomes: string }[];
   /** Pessoas ativas que não são passageiras de uma viagem vendida do cliente que ainda não terminou. */
   foraDaViagem: { pessoa: string; viagem: string }[];
 };
@@ -226,7 +223,6 @@ export async function obterCliente(id: string): Promise<ClienteFicha | null> {
     alertas: alertasDoCliente({ tipo: c.tipo, pessoas: ps }, hoje, (await viagensParaAlerta([c.id], hoje)).get(c.id)),
     excluidoEm: c.excluidoEm ? c.excluidoEm.toISOString() : null,
     preCadastro: c.preCadastro,
-    faltasPorViagem: (await viagensComFaltas(db, c.id)).map(({ viagemId, viagem, texto, comNomes }) => ({ viagemId, viagem, texto, comNomes })),
     foraDaViagem: await foraDaViagem(c.id, c.codigo, ps, hoje),
   };
 }
