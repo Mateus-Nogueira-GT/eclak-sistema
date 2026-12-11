@@ -7,7 +7,7 @@ import { Check, CircleCheck, Send, Undo2 } from "lucide-react";
 import { Badge, Botao, BotaoLink, Campo, Card, CardHeader, Eyebrow, Select, cx, inputCls } from "@/components/ui";
 import { formatarReais } from "@/domain/dinheiro";
 import { rotuloForma } from "@/domain/aprovacoes";
-import { mesmaForma } from "@/domain/negociacao";
+import { formaAceitaNoFechamento } from "@/domain/negociacao";
 import type { FormaPagamento } from "@/domain/precificacao";
 import { fecharVenda, pedirNovaForma, registrarNegociacao } from "@/server/actions/vendas";
 import type { PropostaLista } from "@/server/queries/vendas";
@@ -92,7 +92,7 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
   const umaParcela = tipo === "pix" || tipo === "cartao_fornecedor";
   const qtd = umaParcela ? 1 : parcelas;
   const forma: FormaPagamento = { tipo, parcelas: qtd };
-  const diferente = !mesmaForma(forma, aprovada);
+  const diferente = !formaAceitaNoFechamento(forma, aprovada);
   function mudarTipo(v: string) {
     const novo = v as FormaPagamento["tipo"];
     setTipo(novo);

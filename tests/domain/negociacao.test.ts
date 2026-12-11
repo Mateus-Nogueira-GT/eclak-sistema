@@ -9,6 +9,7 @@ import {
   herdarAjustes,
   mensagemDaRecusa,
   mesmaForma,
+  formaAceitaNoFechamento,
   milesimos,
   nadaMudou,
   precoPorItemDaVersao,
@@ -237,6 +238,18 @@ describe("nadaMudou (R10, N13)", () => {
   it("campo de item diferente muda", () => {
     const outro = vivos.map((i) => (i.id === "J" ? { ...i, checkout: "2027-01-16" } : i));
     expect(nadaMudou(A, { snapshot: v2(outro), preco: 500000n, forma })).toBe(false);
+  });
+});
+
+describe("formaAceitaNoFechamento (revisão 11/12/2026)", () => {
+  it("a mesma forma, ou Pix e cartão direto no fornecedor entre si (à vista)", () => {
+    const pix = { tipo: "pix", parcelas: 1 } as const;
+    const cartao = { tipo: "cartao_fornecedor", parcelas: 1 } as const;
+    expect(formaAceitaNoFechamento(cartao, pix)).toBe(true);
+    expect(formaAceitaNoFechamento(pix, cartao)).toBe(true);
+    expect(formaAceitaNoFechamento(pix, pix)).toBe(true);
+    expect(formaAceitaNoFechamento({ tipo: "boleto", parcelas: 1 }, pix)).toBe(false);
+    expect(formaAceitaNoFechamento({ tipo: "credito", parcelas: 1 }, cartao)).toBe(false);
   });
 });
 

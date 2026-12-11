@@ -152,6 +152,16 @@ export function nadaMudou(
 export const mesmaForma = (a: FormaPagamento, b: FormaPagamento): boolean =>
   a.tipo === b.tipo && a.parcelas === b.parcelas && Boolean(a.antecipado) === Boolean(b.antecipado);
 
+const pixOuCartaoDireto = (f: FormaPagamento) => (f.tipo === "pix" || f.tipo === "cartao_fornecedor") && f.parcelas === 1;
+
+/**
+ * Forma acordada que fecha a venda sem nova aprovação (revisão 11/12/2026): a mesma forma, ou Pix e cartão direto no
+ * fornecedor entre si, que a proposta mostra juntos ("Pix / cartão direto no fornecedor"). O servidor ainda confere
+ * que as duas têm a mesma taxa nos Parâmetros da versão.
+ */
+export const formaAceitaNoFechamento = (acordada: FormaPagamento, aprovada: FormaPagamento): boolean =>
+  mesmaForma(acordada, aprovada) || (pixOuCartaoDireto(acordada) && pixOuCartaoDireto(aprovada));
+
 // ---------------------------------------------------------------------------
 // Replanejamento das parcelas a receber (spec §6.5.2)
 // ---------------------------------------------------------------------------

@@ -4,9 +4,9 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { MSG_NAO_CALCULA, resultadoDaVersao, type ResultadoVersao, type Snapshot } from "@/domain/aprovacoes";
 import { msgConferenciaComFatura } from "@/domain/faturas";
-import { dentroDaMargemMinima, mesmaForma } from "@/domain/negociacao";
+import { dentroDaMargemMinima, formaAceitaNoFechamento, mesmaForma } from "@/domain/negociacao";
 import { PERFIS_FINANCEIRO, PERFIS_VENDA } from "@/domain/perfis";
-import type { FormaPagamento, Rateio } from "@/domain/precificacao";
+import { taxaDaForma, type FormaPagamento, type Rateio } from "@/domain/precificacao";
 import {
   alteracaoNovaForma,
   dadosDaConferenciaSchema,
@@ -41,7 +41,7 @@ import { auditarAlteracao, Desfazer, ehFalha, falha, naViagemVendidaNa, validarF
 import { lancarVendaNa } from "@/server/financeiro/venda";
 import { agendarEnvios, enfileirarPastaDaViagem } from "@/server/integracoes/eventos";
 import { criarTarefasAutomaticas } from "@/server/operacao/tarefas-automaticas";
-import { regrasDaVersao, regrasVigentes } from "@/server/queries/regras";
+import { lerRegrasDaVersao, regrasDaVersao, regrasVigentes } from "@/server/queries/regras";
 import { travarViagem } from "@/server/trava-viagem";
 import { abrirNegociacaoNa } from "@/server/vendas/negociacao";
 
@@ -186,9 +186,15 @@ export async function fecharVenda(viagemId: string, dados: FechamentoEntrada): P
         const [jaHa] = await tx.select({ id: vendas.id }).from(vendas).where(eq(vendas.viagemId, viagemId));
         if (jaHa) return JA_VENDIDA;
         const aprovadaForma = ver.forma as FormaPagamento;
-        if (!mesmaForma(e.forma, aprovadaForma)) return FORMA_DIFERENTE;
+        if (!formaAceitaNoFechamento(e.forma, aprovadaForma)) return FORMA_DIFERENTE;
+        if (!mesmaForma(e.forma, aprovadaForma)) {
+          // Pix e cartão direto só trocam entre si quando a taxa das duas é a mesma nos Parâmetros da versão.
+          const regras = await lerRegrasDaVersao(ver.regrasVersaoId, tx);
+          const [ta, tb] = [taxaDaForma(e.forma, regras), taxaDaForma(aprovadaForma, regras)];
+          if (ta.pct !== tb.pct || ta.fixo !== tb.fixo) return FORMA_DIFERENTE;
+        }
 
-        const venda = await lancarVendaNa(tx, usuario.id, v, ver, {
+        const venda = await lancarVendaNa(tx, usuario.id, v, { ...ver, forma: e.forma }, {
           aceiteEm: e.aceiteEm,
           comprovante: e.comprovante,
           observacao: e.observacao,

@@ -19,6 +19,7 @@ import {
   vendas,
   versoesPrecificacao,
   viagens,
+  regrasVersoes,
 } from "@/server/db/schema";
 import { salvarCliente, type ClienteEntrada } from "@/server/actions/clientes";
 import { salvarFornecedor } from "@/server/actions/fornecedores";
@@ -314,6 +315,26 @@ describe("fecharVenda", () => {
       ok: false,
       erro: "O orçamento mudou depois da aprovação. Envie a nova versão para o Diretor.",
     });
+    await nadaGravado(viagemId);
+  });
+
+  it("aprovada em Pix: o aceite em cartão direto no fornecedor fecha sem nova aprovação (revisão 11/12/2026)", async () => {
+    const { u, viagemId } = await aprovada({ tipo: "pix", parcelas: 1 });
+    const r = await comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, forma: { tipo: "cartao_fornecedor", parcelas: 1 } }));
+    expect(r).toMatchObject({ ok: true });
+    const [vd] = await db.select().from(vendas).where(eq(vendas.viagemId, viagemId));
+    expect(vd.forma).toMatchObject({ tipo: "cartao_fornecedor", parcelas: 1 });
+    expect((await viagem(viagemId)).status).toBe("vendida");
+  });
+
+  it("aprovada em Pix com taxa de cartão direto diferente nos Parâmetros: o cartão direto continua pedindo nova aprovação", async () => {
+    const { u, viagemId } = await aprovada({ tipo: "pix", parcelas: 1 });
+    const [ver] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.viagemId, viagemId));
+    const [rv] = await db.select().from(regrasVersoes).where(eq(regrasVersoes.id, ver.regrasVersaoId));
+    const valores = rv.valores as { taxas: Record<string, string> };
+    await db.update(regrasVersoes).set({ valores: { ...valores, taxas: { ...valores.taxas, cartaoDiretoFornecedor: "2.000" } } as unknown as typeof rv.valores }).where(eq(regrasVersoes.id, rv.id));
+    const r = await comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, forma: { tipo: "cartao_fornecedor", parcelas: 1 } }));
+    expect(r).toEqual({ ok: false, erro: "A forma acordada é diferente da aprovada. Envie a nova forma para o Diretor." });
     await nadaGravado(viagemId);
   });
 

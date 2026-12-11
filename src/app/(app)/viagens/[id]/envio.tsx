@@ -83,8 +83,8 @@ export function Envio({
       setLocalErro(MSG_MOTIVO_NEGOCIACAO);
       return;
     }
-    // Na negociação, o motivo diz o porquê; "o que mudou" é opcional.
-    if (!negociacao && alteracao.trim().length < 3) {
+    // Na negociação, o motivo diz o porquê; "o que mudou" é opcional. Na primeira versão não há o que mudou.
+    if (!negociacao && ficha.versoes.length > 0 && alteracao.trim().length < 3) {
       setLocalErro("Conte o que mudou nesta versão (mínimo de 3 caracteres)");
       return;
     }
@@ -190,10 +190,10 @@ export function Envio({
             {msgCampo("preco")}
           </Campo>
         )}
-        <Campo label="O que mudou nesta versão" className="sm:col-span-2 lg:col-span-4">
+        <Campo label={ficha.versoes.length === 0 ? "Observação para o Diretor (opcional)" : "O que mudou nesta versão"} className="sm:col-span-2 lg:col-span-4">
           <textarea
             rows={3}
-            className={`${inputCls} ${marca("alteracao", Boolean(localErro) && !negociacao && alteracao.trim().length < 3)}`}
+            className={`${inputCls} ${marca("alteracao", Boolean(localErro) && !negociacao && ficha.versoes.length > 0 && alteracao.trim().length < 3)}`}
             value={alteracao}
             onChange={(e) => { setAlteracao(e.target.value); a.limparCampo("alteracao"); }}
             placeholder="Ex.: troquei o hotel de Florença e incluí o passeio em Capri"
