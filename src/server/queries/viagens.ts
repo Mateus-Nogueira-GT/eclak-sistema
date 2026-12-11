@@ -1043,6 +1043,14 @@ export async function obterProposta(viagemId: string): Promise<{ ok: true; propo
   const [ver] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, l.v.versaoAprovadaId));
   const s = ver.snapshot as Snapshot;
   const valores = await valoresAoClienteDaVersao(ver, () => regrasDaVersao(ver.regrasVersaoId));
+  // Vendida: a proposta só fica desatualizada com uma negociação em andamento (aberta ou enviada ao Diretor).
+  const emNegociacao =
+    l.v.status === "vendida" &&
+    (await db
+      .select({ id: negociacoes.id })
+      .from(negociacoes)
+      .where(and(eq(negociacoes.viagemId, viagemId), inArray(negociacoes.situacao, ["aberta", "enviada"])))
+      .limit(1)).length > 0;
   return {
     ok: true,
     proposta: {
@@ -1068,7 +1076,7 @@ export async function obterProposta(viagemId: string): Promise<{ ok: true; propo
       forma: valores.forma,
       validade: VALIDADE_PROPOSTA,
       aprovadaEm: ver.decididoEm,
-      desatualizada: l.v.status !== "aprovado",
+      desatualizada: l.v.status === "vendida" ? emNegociacao : l.v.status !== "aprovado",
     },
   };
 }

@@ -29,10 +29,14 @@ import { hojeEmCuiaba } from "@/domain/clientes";
 import { tarefasDaVenda } from "@/domain/tarefas";
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
+import { LOCK_CPF } from "@/server/clientes/travas";
+import { normalizarBusca } from "@/domain/busca";
 import { db, type Transacao } from "@/server/db/client";
 import {
+  clientes,
   faturas,
   parcelasReceber,
+  pessoas,
   vendas,
   versoesPrecificacao,
   viagens,
@@ -298,8 +302,39 @@ export async function completarVenda(vendaId: string, dados: CompletarVendaEntra
     };
     await tx.update(vendas).set(depois).where(eq(vendas.id, venda.id));
     await auditarAlteracao(tx, usuario.id, "vendas", venda, depois);
+    await cpfDaFaturaNoTitularNa(tx, usuario.id, venda.viagemId, e.faturaNome, e.faturaDocumento);
     return { ok: true };
   }));
+}
+
+/**
+ * Revisão de 11/12/2026: o CPF digitado na conferência vai para o titular quando a fatura está no nome dele e ele
+ * ainda não tem CPF, para não digitar duas vezes. Não mexe se o CPF já for de outra pessoa ativa de outro cliente.
+ * Travas na ordem de `salvarCliente` (lock do CPF → cliente → pessoas).
+ */
+async function cpfDaFaturaNoTitularNa(tx: Transacao, usuarioId: string, viagemId: string, nome: string, documento: string) {
+  if (documento.length !== 11) return;
+  await tx.execute(sql`select pg_advisory_xact_lock(${LOCK_CPF})`);
+  const [v] = await tx.select({ clienteId: viagens.clienteId }).from(viagens).where(eq(viagens.id, viagemId));
+  const [cliente] = await tx.select().from(clientes).where(eq(clientes.id, v.clienteId)).for("update");
+  const [titular] = await tx
+    .select()
+    .from(pessoas)
+    .where(and(eq(pessoas.clienteId, v.clienteId), eq(pessoas.titular, true), isNull(pessoas.removidoEm)))
+    .for("update");
+  if (!titular || titular.cpf || normalizarBusca(titular.nome) !== normalizarBusca(nome)) return;
+  const [dono] = await tx
+    .select({ id: pessoas.id })
+    .from(pessoas)
+    .innerJoin(clientes, eq(clientes.id, pessoas.clienteId))
+    .where(and(eq(pessoas.cpf, documento), isNull(pessoas.removidoEm), isNull(clientes.excluidoEm)))
+    .limit(1);
+  if (dono) return;
+  await tx.update(pessoas).set({ cpf: documento }).where(eq(pessoas.id, titular.id));
+  await auditarAlteracao(tx, usuarioId, "pessoas", titular, { cpf: documento });
+  // A ficha aberta em outra aba fica velha: o `salvarCliente` dela recusa em vez de apagar o CPF.
+  const atualizadoEm = new Date();
+  await tx.update(clientes).set({ atualizadoEm }).where(eq(clientes.id, cliente.id));
 }
 
 export async function desfazerConferencia(vendaId: string): Promise<Ok | Falha> {

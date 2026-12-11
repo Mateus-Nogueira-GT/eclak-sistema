@@ -6,6 +6,7 @@ import { formatarCodigoCliente, hojeEmCuiaba, nomeDoGrupo, type TipoCliente } fr
 import { clienteSchema, MSG_PESSOA_ALHEIA } from "@/domain/clientes-entrada";
 import type { Filial } from "@/domain/perfis";
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
+import { LOCK_CPF } from "@/server/clientes/travas";
 import { registrarAuditoria } from "@/server/auditoria";
 import { agregado } from "@/server/clientes/agregado";
 import { db } from "@/server/db/client";
@@ -45,8 +46,6 @@ const CONCORRENCIA: Falha = {
   conflito: true,
 };
 
-/** Chave fixa do advisory lock que serializa a checagem de CPF entre transações. */
-const LOCK_CPF = 727_001;
 
 /** Cliente gravado. */
 export type ClienteSalvo = { ok: true; id: string; codigo: string };

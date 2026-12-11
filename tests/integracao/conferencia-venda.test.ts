@@ -9,7 +9,7 @@ import { definirFornecedorCartao } from "@/server/actions/financeiro";
 import { baixarParcela, baixarPagamento, cancelarParcela, conciliar } from "@/server/actions/financeiro-viagem";
 import { completarVenda, desfazerConferencia } from "@/server/actions/vendas";
 import { db } from "@/server/db/client";
-import { auditoria, clientes, faturas, fornecedores, lancamentosFinanceiros, parcelasReceber, vendas, viagens } from "@/server/db/schema";
+import { auditoria, clientes, faturas, fornecedores, lancamentosFinanceiros, parcelasReceber, pessoas, vendas, viagens } from "@/server/db/schema";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { contaBancaria, vendida, type Fixture } from "../helpers/venda";
 
@@ -39,6 +39,23 @@ async function receberNoAceite(x: Fixture) {
 
 describe("conferência da venda", () => {
   beforeEach(limparBanco);
+
+  it("CPF da fatura no nome do titular sem CPF: grava o CPF no cadastro; outro nome ou titular com CPF não muda (revisão 11/12/2026)", async () => {
+    const titularDe = async (f: Fixture) => {
+      const [v] = await db.select({ clienteId: viagens.clienteId }).from(viagens).where(eq(viagens.id, f.viagemId));
+      return and(eq(pessoas.clienteId, v.clienteId), eq(pessoas.titular, true));
+    };
+    const cpfDoTitular = async (f: Fixture) => (await db.select({ cpf: pessoas.cpf }).from(pessoas).where(await titularDe(f)))[0].cpf;
+    const x = await vendida({ aCompletar: true });
+    await db.update(pessoas).set({ cpf: null }).where(await titularDe(x));
+    expect(await comSessao(x.fin.id, () => completarVenda(x.vendaId, dados(x)))).toEqual({ ok: true });
+    expect(await cpfDoTitular(x)).toBe("52998224725");
+
+    const y = await vendida({ aCompletar: true });
+    await db.update(pessoas).set({ cpf: null }).where(await titularDe(y));
+    expect(await comSessao(y.fin.id, () => completarVenda(y.vendaId, { ...dados(y), faturaNome: "Empresa do Marcos Ltda" }))).toEqual({ ok: true });
+    expect(await cpfDoTitular(y)).toBeNull();
+  }, 60_000);
 
   it("confere só as abertas e audita o vencimento sem mexer em nenhuma outra coluna da parcela", async () => {
     const x = await vendida({ aCompletar: true, forma: { tipo: "boleto", parcelas: 3 } });

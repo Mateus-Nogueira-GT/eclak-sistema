@@ -23,7 +23,7 @@ import {
   obterProposta,
 } from "@/server/queries/viagens";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
-import { fornecedorPadrao } from "../helpers/venda";
+import { fornecedorPadrao, vendida } from "../helpers/venda";
 
 const souza: ClienteEntrada = {
   tipo: "familia",
@@ -911,6 +911,17 @@ describe("pedidos e versões", () => {
       erro: "Não foi possível calcular o preço com os Parâmetros vigentes",
     });
   });
+});
+
+describe("proposta da viagem vendida (revisão 11/12/2026)", () => {
+  beforeEach(limparBanco);
+
+  it("vendida sem negociação: proposta em dia; com negociação aberta: desatualizada", async () => {
+    const x = await vendida();
+    expect(await comSessao(x.u.id, () => obterProposta(x.viagemId))).toMatchObject({ ok: true, proposta: { desatualizada: false } });
+    expect((await comSessao(x.u.id, () => registrarNegociacao(x.viagemId, "Cliente pediu para incluir um passeio"))).ok).toBe(true);
+    expect(await comSessao(x.u.id, () => obterProposta(x.viagemId))).toMatchObject({ ok: true, proposta: { desatualizada: true } });
+  }, 60_000);
 });
 
 describe("integridade da versão aprovada e proposta desatualizada", () => {

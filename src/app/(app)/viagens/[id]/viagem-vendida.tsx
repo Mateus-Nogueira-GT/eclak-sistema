@@ -167,7 +167,7 @@ function CampoContaBancaria({ contas, valor, onChange, acao }: { contas: ContaBa
           <option key={c.id} value={c.id}>{c.nome}</option>
         ))}
       </Select>
-      {contas.length === 0 && <span className="mt-1 block text-[12px] text-cinza">Cadastre em Financeiro › Contas bancárias.</span>}
+      {contas.length === 0 && <Link href="/financeiro/contas-bancarias" className="mt-1 block text-[12.5px] font-semibold text-verde hover:underline">Cadastrar conta bancária</Link>}
     </Campo>
   );
 }
