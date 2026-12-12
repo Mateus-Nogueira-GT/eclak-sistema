@@ -182,7 +182,7 @@ Um único ambiente: um projeto Supabase e um serviço no Railway. Dados fictíci
 
 1. Crie o projeto no Supabase (região mais próxima do Brasil) e guarde a senha do banco.
 2. Authentication > Sign In / Providers > Email: desligue **Allow new users to sign up** (sem auto-cadastro; só o Diretor cria usuários).
-3. Authentication > URL Configuration: **Site URL** = domínio do Railway (por exemplo `https://eclak-sistema.up.railway.app`); em Redirect URLs, inclua `https://<domínio>/auth/confirmar`.
+3. Authentication > URL Configuration: **Site URL** = domínio do Railway (por exemplo `https://eclak-sistema-production.up.railway.app`); em Redirect URLs, inclua `https://<domínio>/auth/confirmar`.
 4. (Opcional) Authentication > Email Templates: os modelos do repositório levam o link para `/auth/confirmar`. O sistema não envia e-mail (o Diretor copia o link na tela), então só servem se alguém pedir e-mail direto ao Supabase:
    - **Invite user**: assunto `Convite para o sistema da ECLAK`, corpo = conteúdo de `supabase/templates/invite.html`;
    - **Reset password**: assunto `Crie uma nova senha no sistema da ECLAK`, corpo = conteúdo de `supabase/templates/recovery.html`.
@@ -204,7 +204,7 @@ Um único ambiente: um projeto Supabase e um serviço no Railway. Dados fictíci
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    - `SUPABASE_SERVICE_ROLE_KEY`
-   - `NEXT_PUBLIC_SITE_URL`: o domínio público do serviço, sem barra no fim (por exemplo `https://eclak-sistema.up.railway.app`)
+   - `NEXT_PUBLIC_SITE_URL`: o domínio público do serviço, sem barra no fim (por exemplo `https://eclak-sistema-production.up.railway.app`)
    - `TZ=America/Cuiaba`
    - `HOSTNAME=0.0.0.0`
    - `RAILPACK_NODE_VERSION=22` (recomendado: fixa o Node; o `package.json` exige `>=20.9`, mínimo do Next 16)
