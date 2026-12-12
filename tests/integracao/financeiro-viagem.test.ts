@@ -764,7 +764,7 @@ describe("obterViagemVendida", () => {
         id: x.viagemId, codigo: expect.any(String), cliente: expect.any(String),
         destino: "Itália", inicio: "2027-08-14", fim: "2027-09-01",
         passageiros: expect.arrayContaining(["Marcos Souza", "Júlia Souza"]), consultor: "Teste consultor",
-        status: "vendida", rotuloStatus: "Vendida", filial: "RS", somenteLeitura: false,
+        status: "vendida", rotuloStatus: "Vendida", filial: "MT", somenteLeitura: false,
         venda: {
           aceiteEm: "2026-11-20", registradaPor: "Teste consultor", registradaEm: expect.any(Date),
           forma: "Boleto em 2x", precoProposta: x.parcelas.reduce((s, p) => s + p.valor, 0n),

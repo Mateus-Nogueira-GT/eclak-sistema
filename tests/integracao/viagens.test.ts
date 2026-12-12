@@ -104,7 +104,7 @@ describe("orçamentos", () => {
     const b = await novoOrcamento(u.id, clienteId, [pessoas[0]]);
     expect([a.codigo, b.codigo]).toEqual(["ECL-0001-01", "ECL-0001-02"]);
     const [v] = await db.select().from(viagens).where(eq(viagens.id, a.id));
-    expect(v).toMatchObject({ seq: 1, filial: "RS", consultorId: u.id, status: "em_edicao", destino: "Itália" });
+    expect(v).toMatchObject({ seq: 1, filial: "Rondonópolis", consultorId: u.id, status: "em_edicao", destino: "Itália" });
     const aud = await db.select().from(auditoria).where(eq(auditoria.registroId, a.id));
     expect(aud.map((x) => [x.acao, x.tabela])).toEqual([["criar", "viagens"]]);
     expect((aud[0].depois as { passageiros: string[] }).passageiros).toHaveLength(2);

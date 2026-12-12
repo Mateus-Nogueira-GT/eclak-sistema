@@ -277,7 +277,7 @@ describe("view lancamentos_financeiros", () => {
       taxa: String(x.parcelas[0].taxaPrevista),
       fatura_numero: null,
     });
-    expect(centroDaFilial(v.filial)).toBe("RS");
+    expect(centroDaFilial(v.filial)).toBe("MT");
     expect(p1.viagem_codigo).toMatch(/^ECL-\d{4}-01$/);
   });
 
@@ -316,7 +316,7 @@ describe("view lancamentos_financeiros", () => {
       parcela_numero: 1,
       parcela_total: 1,
       taxa: "0",
-      centro: "RS",
+      centro: "MT",
     });
     const transfer = await pagamento(x.pagTransfer.id);
     expect(transfer).toMatchObject({ pessoa: "Euro Transfer", exige_individual: true, valor_previsto: String(x.pagTransfer.valorBrlPrevisto) });
@@ -380,7 +380,7 @@ describe("view lancamentos_financeiros", () => {
       valorPrevisto: x.parcelas[0].valor,
       statusBase: "em_aberto",
       categoriaId: cat.vendas_viagem,
-      centro: "RS",
+      centro: "MT",
       parcelaNumero: 1,
       parcelaTotal: 2,
       viagemId: x.viagemId,

@@ -67,8 +67,8 @@ async function moverViagem(viagemId: string, inicio: string, fim: string) {
   await db.update(viagens).set({ inicio, fim }).where(eq(viagens.id, viagemId));
 }
 
-async function produto(fin: string, nome: string, minimoRs: number) {
-  return id(await comSessao(fin, () => salvarProduto({ nome, uso: "caixa_experiencia", minimoMt: 0, minimoRs })));
+async function produto(fin: string, nome: string, minimo: number) {
+  return id(await comSessao(fin, () => salvarProduto({ nome, uso: "caixa_experiencia", minimoMt: minimo, minimoRs: 0 })));
 }
 
 async function entrada(fin: string, produtoId: string, quantidade: number) {
@@ -371,12 +371,12 @@ describe("avisos novos da central", () => {
     expect(await tipos()).toEqual([]);
   }, 60_000);
 
-  it("estoque_minimo: produto abaixo do mínimo por filial; some ao repor; só o Financeiro", async () => {
+  it("estoque_minimo: produto abaixo do mínimo (filial única); some ao repor; só o Financeiro", async () => {
     const p = await produto(x.fin.id, "Vinho Malbec", 5);
     await produto(x.fin.id, "Caneta", 0);
-    // Sem saldo nenhum: 0 de 5 em RS. MT tem mínimo 0: nada.
+    // Sem saldo nenhum: 0 de 5. A Caneta tem mínimo 0: nada.
     expect((await doTipo(x.fin.id, "estoque_minimo")).map((a) => [a.chave, a.titulo, a.detalhe, a.href, a.setor])).toEqual([
-      [`estoque_minimo:${p}:RS`, "Vinho Malbec abaixo do mínimo em RS", "0 em estoque, mínimo de 5", "/financeiro/estoque?filial=RS&abaixo=1", "Financeiro"],
+      [`estoque_minimo:${p}:MT`, "Vinho Malbec abaixo do mínimo", "0 em estoque, mínimo de 5", "/financeiro/estoque?abaixo=1", "Financeiro"],
     ]);
     await entrada(x.fin.id, p, 3);
     expect((await doTipo(x.fin.id, "estoque_minimo")).map((a) => a.detalhe)).toEqual(["3 em estoque, mínimo de 5"]);
