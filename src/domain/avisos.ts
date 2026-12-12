@@ -36,6 +36,7 @@ export const TIPOS_AVISO_CENTRAL = [
   "reembolso_fornecedor",
   "reembolso_cliente",
   "pre_cadastro",
+  "passaporte_embarque",
   "venda_a_completar",
   "negociacao_a_conferir",
 ] as const;
@@ -64,6 +65,7 @@ export const PASSO_AVISO_CENTRAL: Record<TipoAvisoCentral, string> = {
   reembolso_fornecedor: "Cobrar o fornecedor",
   reembolso_cliente: "Reembolsar o cliente",
   pre_cadastro: "Completar o cadastro do cliente",
+  passaporte_embarque: "Cadastrar os passaportes",
   venda_a_completar: "Conferir vencimentos e dados da fatura",
   negociacao_a_conferir: "Conferir a negociação",
 };
@@ -85,6 +87,7 @@ export const SETOR_DO_TIPO: Record<TipoAviso, Setor> = {
   negociacao_a_conferir: "Financeiro",
   aniversario: "Comercial",
   pre_cadastro: "Comercial",
+  passaporte_embarque: "Comercial",
   tarefa_vencida: "Operacional",
   daily_a_gerar: "Operacional",
   caixa_a_montar: "Operacional",

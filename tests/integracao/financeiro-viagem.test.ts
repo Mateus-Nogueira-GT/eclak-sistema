@@ -315,6 +315,23 @@ describe("recebimento diferente do valor e parcela cancelada na margem real", ()
       expect(desfeita.reduce((a, q) => a + q.valor, 0n)).toBe(somaAntes);
     });
 
+    it("parcial na parcela 1: o saldo vira a 2 e as seguintes sobem um número; a conferência aceita os vencimentos", async () => {
+      const x = await vendida({ aCompletar: true });
+      const [p1, p2] = x.parcelas;
+      expect(await comSessao(x.fin.id, () => baixarParcela(p1.id, { contaBancariaId: cb, recebidaEm: hojeEmCuiaba(), valorRecebido: "1000,00", parcial: true }))).toEqual({ ok: true });
+      const depois = await parcelasDa(x.vendaId);
+      expect(depois.map((q) => [q.numero, q.status, q.vencimento])).toEqual([
+        [1, "recebida", p1.vencimento],
+        [2, "a_receber", p1.vencimento],
+        [3, "a_receber", p2.vencimento],
+      ]);
+      const abertas = depois.filter((q) => q.status === "a_receber");
+      expect(await comSessao(x.fin.id, () => completarVenda(x.vendaId, {
+        faturaNome: "Marcos Souza", faturaDocumento: "529.982.247-25",
+        parcelas: abertas.map((q) => ({ id: q.id, vencimento: q.vencimento })),
+      }))).toEqual({ ok: true });
+    });
+
     it("parcial com valor igual ou maior que a parcela é recusado; sem a marca, o valor menor continua sendo diferença", async () => {
       const x = await vendida();
       const p = x.parcelas[1];

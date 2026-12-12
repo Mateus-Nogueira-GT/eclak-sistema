@@ -310,12 +310,13 @@ export function replanejarParcelas(e: {
 
 /**
  * Parcelas da cobrança à parte (revisão 11/12/2026): a diferença entre o total novo e as parcelas não canceladas vira
- * parcela(s) nova(s) na forma e a partir do vencimento escolhidos (mês a mês), marcadas `aParte`. As parcelas que já
- * existem mudam só o total de parcelas. Sem diferença, nada muda; total menor que o combinado é R3.
+ * parcela(s) nova(s) na forma e a partir do vencimento escolhidos (mês a mês), marcadas `aParte`. Como no
+ * replanejamento, recebidas e canceladas ficam fixas (a cancelada não volta a ser cobrada) e as em aberto mudam só o
+ * total de parcelas. Sem diferença, nada muda; total menor que o combinado é R3.
  */
 export function parcelasAParte(e: { parcelas: ParcelaEstado[]; totalNovo: bigint; cobranca: CobrancaAParte }): PlanoParcelas | RecusaParcelas {
   const { parcelas, totalNovo, cobranca } = e;
-  const combinado = somaBig(parcelas.filter((p) => p.status !== "cancelada").map((p) => p.valor));
+  const combinado = somaBig(parcelas.map((p) => p.valor));
   const extra = totalNovo - combinado;
   if (extra < 0n) return { codigo: "R3", total: totalNovo, minimo: combinado };
   if (extra === 0n) return { mudou: false, alterar: [], apagar: [], criar: [], provisorias: [] };
@@ -328,7 +329,10 @@ export function parcelasAParte(e: { parcelas: ParcelaEstado[]; totalNovo: bigint
   const meio = meioDaForma(cobranca.forma);
   return {
     mudou: true,
-    alterar: parcelas.map((p) => ({ id: p.id, valor: p.valor, vencimento: p.vencimento, meio: p.meio, taxaPrevista: p.taxaPrevista, totalParcelas: N })),
+    alterar: parcelas
+      .filter((p) => p.status === "a_receber")
+      .sort((a, b) => a.numero - b.numero)
+      .map((p) => ({ id: p.id, valor: p.valor, vencimento: p.vencimento, meio: p.meio, taxaPrevista: p.taxaPrevista, totalParcelas: N })),
     apagar: [],
     criar: cron.map((c, i) => ({ numero: maior + 1 + i, valor: c.valor, vencimento: c.vencimento, meio, taxaPrevista: taxas[i], totalParcelas: N, aParte: true as const })),
     provisorias: [],

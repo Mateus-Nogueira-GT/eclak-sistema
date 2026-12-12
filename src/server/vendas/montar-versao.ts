@@ -14,7 +14,7 @@ import {
   type Snapshot,
 } from "@/domain/aprovacoes";
 import { herdarAjustes, soInclusaoDeItens, type CobrancaAParte, type TipoVersao } from "@/domain/negociacao";
-import { resultadoDoPreco, type FormaPagamento, type Rateio } from "@/domain/precificacao";
+import { pct1, resultadoDoPreco, type FormaPagamento, type Rateio } from "@/domain/precificacao";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { somarDias } from "@/domain/venda";
 import { diasDaViagem } from "@/domain/viagens";
@@ -126,18 +126,18 @@ export async function montarVersaoNa(
   // Com versão vigente, o rateio dela (pode ser o que o Diretor escolheu no ajuste, C6); senão, o dos Parâmetros.
   const rateio = vigente ? (vigente.rateio as Rateio) : regras.rateio.metodo;
 
-  // Cobrança à parte (revisão 11/12/2026): o preço é o da venda mais a diferença da fórmula com e sem os itens novos,
-  // nas regras e na forma da venda. Assim o desconto ou o ajuste do Diretor na venda ficam como estavam.
+  // Cobrança à parte (revisão 11/12/2026): o preço é o da venda mais o preço da fórmula do custo a mais (os itens
+  // novos), nas regras da venda e na forma escolhida para a cobrança (a taxa dela entra no preço do extra). Assim o
+  // desconto ou o ajuste do Diretor na venda ficam como estavam.
   let cobrancaAParte: CobrancaAParte | null = null;
   let precoAParte: bigint | null = null;
   if (entrada.aParte && depoisDaVenda) {
     const vendido = vigente.snapshot as Snapshot;
     if (soInclusaoDeItens(vendido, snapshot)) {
       const escolha = entrada.aParte === "se_couber" ? { forma: { tipo: "pix", parcelas: 1 } as FormaPagamento, vencimento: somarDias(hojeEmCuiaba(), 7) } : entrada.aParte;
-      const antes = precoCalculado(custosDoSnapshot(vendido).custo, entrada.forma, regras);
-      const depois = precoCalculado(custosDoSnapshot(snapshot).custo, entrada.forma, regras);
-      if (antes === null || depois === null) return { ok: false, erro: MSG_NAO_CALCULA };
-      const diferenca = depois > antes ? depois - antes : 0n;
+      const custoAMais = custosDoSnapshot(snapshot).custo - custosDoSnapshot(vendido).custo;
+      const diferenca = custoAMais > 0n ? precoCalculado(custoAMais, escolha.forma, regras) : 0n;
+      if (diferenca === null) return { ok: false, erro: MSG_NAO_CALCULA };
       precoAParte = vigente.preco + diferenca;
       const taxa = diferenca > 0n ? resultadoDoPreco(diferenca, 0n, escolha.forma, regras).taxas : 0n;
       cobrancaAParte = { forma: escolha.forma, vencimento: escolha.vencimento, taxa: taxa.toString() };
@@ -154,6 +154,16 @@ export async function montarVersaoNa(
     resultado = resultadoDaVersao(snapshot, preco, entrada.forma, dias, rateio, regras);
   } catch {
     return { ok: false, erro: MSG_NAO_CALCULA };
+  }
+  if (cobrancaAParte && depoisDaVenda) {
+    // A taxa da versão: a da forma da venda sobre o que já foi vendido mais a da cobrança à parte sobre o extra
+    // (não a da forma da venda sobre o total). A margem antes e depois do fixo acompanha.
+    const taxaCalculada = BigInt(resultado.taxa);
+    const taxaReal = resultadoDoPreco(vigente.preco, 0n, entrada.forma, regras).taxas + BigInt(cobrancaAParte.taxa);
+    const ajuste = taxaReal - taxaCalculada;
+    const antesN = BigInt(resultado.antes) - ajuste;
+    const finalN = BigInt(resultado.final) - ajuste;
+    resultado = { ...resultado, taxa: taxaReal.toString(), antes: antesN.toString(), antesPct: pct1(antesN, preco), final: finalN.toString(), finalPct: pct1(finalN, preco) };
   }
   return { snapshot, preco, forma: entrada.forma, dias, rateio, regrasVersaoId, resultado, margemMinimaPct: vig.valores.margemMinimaPct, cobrancaAParte };
 }

@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, inArray, isNull, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { converter } from "@/domain/cambio";
 import {
   MSG_CAMBIO_EFETIVO,
@@ -255,14 +255,17 @@ export function baixarParcelaNa(tx: Transacao, usuarioId: string, parcelaId: str
       // taxa prevista se divide na proporção. Todas as parcelas da venda passam a contar uma a mais.
       const saldo = p.valor - dados.valorRecebido;
       const [taxaPaga, taxaSaldo] = alocarTaxasPrevistas(p.taxaPrevista, [dados.valorRecebido, saldo]);
-      const irmas = await t.select().from(parcelasReceber).where(eq(parcelasReceber.vendaId, p.vendaId)).for("update");
+      // O saldo entra logo depois da parcela de origem (as seguintes sobem um número, da maior para a menor por causa
+      // do único por venda e número): a numeração continua acompanhando os vencimentos.
+      const irmas = await t.select().from(parcelasReceber).where(eq(parcelasReceber.vendaId, p.vendaId)).orderBy(desc(parcelasReceber.numero)).for("update");
       const total = irmas.length + 1;
-      const maior = irmas.reduce((m, q) => Math.max(m, q.numero), 0);
       for (const q of irmas) {
         if (q.id === p.id) continue;
-        await t.update(parcelasReceber).set({ totalParcelas: total }).where(eq(parcelasReceber.id, q.id));
-        await auditarAlteracao(t, usuarioId, "parcelas_receber", q, { totalParcelas: total });
+        const depois = q.numero > p.numero ? { numero: q.numero + 1, totalParcelas: total } : { totalParcelas: total };
+        await t.update(parcelasReceber).set(depois).where(eq(parcelasReceber.id, q.id));
+        await auditarAlteracao(t, usuarioId, "parcelas_receber", q, depois);
       }
+      const maior = p.numero;
       const [nova] = await t
         .insert(parcelasReceber)
         .values({

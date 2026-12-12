@@ -302,7 +302,8 @@ describe("parcelasAParte (revisão 11/12/2026)", () => {
     const r = parcelasAParte({ parcelas: ps(), totalNovo: 620000n, cobranca: pix });
     if ("codigo" in r) throw new Error("recusa");
     expect(r.criar).toEqual([{ numero: 3, valor: 20000n, vencimento: "2026-12-20", meio: "pix", taxaPrevista: 0n, totalParcelas: 3, aParte: true }]);
-    expect(r.alterar).toEqual(ps().map((p) => ({ id: p.id, valor: p.valor, vencimento: p.vencimento, meio: p.meio, taxaPrevista: p.taxaPrevista, totalParcelas: 3 })));
+    // Só as em aberto entram no `alterar` (a recebida fica como está).
+    expect(r.alterar).toEqual([{ id: "p2", valor: 300000n, vencimento: "2027-01-18", meio: "boleto", taxaPrevista: 250n, totalParcelas: 3 }]);
     expect(r.apagar).toEqual([]);
   });
 
@@ -316,6 +317,13 @@ describe("parcelasAParte (revisão 11/12/2026)", () => {
     const r = parcelasAParte({ parcelas: ps(), totalNovo: 600000n, cobranca: pix });
     expect(r).toMatchObject({ mudou: false, criar: [], alterar: [] });
     expect(parcelasAParte({ parcelas: ps(), totalNovo: 500000n, cobranca: pix })).toMatchObject({ codigo: "R3" });
+  });
+
+  it("a parcela cancelada conta no combinado: não volta a ser cobrada na parcela nova", () => {
+    const comCancelada: ParcelaEstado[] = [...ps(), { id: "p3", numero: 3, totalParcelas: 3, status: "cancelada", valor: 50000n, vencimento: "2027-02-18", meio: "boleto", taxaPrevista: 0n, temAnexo: false, aParte: false }];
+    const r = parcelasAParte({ parcelas: comCancelada, totalNovo: 670000n, cobranca: pix });
+    if ("codigo" in r) throw new Error("recusa");
+    expect(r.criar.map((c) => c.valor)).toEqual([20000n]);
   });
 
   it("numa negociação depois, a parcela à parte em aberto fica fixa (como a recebida)", () => {

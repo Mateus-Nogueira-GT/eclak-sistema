@@ -273,7 +273,8 @@ export async function completarVenda(vendaId: string, dados: CompletarVendaEntra
     if (e.parcelas.length !== abertas.length || abertas.some((p) => !datasPorId.has(p.id))) return PARCELAS_MUDARAM;
     // A ordem enviada pelo cliente não define o número da parcela.
     const ajustes = abertas.map((p) => ({ parcela: p, vencimento: datasPorId.get(p.id)! }));
-    if (!vencimentosEmOrdem(ajustes.map((a) => a.vencimento))) return falha(MSG_ORDEM_VENCIMENTOS, "parcelas");
+    // A parcela à parte (revisão 11/12/2026) tem vencimento próprio: fica fora da ordem das combinadas.
+    if (!vencimentosEmOrdem(ajustes.filter((a) => !a.parcela.aParte).map((a) => a.vencimento))) return falha(MSG_ORDEM_VENCIMENTOS, "parcelas");
 
     // Igual à view e a obterViagemVendida: cartão direto = há parcela do cartão não cancelada.
     const cartaoDireto = parcelas.some((p) => p.meio === "cartao_fornecedor" && p.status !== "cancelada");

@@ -9,9 +9,10 @@
  *   3. "TESTE Ricardo Mendes" (+ Ana), França e Itália, boleto em 2x: a equipe inclui o passeio da Torre Eiffel
  *      por "Registrar negociação" e "Cobrar a diferença à parte", e o financeiro recebe a parcela nova.
  *
- * Uso (o Chrome do Mac é usado sem janela; a senha não fica gravada em lugar nenhum):
- *   ECLAK_URL=https://… ECLAK_EMAIL=… ECLAK_SENHA=… node scripts/viagens-teste.mjs
- * O script mostra o endereço e pede "sim" antes de gravar. Roda de novo sem duplicar (pula o que já existe).
+ * Uso (o Chrome do Mac é usado sem janela):
+ *   ECLAK_URL=https://… ECLAK_EMAIL=… node scripts/viagens-teste.mjs
+ * A senha é pedida no terminal, sem aparecer na tela nem ficar no histórico (ECLAK_SENHA também é aceita, para o
+ * banco local). O script mostra o endereço e pede "sim" antes de gravar. Roda de novo sem duplicar.
  * CPF usado na fatura: 529.982.247-25, o CPF de exemplo comum em documentação (fictício).
  */
 import { chromium } from "playwright-core";
@@ -19,17 +20,29 @@ import { createInterface } from "node:readline/promises";
 
 const BASE = (process.env.ECLAK_URL ?? "").replace(/\/$/, "");
 const EMAIL = process.env.ECLAK_EMAIL ?? "";
-const SENHA = process.env.ECLAK_SENHA ?? "";
 const CPF = "52998224725";
-if (!BASE || !EMAIL || !SENHA) {
-  console.error("Informe ECLAK_URL, ECLAK_EMAIL e ECLAK_SENHA (login de Diretor).");
+if (!BASE || !EMAIL) {
+  console.error("Informe ECLAK_URL e ECLAK_EMAIL (login de Diretor).");
   process.exit(1);
 }
 
-const rl = createInterface({ input: process.stdin, output: process.stdout });
-const resp = await rl.question(`Criar as 3 viagens de teste em ${BASE} com o login ${EMAIL}? Digite "sim": `);
-rl.close();
+/** Pergunta no terminal; `oculto` não ecoa o que é digitado. */
+async function perguntar(texto, oculto = false) {
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+  if (oculto) {
+    rl._writeToOutput = (s) => {
+      if (s.startsWith(texto)) process.stdout.write(texto);
+    };
+  }
+  const r = await rl.question(texto);
+  rl.close();
+  if (oculto) process.stdout.write("\n");
+  return r;
+}
+
+const resp = await perguntar(`Criar as 3 viagens de teste em ${BASE} com o login ${EMAIL}? Digite "sim": `);
 if (resp.trim().toLowerCase() !== "sim") process.exit(0);
+const SENHA = process.env.ECLAK_SENHA ?? (await perguntar("Senha: ", true));
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });

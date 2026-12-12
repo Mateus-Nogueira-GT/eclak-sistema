@@ -325,6 +325,22 @@ describe("avisos novos da central", () => {
     expect(await tipos(us.consultor.id)).toEqual([]);
   }, 60_000);
 
+  it("passaporte_embarque: viagem internacional vendida com passageiro sem passaporte; some com o passaporte, na nacional e na conciliada (revisão 11/12/2026)", async () => {
+    const inicio = somarDias(HOJE, 20);
+    await moverViagem(x.viagemId, inicio, somarDias(inicio, 6));
+    const [v] = await db.select({ clienteId: viagens.clienteId }).from(viagens).where(eq(viagens.id, x.viagemId));
+    const doPassaporte = () => doTipo(us.consultor.id, "passaporte_embarque");
+    expect(await doPassaporte()).toEqual([]);
+    await db.update(pessoas).set({ passaporte: null }).where(and(eq(pessoas.clienteId, v.clienteId), eq(pessoas.nome, "Júlia Souza")));
+    expect(await doPassaporte()).toMatchObject([
+      { titulo: "Passaporte para o embarque: ECL-0001-01", detalhe: `Família Souza · embarque em ${br(inicio).slice(0, 5)} · Falta o passaporte de 1 passageiro.`, href: `/clientes/${v.clienteId}`, setor: "Comercial" },
+    ]);
+    await db.update(viagens).set({ internacional: false }).where(eq(viagens.id, x.viagemId));
+    expect(await doPassaporte()).toEqual([]);
+    await db.update(viagens).set({ internacional: true, conciliadaEm: new Date() }).where(eq(viagens.id, x.viagemId));
+    expect(await doPassaporte()).toEqual([]);
+  }, 60_000);
+
   it("pre_cadastro: a viagem mostrada é a de menor início que não terminou; sem nenhuma, a de maior início", async () => {
     const [v] = await db.select().from(viagens).where(eq(viagens.id, x.viagemId));
     await db.update(clientes).set({ preCadastro: true }).where(eq(clientes.id, v.clienteId));

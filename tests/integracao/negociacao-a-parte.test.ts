@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import { custosDoSnapshot, precoCalculado, type Snapshot } from "@/domain/aprovacoes";
 import type { FormaPagamento } from "@/domain/precificacao";
 import { db } from "@/server/db/client";
-import { parcelasReceber, vendas, versoesPrecificacao } from "@/server/db/schema";
+import { lancamentosFinanceiros, parcelasReceber, vendas, versoesPrecificacao } from "@/server/db/schema";
 import { aprovar, enviarParaAprovacao } from "@/server/actions/aprovacoes";
-import { registrarNegociacao } from "@/server/actions/vendas";
+import { completarVenda, registrarNegociacao } from "@/server/actions/vendas";
 import { baixarParcela } from "@/server/actions/financeiro-viagem";
+import { baixarRepasse } from "@/server/actions/financeiro";
 import { salvarCotacao } from "@/server/actions/viagens";
 import { lerRegrasDaVersao } from "@/server/queries/regras";
 import { MSG_A_PARTE_SO_INCLUSAO } from "@/server/vendas/montar-versao";
@@ -19,6 +20,7 @@ import { contaBancaria, cotacao, item, vendida, type Fixture } from "../helpers/
 
 const PIX: FormaPagamento = { tipo: "pix", parcelas: 1 };
 const VENC = "2027-01-05";
+const reais = (c: bigint) => `${c / 100n},${(c % 100n).toString().padStart(2, "0")}`;
 const MOTIVO = "Cliente pediu para incluir o passeio na Torre Eiffel";
 
 const parcelasDa = (vendaId: string) =>
@@ -54,13 +56,11 @@ describe("negociação que só inclui itens, cobrada à parte", () => {
 
     const [ver] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, (r as { id: string }).id));
     expect(ver.cobrancaAParte).toMatchObject({ forma: PIX, vencimento: VENC });
-    // Preço: o da venda + (fórmula com o passeio − fórmula sem ele), nas regras e forma da venda.
+    // Preço: o da venda + a fórmula do custo a mais, nas regras da venda e na forma da cobrança à parte.
     const [vendida0] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, vendaAntes.versaoId));
     const regras = await lerRegrasDaVersao(vendida0.regrasVersaoId);
-    const forma = vendaAntes.forma as FormaPagamento;
-    const delta =
-      precoCalculado(custosDoSnapshot(ver.snapshot as Snapshot).custo, forma, regras)! -
-      precoCalculado(custosDoSnapshot(vendida0.snapshot as Snapshot).custo, forma, regras)!;
+    const custoAMais = custosDoSnapshot(ver.snapshot as Snapshot).custo - custosDoSnapshot(vendida0.snapshot as Snapshot).custo;
+    const delta = precoCalculado(custoAMais, PIX, regras)!;
     expect(delta).toBeGreaterThan(0n);
 
     const depois = await parcelasDa(x.vendaId);
@@ -77,8 +77,59 @@ describe("negociação que só inclui itens, cobrada à parte", () => {
     expect(vendaDepois.total - vendaAntes.total).toBe(nova.valor);
     expect(nova.valor).toBe(delta);
     expect(depois.reduce((a, p) => a + p.valor, 0n)).toBe(vendaDepois.total);
-    // A forma da venda continua a combinada.
+    // A forma da venda continua a combinada; nenhuma taxa ficou sem parcela.
     expect(vendaDepois.forma).toEqual(vendaAntes.forma);
+    const [aplicada] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, vendaDepois.versaoId));
+    expect((aplicada.aplicacao as { taxaNaoCobrada: string }).taxaNaoCobrada).toBe("0");
+  }, 60_000);
+
+  it("com a parcela 1 já recebida: a recebida fica intacta e o resumo lista só as em aberto", async () => {
+    const x = await vendida();
+    const cb = await contaBancaria(x.fin.id);
+    const p1 = x.parcelas[0];
+    expect(await comSessao(x.fin.id, () => baixarParcela(p1.id, { recebidaEm: "2026-11-21", valorRecebido: reais(p1.valor), contaBancariaId: cb }))).toEqual({ ok: true });
+    const [recebida] = await db.select().from(parcelasReceber).where(eq(parcelasReceber.id, p1.id));
+    expect(await incluirPasseio(x, { aParte: { forma: PIX, vencimento: VENC } })).toMatchObject({ ok: true });
+    const [depois] = await db.select().from(parcelasReceber).where(eq(parcelasReceber.id, p1.id));
+    expect(depois).toEqual(recebida);
+    const venda = await vendaDe(x.vendaId);
+    const [ver] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, venda.versaoId));
+    const ap = ver.aplicacao as { parcelasDepois: { id: string | null }[]; taxaNaoCobrada: string };
+    expect(ap.parcelasDepois.map((p) => p.id)).not.toContain(p1.id);
+    expect(ap.parcelasDepois.filter((p) => p.id === null)).toHaveLength(1);
+    expect(ap.taxaNaoCobrada).toBe("0");
+  }, 60_000);
+
+  it("venda a completar com cobrança à parte: a conferência aceita os vencimentos (a parcela à parte fica fora da ordem)", async () => {
+    const x = await vendida({ aCompletar: true });
+    expect(await incluirPasseio(x, { aParte: { forma: PIX, vencimento: VENC } })).toMatchObject({ ok: true });
+    const abertas = (await parcelasDa(x.vendaId)).filter((p) => p.status === "a_receber");
+    expect(await comSessao(x.fin.id, () => completarVenda(x.vendaId, {
+      faturaNome: "Marcos Souza", faturaDocumento: "529.982.247-25",
+      parcelas: abertas.map((p) => ({ id: p.id, vencimento: p.vencimento })),
+    }))).toEqual({ ok: true });
+  }, 60_000);
+
+  it("cobrança à parte no cartão de crédito em 3x: a taxa do cartão entra no preço do extra e na taxa da versão", async () => {
+    const x = await vendida();
+    const credito: FormaPagamento = { tipo: "credito", parcelas: 3 };
+    const r = await incluirPasseio(x, { aParte: { forma: credito, vencimento: VENC } });
+    expect(r).toMatchObject({ ok: true });
+    const venda = await vendaDe(x.vendaId);
+    const [ver] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, venda.versaoId));
+    const regras = await lerRegrasDaVersao(ver.regrasVersaoId);
+    const novas = (await parcelasDa(x.vendaId)).filter((p) => p.aParte);
+    expect(novas).toHaveLength(3);
+    expect(novas.every((p) => p.meio === "cartao_credito")).toBe(true);
+    const extra = novas.reduce((a, p) => a + p.valor, 0n);
+    const taxaExtra = novas.reduce((a, p) => a + p.taxaPrevista, 0n);
+    expect(taxaExtra).toBeGreaterThan(0n);
+    // O extra é a fórmula do custo a mais na forma do crédito 3x: mais caro que no Pix (a taxa do cartão está no preço).
+    const [v0] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, venda.versaoInicialId!));
+    const custoAMais = custosDoSnapshot(ver.snapshot as Snapshot).custo - custosDoSnapshot(v0.snapshot as Snapshot).custo;
+    expect(extra).toBe(precoCalculado(custoAMais, credito, regras));
+    expect(extra).toBeGreaterThan(precoCalculado(custoAMais, PIX, regras)!);
+    expect((ver.aplicacao as { taxaNaoCobrada: string }).taxaNaoCobrada).toBe("0");
   }, 60_000);
 
   it("à parte com item vendido alterado: recusado com o motivo; sem à parte, a negociação segue o caminho de sempre", async () => {
@@ -98,6 +149,7 @@ describe("negociação que só inclui itens, cobrada à parte", () => {
 
   it("venda em cartão direto no fornecedor: abre a negociação e inclui o passeio à parte; sem à parte, recusa (R2)", async () => {
     const x = await vendida({ cartao: "hotel" });
+    const repasseAntes = (await db.select().from(lancamentosFinanceiros).where(and(eq(lancamentosFinanceiros.origem, "parcela"), eq(lancamentosFinanceiros.id, x.parcelas[0].id))))[0].valorPrevisto;
     const semAParte = await incluirPasseio(x);
     expect(semAParte).toMatchObject({ ok: false });
     const antes = await parcelasDa(x.vendaId);
@@ -111,6 +163,13 @@ describe("negociação que só inclui itens, cobrada à parte", () => {
     expect(depois).toHaveLength(antes.length + 1);
     expect(depois.find((p) => p.id === antes[0].id)).toMatchObject({ meio: "cartao_fornecedor", valor: antes[0].valor });
     expect(depois.at(-1)).toMatchObject({ meio: "pix", aParte: true });
+    // O repasse esperado do cartão não muda e continua baixando; a parcela Pix entra pela baixa normal.
+    const repasseDepois = (await db.select().from(lancamentosFinanceiros).where(and(eq(lancamentosFinanceiros.origem, "parcela"), eq(lancamentosFinanceiros.id, x.parcelas[0].id))))[0].valorPrevisto;
+    expect(repasseDepois).toBe(repasseAntes);
+    const cb = await contaBancaria(x.fin.id);
+    expect(await comSessao(x.fin.id, () => baixarRepasse(x.parcelas[0].id, { data: "2026-11-21", valorRepassado: reais(repasseDepois), contaBancariaId: cb }))).toEqual({ ok: true });
+    const pix = depois.at(-1)!;
+    expect(await comSessao(x.fin.id, () => baixarParcela(pix.id, { recebidaEm: "2026-11-21", valorRecebido: reais(pix.valor), contaBancariaId: cb }))).toEqual({ ok: true });
   }, 60_000);
 
   it("uma negociação depois (sem à parte) não reaproveita a parcela à parte em aberto", async () => {

@@ -172,11 +172,54 @@ export async function avisosComerciais(): Promise<AvisoCentral[]> {
       );
     }
   }
-  avisos.push(...(await avisosPreCadastro(hoje)));
+  avisos.push(...(await avisosPreCadastro(hoje)), ...(await avisosPassaporte(hoje)));
   return avisos;
 }
 
 const ddmm = (iso: string) => dataBr(iso).slice(0, 5);
+
+/**
+ * Passaporte para o embarque (revisão 11/12/2026: não trava mais a fatura, fica o aviso): um por viagem internacional
+ * vendida, não conciliada e que ainda não terminou, de cliente não excluído, com passageiro sem número ou sem validade.
+ */
+async function avisosPassaporte(hoje: string): Promise<AvisoCentral[]> {
+  const linhas = await db
+    .select({
+      viagemId: viagens.id,
+      clienteId: clientes.id,
+      grupo: clientes.grupo,
+      codigo: clientes.codigo,
+      seq: viagens.seq,
+      inicio: viagens.inicio,
+      faltam: sql<number>`count(*)::int`,
+    })
+    .from(viagens)
+    .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
+    .innerJoin(viagemPassageiros, eq(viagemPassageiros.viagemId, viagens.id))
+    .innerJoin(pessoas, eq(pessoas.id, viagemPassageiros.pessoaId))
+    .where(
+      and(
+        vendidaAtiva,
+        eq(viagens.internacional, true),
+        isNull(viagens.conciliadaEm),
+        gte(viagens.fim, hoje),
+        isNull(clientes.excluidoEm),
+        isNull(pessoas.removidoEm),
+        sql`(${pessoas.passaporte} is null or ${pessoas.validadePassaporte} is null)`,
+      ),
+    )
+    .groupBy(viagens.id, clientes.id)
+    .orderBy(asc(viagens.inicio), asc(clientes.codigo), asc(viagens.seq));
+  return linhas.map((l) =>
+    aviso(
+      "passaporte_embarque",
+      l.viagemId,
+      `Passaporte para o embarque: ${formatarCodigoViagem(l.codigo, l.seq)}`,
+      `${l.grupo} · embarque em ${ddmm(l.inicio)} · Falta o passaporte de ${l.faltam} ${l.faltam === 1 ? "passageiro" : "passageiros"}.`,
+      `/clientes/${l.clienteId}`,
+    ),
+  );
+}
 
 /** Um aviso por cliente em pré-cadastro com viagem vendida: a de menor início que ainda não terminou, senão a de maior início. */
 async function avisosPreCadastro(hoje: string): Promise<AvisoCentral[]> {
