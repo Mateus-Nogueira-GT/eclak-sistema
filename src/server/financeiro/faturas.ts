@@ -2,6 +2,7 @@ import "server-only";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { rotuloForma } from "@/domain/aprovacoes";
 import {
+  formaDaFatura,
   MSG_FATURA_CANCELADA_REEMITIR,
   MSG_FATURA_JA_CANCELADA,
   MSG_CORRIGIR_A_COMPLETAR,
@@ -16,6 +17,7 @@ import {
   type VendaAtual,
 } from "@/domain/faturas";
 import type { FormaPagamento } from "@/domain/precificacao";
+import { ROTULO_MEIO } from "@/domain/venda";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { registrarAuditoria } from "@/server/auditoria";
 import { auditarAlteracao } from "./baixas-viagem";
@@ -50,6 +52,19 @@ export async function parcelasAtuais(leitor: Leitor, vendaIds: string[]): Promis
   return mapa;
 }
 
+/** Rótulos dos meios das parcelas à parte não canceladas de cada venda (revisão 11/12/2026). */
+async function meiosAParte(leitor: Leitor, vendaIds: string[]): Promise<Map<string, string[]>> {
+  const mapa = new Map<string, string[]>(vendaIds.map((id) => [id, []]));
+  if (vendaIds.length === 0) return mapa;
+  const linhas = await leitor
+    .select({ vendaId: parcelasReceber.vendaId, meio: parcelasReceber.meio })
+    .from(parcelasReceber)
+    .where(and(inArray(parcelasReceber.vendaId, vendaIds), eq(parcelasReceber.aParte, true), ne(parcelasReceber.status, "cancelada")))
+    .orderBy(asc(parcelasReceber.numero));
+  for (const l of linhas) mapa.get(l.vendaId)!.push(ROTULO_MEIO[l.meio]);
+  return mapa;
+}
+
 /** Situação atual de cada venda para comparar com o retrato da fatura: nome, documento, total (texto) e parcelas. */
 export async function situacaoAtualDasVendas(leitor: Leitor, vendaIds: string[]): Promise<Map<string, VendaAtual>> {
   const mapa = new Map<string, VendaAtual>();
@@ -59,7 +74,11 @@ export async function situacaoAtualDasVendas(leitor: Leitor, vendaIds: string[])
     .from(vendas)
     .where(inArray(vendas.id, vendaIds));
   const parcelas = await parcelasAtuais(leitor, vendaIds);
-  for (const l of linhas) mapa.set(l.id, { nome: l.nome, documento: l.documento, total: l.total, forma: rotuloForma(l.forma as FormaPagamento), parcelas: parcelas.get(l.id)! });
+  const extras = await meiosAParte(leitor, vendaIds);
+  for (const l of linhas) {
+    const forma = formaDaFatura(rotuloForma(l.forma as FormaPagamento), extras.get(l.id)!);
+    mapa.set(l.id, { nome: l.nome, documento: l.documento, total: l.total, forma, parcelas: parcelas.get(l.id)! });
+  }
   return mapa;
 }
 
@@ -141,7 +160,7 @@ async function retratoDaVenda(tx: Transacao, vendaId: string): Promise<DadosFatu
     inicio: v.inicio,
     fim: v.fim,
     total: v.total.toString(),
-    forma: rotuloForma(v.forma as FormaPagamento),
+    forma: formaDaFatura(rotuloForma(v.forma as FormaPagamento), (await meiosAParte(tx, [vendaId])).get(vendaId)!),
     parcelas,
     canceladas: canceladas.reduce((t, p) => t + p.valor, 0n).toString(),
     parcelasCanceladas: canceladas.map((p) => ({ numero: p.numero, total: p.total })),

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  formaDaFatura,
   MSG_BLOQUEIO_FATURA,
   MSG_MOTIVO_CANCELAMENTO,
   ONDE_RESOLVER_BLOQUEIO,
@@ -213,6 +214,14 @@ describe("nomeArquivoFatura", () => {
     expect(nomeArquivoFatura(f)).toBe("FATURA_1405_SIMOES_ITALIA_20270814-20270901");
     expect(nomeArquivoFatura({ ...f, versao: 2 })).toBe("FATURA_1405_SIMOES_ITALIA_20270814-20270901_V2");
     expect(nomeArquivoFatura({ ...f, nome: "Turismo", destino: "Roma/Florença" })).toBe("FATURA_1405_TURISMO_ROMA-FLORENCA_20270814-20270901");
+  });
+});
+
+describe("formaDaFatura (revisão 11/12/2026)", () => {
+  it("sem cobrança à parte, o rótulo de sempre; com ela, o meio acrescentado uma vez", () => {
+    expect(formaDaFatura("Boleto em 2x", [])).toBe("Boleto em 2x");
+    expect(formaDaFatura("Boleto em 2x", ["Pix", "Pix"])).toBe("Boleto em 2x + Pix");
+    expect(formaDaFatura("Boleto em 2x", ["Pix", "Boleto"])).toBe("Boleto em 2x + Pix + Boleto");
   });
 });
 

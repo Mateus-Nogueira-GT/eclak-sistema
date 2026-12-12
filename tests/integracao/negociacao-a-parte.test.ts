@@ -8,11 +8,12 @@ import { db } from "@/server/db/client";
 import { parcelasReceber, vendas, versoesPrecificacao } from "@/server/db/schema";
 import { aprovar, enviarParaAprovacao } from "@/server/actions/aprovacoes";
 import { registrarNegociacao } from "@/server/actions/vendas";
+import { baixarParcela } from "@/server/actions/financeiro-viagem";
 import { salvarCotacao } from "@/server/actions/viagens";
 import { lerRegrasDaVersao } from "@/server/queries/regras";
 import { MSG_A_PARTE_SO_INCLUSAO } from "@/server/vendas/montar-versao";
 import { comSessao, limparBanco } from "../helpers/db";
-import { cotacao, item, vendida, type Fixture } from "../helpers/venda";
+import { contaBancaria, cotacao, item, vendida, type Fixture } from "../helpers/venda";
 
 // Revisão de 11/12/2026: o passeio comprado depois da venda é cobrado à parte, sem mexer nas parcelas combinadas.
 
@@ -130,5 +131,14 @@ describe("negociação que só inclui itens, cobrada à parte", () => {
     const depois = await parcelasDa(x.vendaId);
     expect(depois.find((p) => p.id === extra.id)).toMatchObject({ valor: extra.valor, meio: "pix", vencimento: VENC, status: "a_receber" });
     expect(depois.reduce((a, p) => a + p.valor, 0n)).toBe((await vendaDe(x.vendaId)).total);
+  }, 60_000);
+
+  it("recebimento parcial da parcela à parte: o saldo continua à parte", async () => {
+    const x = await vendida();
+    expect(await incluirPasseio(x, { aParte: { forma: PIX, vencimento: VENC } })).toMatchObject({ ok: true });
+    const extra = (await parcelasDa(x.vendaId)).at(-1)!;
+    const cb = await contaBancaria(x.fin.id);
+    expect(await comSessao(x.fin.id, () => baixarParcela(extra.id, { recebidaEm: "2026-11-21", valorRecebido: "100,00", contaBancariaId: cb, parcial: true }))).toEqual({ ok: true });
+    expect((await parcelasDa(x.vendaId)).at(-1)).toMatchObject({ aParte: true, status: "a_receber", valor: extra.valor - 10000n, meio: "pix" });
   }, 60_000);
 });

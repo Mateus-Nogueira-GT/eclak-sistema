@@ -99,6 +99,15 @@ export const MSG_BLOQUEIO_FATURA: Record<MotivoBloqueioFatura, string> = {
   negociacao_a_conferir: "Negociação a conferir",
 };
 
+/**
+ * Forma impressa na fatura (revisão 11/12/2026): a combinada e, quando houver cobrança à parte, o meio dela
+ * ("Boleto em 2x + Pix"). Sem cobrança à parte, o rótulo de sempre (faturas antigas continuam em dia).
+ */
+export function formaDaFatura(rotuloCombinada: string, meiosAParte: readonly string[]): string {
+  const extras = [...new Set(meiosAParte)].filter((m) => m !== rotuloCombinada);
+  return extras.length === 0 ? rotuloCombinada : `${rotuloCombinada} + ${extras.join(" + ")}`;
+}
+
 /** Mensagem completa: o começo e, quando houver, o detalhe depois de dois-pontos. */
 export function mensagemDoBloqueio(b: BloqueioFatura): string {
   return b.detalhe ? `${MSG_BLOQUEIO_FATURA[b.motivo]}: ${b.detalhe}` : MSG_BLOQUEIO_FATURA[b.motivo];

@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } 
 import { alias } from "drizzle-orm/pg-core";
 import {
   custosDoSnapshot,
+  itensDoSnapshot,
   MSG_PROPOSTA_INDISPONIVEL,
   RATEIOS,
   rotuloForma,
@@ -24,7 +25,8 @@ import {
   type Rateio,
   type TipoItem,
 } from "@/domain/precificacao";
-import type { TipoVersao } from "@/domain/negociacao";
+import { soInclusaoDeItens, type TipoVersao } from "@/domain/negociacao";
+import { lerItens } from "@/server/viagens/itens";
 import { veCamadaEstrategica } from "@/domain/perfis";
 import type { Regras } from "@/domain/regras";
 import { hojeEmCuiaba } from "@/domain/clientes";
@@ -177,6 +179,11 @@ export type FichaPrecificacao = {
    * e operacional). `null` sem versão vigente.
    */
   formaVigente: string | null;
+  /**
+   * Negociação aberta que, até agora, só inclui itens na venda (revisão 11/12/2026): o envio sugere "Cobrar a
+   * diferença à parte". Só sugestão; o servidor confere de novo no envio (com a herança do ajuste do Diretor).
+   */
+  soInclusao: boolean;
 };
 
 export type VersaoFicha = {
@@ -601,6 +608,7 @@ export async function obterPrecificacao(viagemId: string): Promise<FichaPrecific
     motivoSugerido: null,
     negociacao: null,
     formaVigente: null,
+    soInclusao: false,
   };
   const [neg] = await db
     .select({ n: negociacoes, abertaPor: usuarios.nome })
@@ -616,6 +624,20 @@ export async function obterPrecificacao(viagemId: string): Promise<FichaPrecific
       abertaEm: neg.n.abertaEm.toISOString(),
       passageiros: neg.n.passageiros,
     };
+    if (neg.n.situacao === "aberta") {
+      const [vendida] = await db
+        .select({ snapshot: versoesPrecificacao.snapshot })
+        .from(vendas)
+        .innerJoin(versoesPrecificacao, eq(versoesPrecificacao.id, vendas.versaoId))
+        .where(eq(vendas.viagemId, v.id))
+        .limit(1);
+      const vivos = itensDoSnapshot(await lerItens(db, v.id));
+      if (vendida && !("erro" in vivos)) {
+        const antes = vendida.snapshot as Snapshot;
+        const passageiros = neg.n.passageiros ? neg.n.passageiros.map((id) => ({ id, nome: "" })) : antes.passageiros;
+        resposta.soInclusao = soInclusaoDeItens(antes, { ...antes, passageiros, itens: vivos });
+      }
+    }
   }
   // Forma vigente (spec §6.2): a da venda depois da venda (pode diferir da versão: Pix e cartão direto trocam no
   // aceite, revisão 11/12/2026); antes, a da aprovada.

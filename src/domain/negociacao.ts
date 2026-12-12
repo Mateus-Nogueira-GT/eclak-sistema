@@ -1014,6 +1014,26 @@ export function precoPorItemDaVersao(snapshot: Snapshot, preco: bigint, regras: 
   return out;
 }
 
+/**
+ * Preço por item de uma versão cobrada à parte (revisão 11/12/2026): os itens da versão base mantêm o preço que
+ * tinham nela, e só os itens novos repartem a diferença (`preco` − soma da base), com `precoPorItemDaVersao`.
+ */
+export function precoPorItemAParte(base: Map<string, bigint>, snapshot: Snapshot, preco: bigint, regras: Regras): Map<string, bigint> {
+  const out = new Map<string, bigint>();
+  let somaBase = 0n;
+  for (const i of snapshot.itens) {
+    const v = base.get(i.id);
+    if (v !== undefined) {
+      out.set(i.id, v);
+      somaBase += v;
+    }
+  }
+  const novos = snapshot.itens.filter((i) => !base.has(i.id));
+  const resto = precoPorItemDaVersao({ ...snapshot, itens: novos }, preco - somaBase, regras);
+  for (const [id, v] of resto) out.set(id, v);
+  return out;
+}
+
 export type DiferencaItem = {
   itemId: string;
   situacao: "entrou" | "saiu" | "mudou" | "igual";

@@ -12,6 +12,7 @@ import {
   formaAceitaNoFechamento,
   soInclusaoDeItens,
   parcelasAParte,
+  precoPorItemAParte,
   milesimos,
   nadaMudou,
   precoPorItemDaVersao,
@@ -324,6 +325,17 @@ describe("parcelasAParte (revisão 11/12/2026)", () => {
     expect(r.alterar.map((x) => x.id)).toEqual(["p2"]);
     expect(r.alterar[0].valor).toBe(310000n);
     expect(r.apagar).toEqual([]);
+  });
+});
+
+describe("precoPorItemAParte (revisão 11/12/2026)", () => {
+  it("os itens vendidos mantêm o preço da base; o item novo leva a diferença inteira", () => {
+    const a = item("A", [cot("A1", "100000")]);
+    const b = { ...item("B", [cot("B1", "50000")]), tipo: "Passeio" as const };
+    const base = new Map([["A", 140000n]]);
+    const r = precoPorItemAParte(base, snap([a, b]), 210000n, REGRAS_INICIAIS);
+    expect(r.get("A")).toBe(140000n);
+    expect(r.get("B")).toBe(70000n);
   });
 });
 

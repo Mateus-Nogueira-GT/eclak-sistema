@@ -274,6 +274,8 @@ export function baixarParcelaNa(tx: Transacao, usuarioId: string, parcelaId: str
           valor: saldo,
           meio: p.meio,
           taxaPrevista: taxaSaldo,
+          // O saldo de uma parcela à parte continua à parte (fixo nas negociações seguintes).
+          aParte: p.aParte,
           observacao: `Saldo da parcela ${p.numero}`,
         })
         .returning();

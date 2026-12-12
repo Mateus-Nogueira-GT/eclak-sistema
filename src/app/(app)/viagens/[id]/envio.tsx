@@ -59,6 +59,15 @@ export function Envio({
   const [precoMexido, setPrecoMexido] = useState(false);
   const [alteracao, setAlteracao] = useState("");
   const [localErro, setLocalErro] = useState<string | null>(null);
+  // Cobrança à parte (revisão 11/12/2026): sugerida quando a negociação só inclui itens.
+  const [aParte, setAParte] = useState(depoisDaVenda && ficha.soInclusao);
+  const [aParteTipo, setAParteTipo] = useState<"pix" | "boleto" | "credito">("pix");
+  const [aParteParcelas, setAParteParcelas] = useState("1");
+  const [aParteVenc, setAParteVenc] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 7);
+    return d.toISOString().slice(0, 10);
+  });
 
   const negociacao = tipo === "negociacao_cliente";
   const cotados = ficha.itens.filter((i) => !i.automatico && i.cotacoes.length > 0).length;
@@ -92,6 +101,10 @@ export function Envio({
       setLocalErro("Parcelas inválidas");
       return;
     }
+    if (aParte && (!aParteVenc || !(Number.isInteger(Number(aParteParcelas)) && Number(aParteParcelas) >= 1))) {
+      setLocalErro("Informe o vencimento e as parcelas da cobrança à parte");
+      return;
+    }
     // Sem preço digitado, o servidor calcula pela fórmula na forma escolhida. Na negociação, só o valor negociado.
     const enviarPreco = !negociacao && est && precoMexido && preco.trim() ? preco : null;
     let resposta: ResultadoEnvio | null = null;
@@ -103,7 +116,10 @@ export function Envio({
           alteracao: alteracao.trim(),
           tipo,
           motivo: negociacao ? motivo.trim() : null,
-          valorNegociado: negociacao && valorNegociado.trim() ? valorNegociado.trim() : null,
+          valorNegociado: negociacao && !aParte && valorNegociado.trim() ? valorNegociado.trim() : null,
+          aParte: aParte
+            ? { forma: { tipo: aParteTipo, parcelas: aParteTipo === "pix" ? 1 : Number(aParteParcelas) }, vencimento: aParteVenc }
+            : null,
         });
         if (r.ok) resposta = r;
         return r;
@@ -137,7 +153,38 @@ export function Envio({
           )}
           {msgCampo("tipo")}
         </Campo>
-        {negociacao && (
+        {depoisDaVenda && (
+          <div className="sm:col-span-2 lg:col-span-4 rounded-[5px] border border-linha bg-fundo/60 px-4 py-3">
+            <label className="flex items-center gap-2 text-[14px] font-semibold text-texto">
+              <input type="checkbox" checked={aParte} onChange={(e) => { setAParte(e.target.checked); a.limparCampo("aParte"); }} />
+              Cobrar a diferença à parte
+            </label>
+            <p className="mt-1 text-[13px] text-cinza">
+              Só para incluir itens: as parcelas já combinadas não mudam e a diferença vira uma cobrança nova. O preço dos itens já vendidos fica o mesmo.
+            </p>
+            {aParte && (
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Campo label="Forma da cobrança">
+                  <Select value={aParteTipo} onChange={(v) => { setAParteTipo(v as "pix" | "boleto" | "credito"); if (v === "pix") setAParteParcelas("1"); }} className="w-full">
+                    <option value="pix">Pix</option>
+                    <option value="boleto">Boleto</option>
+                    <option value="credito">Cartão de crédito</option>
+                  </Select>
+                </Campo>
+                {aParteTipo !== "pix" && (
+                  <Campo label="Parcelas">
+                    <input inputMode="numeric" className={inputCls} value={aParteParcelas} onChange={(e) => setAParteParcelas(e.target.value)} />
+                  </Campo>
+                )}
+                <Campo label="Vencimento">
+                  <input type="date" className={inputCls} value={aParteVenc} onChange={(e) => setAParteVenc(e.target.value)} />
+                </Campo>
+              </div>
+            )}
+            {msgCampo("aParte")}
+          </div>
+        )}
+        {negociacao && !aParte && (
           <Campo label="Valor negociado com o cliente (total)" className="lg:col-span-2">
             <input
               inputMode="decimal"
@@ -161,7 +208,7 @@ export function Envio({
             {msgCampo("motivo")}
           </Campo>
         )}
-        <Campo label="Forma de pagamento proposta" className="lg:col-span-2">
+        {!aParte && <Campo label="Forma de pagamento proposta" className="lg:col-span-2">
           <Select value={forma} onChange={(v) => { setForma(v); a.limparCampo("forma"); a.limparCampo("forma.parcelas"); }} className="w-full">
             {vigente && <option value={MANTER}>{depoisDaVenda ? "Manter a forma da venda" : "Manter a forma aprovada"}: {rotuloVigente}</option>}
             {INDICES_FORMAS_PROPOSTA.map((i) => <option key={FORMAS_SIMULADOR[i].rotulo} value={String(i)}>{FORMAS_SIMULADOR[i].rotulo}</option>)}
@@ -170,8 +217,8 @@ export function Envio({
           {vigente && !manter && <span className="mt-1 block text-[12px] text-texto">A forma muda: {depoisDaVenda ? "a da venda" : "a aprovada"} é {rotuloVigente}.</span>}
           {msgCampo("forma")}
           {!boleto && msgCampo("forma.parcelas")}
-        </Campo>
-        {boleto && (
+        </Campo>}
+        {boleto && !aParte && (
           <Campo label="Parcelas do boleto">
             <input inputMode="numeric" className={inputCls} value={parcelas} onChange={(e) => { setParcelas(e.target.value); a.limparCampo("forma.parcelas"); }} />
             {msgCampo("parcelas")}

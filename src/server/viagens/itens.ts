@@ -1,14 +1,14 @@
 import "server-only";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import type { ItemLido } from "@/domain/aprovacoes";
-import type { Transacao } from "@/server/db/client";
+import type { db, Transacao } from "@/server/db/client";
 import { cotacoes, fornecedores, itensViagem } from "@/server/db/schema";
 
 // Fora dos arquivos "use server" de propósito: todo export de lá vira endpoint. Lido pelo envio para aprovação e
 // pela negociação (foto, envio e prévia).
 
 /** Itens ativos da viagem com as cotações ativas (mais antigas primeiro); taxa automática por último. */
-export async function lerItens(tx: Transacao, viagemId: string): Promise<ItemLido[]> {
+export async function lerItens(tx: Transacao | typeof db, viagemId: string): Promise<ItemLido[]> {
   const itens = await tx
     .select()
     .from(itensViagem)
