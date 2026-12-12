@@ -162,6 +162,11 @@ export function Simulador({ ficha, est }: { ficha: FichaPrecificacao; est: Est }
   return (
     <Card>
       <CardHeader eyebrow="Preço do pacote por forma de pagamento" title="Simulador" />
+      <p className="px-6 pt-2 text-[13.5px] text-texto">
+        Mostra quanto o pacote custa ao cliente em cada forma de pagamento (Pix, crédito à vista e parcelado) e quanto sobra de margem
+        em cada uma. Use para responder &quot;e se eu pagar no cartão em 6x?&quot;: as taxas de cada forma já estão no preço. Só consulta; o
+        envio para o Diretor usa a forma escolhida no &quot;Enviar para aprovação&quot;.
+      </p>
       <Grade className="mt-3" right={[1, 2, 3, 4, 5]} head={["Linha", ...formas]} rows={matriz(linhas)} destaque={(i) => completo && i === 2} />
       <div className="px-6 pt-3">
         <Botao variante="fantasma" onClick={() => setCompleto((x) => !x)} aria-expanded={completo}>
@@ -186,6 +191,11 @@ export function Avista({ est }: { est: Est }) {
   return (
     <Card>
       <CardHeader eyebrow="Decisão de compra" title="Fornecedor à vista" />
+      <p className="px-6 pt-2 text-[13.5px] text-texto">
+        Alguns fornecedores dão desconto se a ECLAK pagar à vista (o &quot;Desconto à vista&quot; da cotação). Esta tabela mostra quanto o custo
+        cai pagando assim e dá duas saídas: manter o preço ao cliente e ficar com o desconto como margem (Opção A), ou repassar o desconto
+        e baixar o preço mantendo a margem alvo (Opção B). Sem desconto à vista nas cotações, os valores ficam iguais.
+      </p>
       <Grade className="mt-3" right={[1, 2, 3, 4, 5]} head={["Linha", ...formas]} rows={matriz(linhas)} />
       <div className="grid grid-cols-1 gap-4 border-t border-linha px-6 py-5 text-[14px] sm:grid-cols-2">
         <p><b className="text-verde">Opção A.</b> O desconto vira margem. Indicada quando a margem de partida está no limite.</p>

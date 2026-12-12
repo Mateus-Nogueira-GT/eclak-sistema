@@ -37,6 +37,7 @@ export function Envio({
   onEnviado,
   depoisDaVenda = false,
   bloqueioExtra = null,
+  irParaItens,
 }: {
   ficha: FichaPrecificacao;
   onFechar: () => void;
@@ -44,6 +45,8 @@ export function Envio({
   depoisDaVenda?: boolean;
   /** Outro motivo que impede o envio (na negociação: passageiros marcados e ainda não salvos). */
   bloqueioExtra?: string | null;
+  /** Leva à aba "Vendas da viagem" (para cotar os itens), fechando o painel. */
+  irParaItens?: () => void;
 }) {
   const est = estrategicoOk(ficha);
   const a = useAcao();
@@ -71,12 +74,23 @@ export function Envio({
 
   const negociacao = tipo === "negociacao_cliente";
   const cotados = ficha.itens.filter((i) => !i.automatico && i.cotacoes.length > 0).length;
-  const bloqueio =
-    cotados === 0 ? MSG_SEM_ITEM_COTADO : ficha.itensSemCotacao.length > 0 ? msgSemCotacao(ficha.itensSemCotacao[0].servico) : bloqueioExtra;
+  // Sem cotação, o sistema não tem custo para calcular o preço: o envio fica parado até cada item ter valor e fornecedor.
+  const semItens = ficha.itens.filter((i) => !i.automatico).length === 0;
+  const bloqueioItens =
+    cotados === 0
+      ? semItens
+        ? "Para enviar, adicione os itens da viagem e informe o valor e o fornecedor de cada um."
+        : `${MSG_SEM_ITEM_COTADO}: informe o valor e o fornecedor de cada item (botão "Cotação" na linha do item).`
+      : ficha.itensSemCotacao.length > 0
+        ? `${msgSemCotacao(ficha.itensSemCotacao[0].servico)}: informe o valor e o fornecedor (botão "Cotação" na linha do item) ou remova o item.`
+        : null;
+  const bloqueio = bloqueioItens ?? bloqueioExtra;
 
   const boleto = forma === "boleto";
   const manter = forma === MANTER && vigente !== null;
-  const sugerido = est && !boleto && !manter ? reaisParaCampo(est.precificacao.porForma[Number(forma)].preco) : "";
+  // Sem custo (nada cotado), o cálculo dá zero: o campo fica vazio em vez de "0,00", para o número digitado não grudar no zero.
+  const precoDaForma = est && !boleto && !manter ? est.precificacao.porForma[Number(forma)].preco : 0n;
+  const sugerido = precoDaForma > 0n ? reaisParaCampo(precoDaForma) : "";
   const campoPreco = precoMexido ? preco : sugerido;
 
   function montarForma(): FormaPagamento {
@@ -141,7 +155,14 @@ export function Envio({
         eyebrow={negociacao ? "A negociação é aprovada na hora ou vai para o Diretor." : "O Diretor recebe o pedido com o que foi precificado agora."}
         title={depoisDaVenda ? "Enviar negociação" : "Enviar para aprovação"}
       />
-      {bloqueio && <p role="status" className="mx-6 mt-4 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13.5px] text-texto">{bloqueio}</p>}
+      {bloqueio && (
+        <div role="status" className="mx-6 mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13.5px] text-texto">
+          <span>{bloqueio}</span>
+          {bloqueioItens && irParaItens && (
+            <button type="button" onClick={irParaItens} className="cursor-pointer font-semibold text-verde underline">Ir para Vendas da viagem</button>
+          )}
+        </div>
+      )}
       <div className="mt-4 grid grid-cols-1 gap-4 px-6 sm:grid-cols-2 lg:grid-cols-4">
         <Campo label="Tipo" className="lg:col-span-2">
           {depoisDaVenda ? (
@@ -230,8 +251,10 @@ export function Envio({
             <input
               inputMode="decimal"
               className={`${inputCls} ${marca("preco")}`}
-              placeholder={boleto || manter ? "Calculado pelo sistema" : undefined}
+              placeholder={boleto || manter || !sugerido ? "Calculado pelo sistema" : undefined}
               value={campoPreco}
+              // Ao entrar no campo, o valor sugerido fica selecionado: o que se digita o substitui.
+              onFocus={(e) => e.currentTarget.select()}
               onChange={(e) => { setPreco(e.target.value); setPrecoMexido(true); a.limparCampo("preco"); }}
             />
             {msgCampo("preco")}

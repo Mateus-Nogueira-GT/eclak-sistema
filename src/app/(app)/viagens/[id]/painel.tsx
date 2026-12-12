@@ -302,7 +302,8 @@ export function Painel({
       </div>
 
       <div id="cotacao" className="mb-4 flex scroll-mt-28 flex-wrap items-center justify-between gap-x-4 gap-y-3">
-        <Tabs value={aba} onChange={setAba} options={abas} />
+        {/* Trocar de aba fecha o painel de envio, para ele não aparecer em cima do conteúdo da aba. */}
+        <Tabs value={aba} onChange={(x) => { setAba(x); setEnviando(false); }} options={abas} />
         {!negociacao && <div className="flex flex-wrap gap-2">
           {!aguardando && (
             <Botao onClick={() => setEnviando((x) => !x)} aria-expanded={enviando}><Send size={15} /> Enviar para aprovação</Botao>
@@ -320,6 +321,7 @@ export function Painel({
       {enviando && !aguardando && !negociacao && (
         <Envio key={ficha.atualizadoEm} ficha={ficha} onFechar={() => setEnviando(false)}
           onEnviado={setAviso}
+          irParaItens={() => { setEnviando(false); setAba("vendas"); }}
         />
       )}
 
