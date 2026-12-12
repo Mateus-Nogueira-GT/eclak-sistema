@@ -98,9 +98,15 @@ export function Vendas({
   editavel: boolean;
 }) {
   const est = estrategicoOk(ficha);
-  const [form, setForm] = useState<Form | null>(null);
+  const [formEscolhido, setFormEscolhido] = useState<Form | null>(null);
   const [novoAereo, setNovoAereo] = useState(false);
+  // Item recém-criado: o formulário de valor (cotação) dele abre assim que ele chega na ficha.
+  const [cotarId, setCotarId] = useState<string | null>(null);
+  const recemCriado = cotarId ? (ficha.itens.find((i) => i.id === cotarId) ?? ficha.aereo.find((i) => i.id === cotarId)) : undefined;
+  const form: Form | null = formEscolhido ?? (recemCriado ? { tipo: "cotacao", item: recemCriado } : null);
+  const setForm = (f: Form | null) => { setCotarId(null); setFormEscolhido(f); };
   const fechar = () => { setForm(null); setNovoAereo(false); };
+  const aoCriar = (id: string) => { setFormEscolhido(null); setNovoAereo(false); setCotarId(id); };
   const porItem = new Map(est?.precificacao.itens.map((x) => [x.id, x]) ?? []);
   const avisos = ficha.itens.map(avisoReferencia).filter((x): x is string => x !== null);
   const acima = (i: ItemFicha) => {
@@ -129,7 +135,7 @@ export function Vendas({
           </p>
         )}
         {editavel && form?.tipo === "item" && !form.item && !novoAereo && (
-          <div className="mx-6 mt-4"><FormItem viagemId={ficha.id} aereo={false} onFechar={fechar} /></div>
+          <div className="mx-6 mt-4"><FormItem viagemId={ficha.id} aereo={false} onFechar={fechar} aoCriar={aoCriar} /></div>
         )}
         <TabelaItens ficha={ficha} itens={ficha.itens} aereo={false} fornecedores={fornecedores} est={est} porItem={porItem} editavel={editavel} form={form} setForm={setForm} fechar={fechar} acima={acima} />
         {avisos.length > 0 && (
@@ -168,7 +174,7 @@ export function Vendas({
           title="Aéreo (vendido à parte)"
           right={editavel ? <Botao variante="secundario" onClick={() => { setForm(null); setNovoAereo(true); }}><Plus size={15} /> Adicionar aéreo</Botao> : undefined}
         />
-        {editavel && novoAereo && <div className="mx-6 mt-4"><FormItem viagemId={ficha.id} aereo onFechar={fechar} /></div>}
+        {editavel && novoAereo && <div className="mx-6 mt-4"><FormItem viagemId={ficha.id} aereo onFechar={fechar} aoCriar={aoCriar} /></div>}
         {ficha.aereo.length === 0 && !novoAereo ? (
           <p className="px-6 pb-5 pt-3 text-[14px] text-cinza">Nenhum aéreo lançado. A proposta diz &quot;Não inclui aéreo&quot;.</p>
         ) : (

@@ -36,8 +36,23 @@ function Aviso({ texto }: { texto: string | null }) {
 
 const diasEntre = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
 
-/** Item novo (sem `item`) ou edição. `aereo` fixa o tipo em Aéreo. */
-export function FormItem({ viagemId, item, aereo, onFechar }: { viagemId: string; item?: ItemFicha; aereo: boolean; onFechar: () => void }) {
+/**
+ * Item novo (sem `item`) ou edição. `aereo` fixa o tipo em Aéreo. `aoCriar`: item novo gravado, com o id dele (a tela
+ * abre na sequência o formulário de valor do item, para já informar a cotação).
+ */
+export function FormItem({
+  viagemId,
+  item,
+  aereo,
+  onFechar,
+  aoCriar,
+}: {
+  viagemId: string;
+  item?: ItemFicha;
+  aereo: boolean;
+  onFechar: () => void;
+  aoCriar?: (id: string) => void;
+}) {
   const a = useAcao();
   const [tipo, setTipo] = useState<string>(item?.tipo ?? (aereo ? "Aéreo" : "Hotelaria"));
   const [servico, setServico] = useState(item?.servico ?? "");
@@ -52,9 +67,10 @@ export function FormItem({ viagemId, item, aereo, onFechar }: { viagemId: string
   }
 
   function salvar() {
+    let criado: string | null = null;
     a.executar(
-      () =>
-        salvarItem(
+      async () => {
+        const r = await salvarItem(
           viagemId,
           {
             tipo: tipo as (typeof TIPOS_ITEM_ENTRADA)[number],
@@ -65,8 +81,11 @@ export function FormItem({ viagemId, item, aereo, onFechar }: { viagemId: string
             diarias: diarias.trim() === "" ? null : Number(diarias),
           },
           item?.id,
-        ),
-      onFechar,
+        );
+        if (r.ok && !item) criado = r.id;
+        return r;
+      },
+      () => (criado && aoCriar ? aoCriar(criado) : onFechar()),
     );
   }
 
@@ -108,9 +127,10 @@ export function FormItem({ viagemId, item, aereo, onFechar }: { viagemId: string
         )}
       </div>
       <Aviso texto={a.erro} />
-      <div className="mt-4 flex gap-2">
+      <div className="mt-4 flex flex-wrap items-center gap-2">
         <Botao onClick={salvar} disabled={a.pendente}>{item ? "Salvar item" : "Adicionar item"}</Botao>
         <Botao variante="fantasma" onClick={onFechar} disabled={a.pendente}>Cancelar</Botao>
+        {!item && aoCriar && <span className="text-[13px] text-cinza">Em seguida você já informa o valor do fornecedor.</span>}
       </div>
     </div>
   );
