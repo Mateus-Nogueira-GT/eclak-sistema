@@ -133,8 +133,19 @@ async function cotar(servico, valor, fornecedor, modalidade = "Net") {
     await esperar();
     await semErro(`fornecedor ${fornecedor}`);
   }
+  // O fornecedor recém-escolhido precisa estar no campo antes de salvar.
+  for (let i = 0; i < 20 && (await campo.inputValue()) !== fornecedor; i++) await esperar(250);
   await page.getByRole("button", { name: "Adicionar cotação" }).click();
   await esperar();
+  if (await avisoDaTela()) {
+    // Uma nova tentativa: escolhe o fornecedor de novo (já cadastrado) e salva.
+    await campo.fill("");
+    await campo.pressSequentially(fornecedor);
+    await esperar(600);
+    await page.getByRole("option", { name: fornecedor, exact: true }).first().click();
+    await page.getByRole("button", { name: "Adicionar cotação" }).click();
+    await esperar();
+  }
   await semErro(`cotação ${servico}`);
 }
 
