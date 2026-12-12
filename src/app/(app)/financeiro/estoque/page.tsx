@@ -1,7 +1,6 @@
 import { PageHeader } from "@/components/ui";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { USOS_ESTOQUE, type UsoEstoque } from "@/domain/estoque";
-import { CENTROS, type Centro } from "@/domain/financeiro";
 import { ehUuid } from "@/server/acesso";
 import { caixasProximas } from "@/server/queries/caixa-experiencia";
 import { listarCartoesAtivos } from "@/server/queries/cartoes";
@@ -14,13 +13,12 @@ type Params = Record<string, string | string[] | undefined>;
 
 const primeiro = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
 
-/** Filtros da URL (`?uso=`, `?filial=`, `?abaixo=1`); valor desconhecido vale "sem filtro". */
+/** Filtros da URL (`?uso=`, `?abaixo=1`); valor desconhecido vale "sem filtro". Filial única: sem filtro de filial. */
 function filtroDaUrl(sp: Params): FiltroTela {
   const uso = primeiro(sp.uso);
-  const filial = primeiro(sp.filial);
   return {
     uso: uso && (USOS_ESTOQUE as readonly string[]).includes(uso) ? (uso as UsoEstoque) : null,
-    filial: filial && (CENTROS as readonly string[]).includes(filial) ? (filial as Centro) : null,
+    filial: null,
     soAbaixo: primeiro(sp.abaixo) === "1",
   };
 }
@@ -34,7 +32,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<P
   const titulo = (
     <PageHeader
       title="Estoque"
-      subtitle="Itens da caixa de experiência e de papelaria em cada filial, pelo custo médio. A compra registrada como entrada vira uma conta a pagar; saídas e ajustes mexem só no estoque."
+      subtitle="Itens da caixa de experiência e de papelaria, pelo custo médio. A compra registrada como entrada vira uma conta a pagar; saídas e ajustes mexem só no estoque."
     />
   );
   if (primeiro(sp.aba) === "caixas") {

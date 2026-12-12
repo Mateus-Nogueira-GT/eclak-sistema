@@ -75,7 +75,6 @@ const MOTIVO = "Cliente quer trocar o passeio do Coliseu";
 const VENDIDA = { ok: false, erro: MSG_VIAGEM_VENDIDA };
 const R1_ESTRATEGICO = "Viagem conciliada: a negociação depende do Diretor desfazer a conciliação.";
 const R1_COMERCIAL = "Esta viagem não aceita mais negociação. Fale com o financeiro.";
-const R2 = "Venda paga no cartão do fornecedor: a negociação depois da venda é feita com o financeiro, fora do sistema.";
 
 const json = (x: unknown) => JSON.stringify(x, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
 
@@ -196,11 +195,10 @@ describe("abrir a negociação depois da venda", () => {
     expect(await db.select().from(negociacoes).where(eq(negociacoes.viagemId, f.viagemId))).toHaveLength(1);
   });
 
-  it("R2: venda de cartão direto; R1: viagem conciliada; nada gravado", async () => {
+  it("venda de cartão direto abre a negociação (revisão 11/12/2026); R1: viagem conciliada; nada gravado", async () => {
     const c = await vendida({ cartao: "hotel" });
-    expect(await comSessao(c.u.id, () => registrarNegociacao(c.viagemId, MOTIVO))).toEqual({ ok: false, erro: R2 });
-    expect(await db.select().from(negociacoes)).toHaveLength(0);
-    expect((await viagem(c.viagemId)).notaCliente).toBeNull();
+    expect(await comSessao(c.u.id, () => registrarNegociacao(c.viagemId, MOTIVO))).toEqual({ ok: true });
+    expect(await db.select().from(negociacoes)).toHaveLength(1);
 
     await limparBanco();
     const f = await vendida();

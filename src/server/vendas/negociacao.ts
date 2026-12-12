@@ -7,7 +7,6 @@ import { MSG_AGUARDANDO_DIRETOR, msgNegociacaoEmAndamento } from "@/domain/venda
 import { registrarAuditoria } from "@/server/auditoria";
 import type { Transacao } from "@/server/db/client";
 import { cotacoes, itensViagem, negociacoes, usuarios, vendas, versoesPrecificacao, viagens, type NegociacaoLinha } from "@/server/db/schema";
-import { vendaCartaoDireto } from "@/server/financeiro/baixas-viagem";
 import { lerRegrasDaVersao } from "@/server/queries/regras";
 import { sincronizarTaxaRoteiro } from "@/server/taxa-roteiro";
 import { lerItens } from "@/server/viagens/itens";
@@ -76,7 +75,7 @@ async function fotoDosItens(tx: Transacao, viagemId: string): Promise<FotoNegoci
 
 /**
  * Abre a negociação depois da venda (§6.4): a viagem `vendida`, já travada pelo chamador. Recusa, antes de qualquer
- * escrita, a conciliada (R1), a venda de cartão direto (R2), outra negociação em andamento (R6, também a enviada) e
+ * escrita, a conciliada (R1), outra negociação em andamento (R6, também a enviada) e
  * uma versão `aguardando` sem negociação. Grava a negociação `aberta` com a foto dos itens e cotações ativos e `notaCliente` = motivo, auditadas.
  */
 export async function abrirNegociacaoNa(tx: Transacao, usuarioId: string, v: ViagemLinha, motivo: string): Promise<{ ok: true } | Falha> {
@@ -87,10 +86,7 @@ export async function abrirNegociacaoNa(tx: Transacao, usuarioId: string, v: Via
   const vigente = await versaoVigenteNa(tx, v);
   const [venda] = await tx.select({ id: vendas.id }).from(vendas).where(eq(vendas.viagemId, v.id)).for("update");
   if (!vigente || !venda) return { ok: false, erro: "Venda não encontrada" };
-  if (await vendaCartaoDireto(tx, v.id)) {
-    // O texto detalhado da R2 (sem valores) só para quem vê a camada estratégica (N12).
-    return { ok: false, erro: mensagemDaRecusa({ codigo: "R2" }, estrategico) };
-  }
+  // Cartão direto (R2): desde a revisão de 11/12/2026 a negociação abre; o envio só passa cobrando à parte.
   // R6 antes do `aguardando`: a negociação enviada sempre tem a versão aguardando (§6.4).
   const andamento = await negociacaoEmAndamentoNa(tx, v.id);
   if (andamento) {

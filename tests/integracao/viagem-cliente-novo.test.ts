@@ -35,7 +35,8 @@ describe("criarViagemComClienteNovo", () => {
       preCadastro: true,
       tipo: "individual",
       grupo: "Helena Prado",
-      filial: "RS",
+      // Filial única (revisão 11/12/2026): o consultor de RS também grava Rondonópolis.
+      filial: "Rondonópolis",
       telefone: "66981234567",
       proximaViagem: 2,
     });

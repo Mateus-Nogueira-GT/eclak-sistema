@@ -9,6 +9,10 @@ import {
   herdarAjustes,
   mensagemDaRecusa,
   mesmaForma,
+  formaAceitaNoFechamento,
+  soInclusaoDeItens,
+  parcelasAParte,
+  precoPorItemAParte,
   milesimos,
   nadaMudou,
   precoPorItemDaVersao,
@@ -109,6 +113,32 @@ const snap = (itens: ItemSnapshot[], passageiros: string[] = ["p1"]): Snapshot =
   fim: "2027-01-15",
   passageiros: passageiros.map((id) => ({ id, nome: id })),
   itens,
+});
+
+describe("soInclusaoDeItens (revisão 11/12/2026)", () => {
+  const a = item("A", [cot("A1", "100000")]);
+  const b = item("B", [cot("B1", "50000")]);
+  const taxa = (v: string): ItemSnapshot => ({ ...item("T", [cot("T1", v)]), tipo: "Taxa", automatico: true });
+
+  it("os itens vendidos iguais e ao menos um novo: só inclusão", () => {
+    expect(soInclusaoDeItens(snap([a]), snap([a, b]))).toBe(true);
+  });
+  it("a taxa de roteiro automática não conta, nem quando entra ou muda", () => {
+    expect(soInclusaoDeItens(snap([a, taxa("1000")]), snap([a, b, taxa("2000")]))).toBe(true);
+    expect(soInclusaoDeItens(snap([a]), snap([a, b, taxa("2000")]))).toBe(true);
+    expect(soInclusaoDeItens(snap([a, taxa("1000")]), snap([a, taxa("2000")]))).toBe(false);
+  });
+  it("nada novo, item retirado, cotação trocada, valor ou datas mudados, passageiros mudados: não é só inclusão", () => {
+    expect(soInclusaoDeItens(snap([a]), snap([a]))).toBe(false);
+    expect(soInclusaoDeItens(snap([a, b]), snap([b, item("C", [cot("C1", "1")])]))).toBe(false);
+    expect(soInclusaoDeItens(snap([a]), snap([item("A", [cot("A1", "100000"), cot("A2", "90000")], "A2"), b]))).toBe(false);
+    expect(soInclusaoDeItens(snap([a]), snap([item("A", [cot("A1", "120000")]), b]))).toBe(false);
+    expect(soInclusaoDeItens(snap([a]), snap([{ ...a, checkout: "2027-01-16" }, b]))).toBe(false);
+    expect(soInclusaoDeItens(snap([a]), snap([a, b], ["p1", "p2"]))).toBe(false);
+  });
+  it("uma cotação alternativa nova no item vendido não muda nada", () => {
+    expect(soInclusaoDeItens(snap([a]), snap([{ ...a, cotacoes: [...a.cotacoes, cot("A9", "1")] }, b]))).toBe(true);
+  });
 });
 
 describe("cotacaoIgualABase", () => {
@@ -240,12 +270,80 @@ describe("nadaMudou (R10, N13)", () => {
   });
 });
 
+describe("formaAceitaNoFechamento (revisão 11/12/2026)", () => {
+  it("a mesma forma, ou Pix e cartão direto no fornecedor entre si (à vista)", () => {
+    const pix = { tipo: "pix", parcelas: 1 } as const;
+    const cartao = { tipo: "cartao_fornecedor", parcelas: 1 } as const;
+    expect(formaAceitaNoFechamento(cartao, pix)).toBe(true);
+    expect(formaAceitaNoFechamento(pix, cartao)).toBe(true);
+    expect(formaAceitaNoFechamento(pix, pix)).toBe(true);
+    expect(formaAceitaNoFechamento({ tipo: "boleto", parcelas: 1 }, pix)).toBe(false);
+    expect(formaAceitaNoFechamento({ tipo: "credito", parcelas: 1 }, cartao)).toBe(false);
+  });
+});
+
 describe("mesmaForma", () => {
   it("compara tipo, parcelas e antecipação (ausente = falso)", () => {
     expect(mesmaForma({ tipo: "boleto", parcelas: 4 }, { tipo: "boleto", parcelas: 4, antecipado: false })).toBe(true);
     expect(mesmaForma({ tipo: "boleto", parcelas: 4 }, { tipo: "boleto", parcelas: 6 })).toBe(false);
     expect(mesmaForma({ tipo: "credito", parcelas: 6 }, { tipo: "credito", parcelas: 6, antecipado: true })).toBe(false);
     expect(mesmaForma({ tipo: "pix", parcelas: 1 }, { tipo: "boleto", parcelas: 1 })).toBe(false);
+  });
+});
+
+describe("parcelasAParte (revisão 11/12/2026)", () => {
+  const ps = (): ParcelaEstado[] => [
+    { id: "p1", numero: 1, totalParcelas: 2, status: "recebida", valor: 300000n, vencimento: "2026-12-18", meio: "boleto", taxaPrevista: 250n, temAnexo: false, aParte: false },
+    { id: "p2", numero: 2, totalParcelas: 2, status: "a_receber", valor: 300000n, vencimento: "2027-01-18", meio: "boleto", taxaPrevista: 250n, temAnexo: false, aParte: false },
+  ];
+  const pix = { forma: { tipo: "pix" as const, parcelas: 1 }, vencimento: "2026-12-20", taxa: "0" };
+
+  it("a diferença vira parcela nova no meio e vencimento escolhidos; as antigas só mudam o total de parcelas", () => {
+    const r = parcelasAParte({ parcelas: ps(), totalNovo: 620000n, cobranca: pix });
+    if ("codigo" in r) throw new Error("recusa");
+    expect(r.criar).toEqual([{ numero: 3, valor: 20000n, vencimento: "2026-12-20", meio: "pix", taxaPrevista: 0n, totalParcelas: 3, aParte: true }]);
+    // Só as em aberto entram no `alterar` (a recebida fica como está).
+    expect(r.alterar).toEqual([{ id: "p2", valor: 300000n, vencimento: "2027-01-18", meio: "boleto", taxaPrevista: 250n, totalParcelas: 3 }]);
+    expect(r.apagar).toEqual([]);
+  });
+
+  it("boleto em 2x: divide a diferença mês a mês e reparte a taxa", () => {
+    const r = parcelasAParte({ parcelas: ps(), totalNovo: 620001n, cobranca: { forma: { tipo: "boleto", parcelas: 2 }, vencimento: "2026-12-20", taxa: "500" } });
+    if ("codigo" in r) throw new Error("recusa");
+    expect(r.criar.map((c) => [c.valor, c.vencimento, c.taxaPrevista])).toEqual([[10000n, "2026-12-20", 249n], [10001n, "2027-01-20", 251n]]);
+  });
+
+  it("sem diferença: nada muda; total menor que o já combinado: R3", () => {
+    const r = parcelasAParte({ parcelas: ps(), totalNovo: 600000n, cobranca: pix });
+    expect(r).toMatchObject({ mudou: false, criar: [], alterar: [] });
+    expect(parcelasAParte({ parcelas: ps(), totalNovo: 500000n, cobranca: pix })).toMatchObject({ codigo: "R3" });
+  });
+
+  it("a parcela cancelada conta no combinado: não volta a ser cobrada na parcela nova", () => {
+    const comCancelada: ParcelaEstado[] = [...ps(), { id: "p3", numero: 3, totalParcelas: 3, status: "cancelada", valor: 50000n, vencimento: "2027-02-18", meio: "boleto", taxaPrevista: 0n, temAnexo: false, aParte: false }];
+    const r = parcelasAParte({ parcelas: comCancelada, totalNovo: 670000n, cobranca: pix });
+    if ("codigo" in r) throw new Error("recusa");
+    expect(r.criar.map((c) => c.valor)).toEqual([20000n]);
+  });
+
+  it("numa negociação depois, a parcela à parte em aberto fica fixa (como a recebida)", () => {
+    const parcelas: ParcelaEstado[] = [...ps(), { id: "p3", numero: 3, totalParcelas: 3, status: "a_receber", valor: 20000n, vencimento: "2026-12-20", meio: "pix", taxaPrevista: 0n, temAnexo: false, aParte: true }];
+    const r = replanejarParcelas({ parcelas, totalNovo: 630000n, formaAntiga: { tipo: "boleto", parcelas: 2 }, formaNova: { tipo: "boleto", parcelas: 2 }, taxaNova: 0n, hoje: "2026-12-15" });
+    if ("codigo" in r) throw new Error("recusa");
+    expect(r.alterar.map((x) => x.id)).toEqual(["p2"]);
+    expect(r.alterar[0].valor).toBe(310000n);
+    expect(r.apagar).toEqual([]);
+  });
+});
+
+describe("precoPorItemAParte (revisão 11/12/2026)", () => {
+  it("os itens vendidos mantêm o preço da base; o item novo leva a diferença inteira", () => {
+    const a = item("A", [cot("A1", "100000")]);
+    const b = { ...item("B", [cot("B1", "50000")]), tipo: "Passeio" as const };
+    const base = new Map([["A", 140000n]]);
+    const r = precoPorItemAParte(base, snap([a, b]), 210000n, REGRAS_INICIAIS);
+    expect(r.get("A")).toBe(140000n);
+    expect(r.get("B")).toBe(70000n);
   });
 });
 
@@ -262,6 +360,7 @@ describe("replanejarParcelas", () => {
       meio: "boleto" as const,
       taxaPrevista: 0n,
       temAnexo: false,
+      aParte: false,
       ...(over[n - 1] ?? {}),
     }));
   const boleto4: FormaPagamento = { tipo: "boleto", parcelas: 4 };
@@ -974,6 +1073,7 @@ describe("planejarAplicacao (§6.5, §6.7)", () => {
       meio: "boleto" as const,
       taxaPrevista: 0n,
       temAnexo: false,
+      aParte: false,
       ...(over[n - 1] ?? {}),
     }));
   const pag = (id: string, extra: Partial<PagamentoEstado> = {}): PagamentoEstado => ({
@@ -1313,10 +1413,10 @@ describe("mensagemDaRecusa (§6.7, N12)", () => {
     expect(mensagemDaRecusa({ codigo: "R1" }, false)).toBe("Esta viagem não aceita mais negociação. Fale com o financeiro.");
     expect(mensagemDaRecusa({ codigo: "R1" }, true)).toBe(conciliada);
     expect(mensagemDaRecusa({ codigo: "R2" }, false)).toBe(
-      "Venda paga no cartão do fornecedor: a negociação depois da venda é feita com o financeiro, fora do sistema.",
+      "Venda paga no cartão do fornecedor: só dá para incluir itens, cobrando a diferença à parte.",
     );
     expect(mensagemDaRecusa({ codigo: "R2" }, true)).toBe(
-      "Cartão direto: o repasse liga a parcela às contas do fornecedor; refazer quebraria o repasse esperado.",
+      "Cartão direto: o repasse liga a parcela às contas do fornecedor; refazer quebraria o repasse esperado. Para incluir itens, marque \"Cobrar a diferença à parte\".",
     );
     expect(mensagemDaRecusa({ codigo: "R10" }, false)).toBe("Nada mudou em relação à versão vendida.");
     expect(mensagemDaRecusa({ codigo: "R10" }, true)).toBe("Nada mudou em relação à versão vendida.");

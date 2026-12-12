@@ -1,6 +1,7 @@
 import { z } from "zod";
+import type { Centro } from "./financeiro";
 import { hojeEmCuiaba } from "./clientes";
-import { CENTROS, FORMAS_FINANCEIRO, FREQUENCIAS, LADOS, ORIGENS, SITUACOES } from "./financeiro";
+import { CENTRO_UNICO, FORMAS_FINANCEIRO, FREQUENCIAS, LADOS, ORIGENS, SITUACOES } from "./financeiro";
 import { contaBancariaId, data, escolha, MSG_CARTAO_CORPORATIVO, MSG_COMPRA_NO_CARTAO, MSG_VENCIMENTO, obrigatorio, reais, texto, vazioOu } from "./venda-entrada";
 
 // Entradas das actions do financeiro (Zod). Datas "AAAA-MM-DD", competência "AAAA-MM".
@@ -51,7 +52,8 @@ export const competencia = z
 export const formaFinanceiro = z.enum(FORMAS_FINANCEIRO, { error: vazioOu(MSG_ESCOLHA_FORMA, MSG_FORMA) });
 
 const lado = z.enum(LADOS, { error: "Lado inválido" });
-const centro = z.enum(CENTROS, { error: "Centro de custo inválido" });
+// Filial única (revisão 11/12/2026): o centro é sempre MT; o que vier é ignorado.
+const centro = z.unknown().optional().transform((): Centro => CENTRO_UNICO);
 const origem = z.enum(ORIGENS, { error: "Origem inválida" });
 
 const repeticao = z.discriminatedUnion(
@@ -240,7 +242,8 @@ export const filtroLancamentosSchema = z.strictObject({
   situacao: opcional(z.enum([...SITUACOES, "em_aberto"], { error: "Situação inválida" })),
   categoriaId: opcional(uuid),
   grupo: opcional(z.string().trim().min(1).max(80)),
-  centro: opcional(centro),
+  /** Filtro por centro: sem efeito com a filial única. */
+  centro: z.unknown().transform((): Centro | undefined => undefined).optional(),
   contaBancariaId: opcional(uuid),
   origem: opcional(z.enum(["viagem", "manual"], { error: "Origem inválida" })),
   busca: opcional(z.string().trim().max(100, "Busca muito longa")),

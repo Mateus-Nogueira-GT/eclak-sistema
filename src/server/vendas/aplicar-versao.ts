@@ -14,6 +14,7 @@ import {
   type Recusa,
   type ResumoAplicacao,
   type VersaoNova,
+  type CobrancaAParte,
 } from "@/domain/negociacao";
 import type { FormaPagamento } from "@/domain/precificacao";
 import { primeiroVencimentoDasParcelas, vencimentoPadraoFornecedor } from "@/domain/venda";
@@ -218,6 +219,7 @@ async function lerNa(tx: Transacao, viagemId: string, travar: boolean): Promise<
     meio: p.meio,
     taxaPrevista: p.taxaPrevista,
     temAnexo: comAnexo.has(p.id),
+    aParte: p.aParte,
   }));
 
   const [fatura] = await tx
@@ -416,7 +418,7 @@ async function aplicarContasNa(
 const ORDEM_RECUSA: Recusa["codigo"][] = ["R1", "R2", "R10", "R13", "R3", "R4", "R5", "R7"];
 
 /** O que o plano precisa da versão nova: a linha gravada ou a versão montada da prévia (sem id). */
-type VersaoParaPlanejar = Pick<VersaoLinha, "id" | "numero" | "snapshot" | "preco" | "forma" | "resultado" | "regrasVersaoId" | "dias">;
+type VersaoParaPlanejar = Pick<VersaoLinha, "id" | "numero" | "snapshot" | "preco" | "forma" | "resultado" | "regrasVersaoId" | "dias" | "cobrancaAParte">;
 
 /**
  * Planeja a aplicação de `ver` sobre o estado `lido` (sem escrever nada): o plano, ou as recusas do §6.7 em ordem.
@@ -437,6 +439,7 @@ async function planejarSobreNa(
     preco: ver.preco,
     forma: ver.forma as FormaPagamento,
     resultado: { ...(ver.resultado as ResultadoVersao), precoCliente: await precoClienteDa(tx, ver) },
+    cobrancaAParte: (ver.cobrancaAParte as CobrancaAParte | null) ?? null,
   };
   const modalidades = await modalidadesNa(tx, [estado.versao.snapshot, snapshot]);
   const plano = planejarAplicacao(estado, nova, { modalidades, passageirosNovos });

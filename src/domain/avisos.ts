@@ -24,7 +24,7 @@ export function recebe(perfil: Perfil, setor: Setor): boolean {
 export type TipoAvisoPainel = Aviso["tipo"];
 /**
  * Os avisos que só a central mostra (spec 5b §8.3; da etapa 2 dos ajustes, `venda_a_completar`; da etapa 3, pré-cadastro
- * e dados para faturar, §8.5; da etapa 4, `negociacao_a_conferir`, §6.9).
+ * §8.5; da etapa 4, `negociacao_a_conferir`, §6.9).
  */
 export const TIPOS_AVISO_CENTRAL = [
   "tarefa_vencida",
@@ -36,7 +36,7 @@ export const TIPOS_AVISO_CENTRAL = [
   "reembolso_fornecedor",
   "reembolso_cliente",
   "pre_cadastro",
-  "dados_para_faturar",
+  "passaporte_embarque",
   "venda_a_completar",
   "negociacao_a_conferir",
 ] as const;
@@ -65,7 +65,7 @@ export const PASSO_AVISO_CENTRAL: Record<TipoAvisoCentral, string> = {
   reembolso_fornecedor: "Cobrar o fornecedor",
   reembolso_cliente: "Reembolsar o cliente",
   pre_cadastro: "Completar o cadastro do cliente",
-  dados_para_faturar: "Cadastrar os documentos de quem viaja",
+  passaporte_embarque: "Cadastrar os passaportes",
   venda_a_completar: "Conferir vencimentos e dados da fatura",
   negociacao_a_conferir: "Conferir a negociação",
 };
@@ -87,7 +87,7 @@ export const SETOR_DO_TIPO: Record<TipoAviso, Setor> = {
   negociacao_a_conferir: "Financeiro",
   aniversario: "Comercial",
   pre_cadastro: "Comercial",
-  dados_para_faturar: "Comercial",
+  passaporte_embarque: "Comercial",
   tarefa_vencida: "Operacional",
   daily_a_gerar: "Operacional",
   caixa_a_montar: "Operacional",

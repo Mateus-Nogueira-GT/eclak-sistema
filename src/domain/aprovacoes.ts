@@ -458,6 +458,14 @@ export function envioSchema(parcelamentoMaximo: number) {
       .nullish()
       .transform((v) => (v && v.trim() ? v.trim() : null)),
     valorNegociado: reaisOpcionais(dinheiro(false)),
+    /** Cobrança à parte (revisão 11/12/2026): nunca no cartão do fornecedor. */
+    aParte: z
+      .strictObject({
+        forma: formaSchema(parcelamentoMaximo).refine((f) => f.tipo !== "cartao_fornecedor", "Cobre à parte por Pix, boleto ou cartão"),
+        vencimento: z.string({ error: "Informe o vencimento" }).regex(/^\d{4}-\d{2}-\d{2}$/, "Informe o vencimento"),
+      })
+      .nullish()
+      .transform((v) => v ?? null),
   });
 }
 

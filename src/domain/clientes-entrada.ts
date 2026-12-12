@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FILIAIS } from "./perfis";
+import { filialUnica } from "./perfis";
 import { cpfValido, hojeEmCuiaba, normalizarCpf, normalizarTelefone, telefoneValido, TIPOS_CLIENTE } from "./clientes";
 
 export const MAX_ACOMPANHANTES = 60;
@@ -102,7 +102,7 @@ export function clienteSchema(hoje: string = hojeEmCuiaba()) {
   return z.strictObject({
     tipo: z.enum(TIPOS_CLIENTE, { error: "Tipo inválido" }),
     grupo: texto(200),
-    filial: z.enum(FILIAIS, { error: "Filial inválida" }),
+    filial: filialUnica,
     telefone,
     email,
     prefQuarto: texto(500),
@@ -123,7 +123,7 @@ export const MSG_NOME_TITULAR = "Informe o nome do titular";
 export const clienteRapidoSchema = z.strictObject({
   nome: z.string({ error: MSG_NOME_TITULAR }).trim().min(1, MSG_NOME_TITULAR).max(200, "Texto muito longo"),
   telefone,
-  filial: z.enum(FILIAIS, { error: "Filial inválida" }).optional(),
+  filial: filialUnica,
   acompanhantes: z
     .array(
       z.strictObject({

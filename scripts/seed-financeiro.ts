@@ -50,7 +50,7 @@ function series(hoje: string): Serie[] {
     { lado: "pagar", descricao: "Aluguel do escritório", pessoa: "Imobiliária Centro", categoria: "Aluguel", centro: "MT", forma: "boleto", valor: centavos(4200), primeiro: somarMeses(somarDias(hoje, 3), -3), repeticao: { tipo: "recorrente", n: 12 }, baixadas: 3, conta: "Banco do Brasil" },
     { lado: "pagar", descricao: "Honorários da consultoria contábil", pessoa: "Consultoria contábil", categoria: "Serviços contratados", centro: "MT", forma: "pix", valor: centavos(6000), primeiro: somarMeses(somarDias(hoje, 1), -2), repeticao: { tipo: "recorrente", n: 12 }, baixadas: 2, conta: "Bradesco PJ" },
     { lado: "pagar", descricao: "DARF", pessoa: "Receita Federal", categoria: "Impostos federais", centro: "MT", forma: "boleto", valor: centavos(778.71), primeiro: somarDias(hoje, -2), repeticao: { tipo: "unica" } },
-    { lado: "pagar", descricao: "FGTS Digital", pessoa: "Caixa Econômica", categoria: "FGTS", centro: "RS", forma: "boleto", valor: centavos(377.08), primeiro: hoje, repeticao: { tipo: "unica" } },
+    { lado: "pagar", descricao: "FGTS Digital", pessoa: "Caixa Econômica", categoria: "FGTS", centro: "MT", forma: "boleto", valor: centavos(377.08), primeiro: hoje, repeticao: { tipo: "unica" } },
     { lado: "pagar", descricao: "Reembolso do táxi ao aeroporto em Santorini", pessoa: "Casal Fontana", cliente: "Casal Fontana", categoria: "Reembolso a cliente", centro: "MT", forma: "pix", valor: centavos(411.45), primeiro: somarDias(hoje, 2), repeticao: { tipo: "unica" } },
     { lado: "receber", descricao: "Comissões de outubro", pessoa: "Expedia TAAP", categoria: "Comissões de hotel", centro: "MT", forma: "transferencia", valor: centavos(1824), primeiro: somarDias(hoje, -18), repeticao: { tipo: "unica" }, baixadas: 1, conta: "Banco do Brasil" },
     { lado: "receber", descricao: "Rendimentos da aplicação", pessoa: "Banco do Brasil", categoria: "Rendimentos", centro: "MT", forma: "transferencia", valor: centavos(312.5), primeiro: somarDias(hoje, 5), repeticao: { tipo: "unica" } },
@@ -118,8 +118,7 @@ async function semearLancamentos(sql: Sql, contas: Map<string, string>): Promise
 
 /**
  * Emite a fatura da venda do Casal Vasconcelos (a conciliada) pelo núcleo do app (uma vez; a numeração vem do
- * contador). Não é a da Família Ribeiro: Marina Ribeiro fica sem passaporte de propósito (seed-vendas), a regra da
- * fatura recusa a emissão, e a venda da Ribeiro fica na fila com "Faltam dados para faturar" (etapa 3 dos ajustes).
+ * contador). A da Família Ribeiro fica na fila (negociação a conferir).
  */
 async function emitirFaturas(sql: Sql): Promise<number> {
   const [v] = await sql`
@@ -148,9 +147,11 @@ async function cancelarERefaturar(sql: Sql): Promise<number> {
   if (ja) return 0;
   const [dir] = await sql`select id from usuarios where email = 'diretor@eclak.local'`;
   if (!dir) throw new Error("Falta o usuário diretor do seed");
+  // Sempre a do Casal Vasconcelos (a conciliada): desde 11/12/2026 a Ribeiro também passaria pela regra.
   const candidatas = await sql`
-    select v.id from vendas v
-    where v.conferida_em is not null and not exists (select 1 from faturas f where f.venda_id = v.id and f.cancelada_em is null)
+    select v.id from vendas v join viagens vi on vi.id = v.viagem_id join clientes c on c.id = vi.cliente_id
+    where c.grupo = 'Casal Vasconcelos' and v.conferida_em is not null
+      and not exists (select 1 from faturas f where f.venda_id = v.id and f.cancelada_em is null)
     order by v.criado_em`;
   const { db } = await import("../src/server/db/client");
   const { emitirFaturaNa, cancelarFaturaNa, motivosDasVendas } = await import("../src/server/financeiro/faturas");

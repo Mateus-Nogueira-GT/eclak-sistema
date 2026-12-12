@@ -32,11 +32,6 @@ export function FiltrosCaixa({ filtro, viagens }: { filtro: FiltroTela; viagens:
           </option>
         ))}
       </Select>
-      <Select value={filtro.centro ?? ""} onChange={(c) => ir({ centro: (c || undefined) as Centro | undefined })}>
-        <option value="">MT e RS</option>
-        <option value="MT">Só MT</option>
-        <option value="RS">Só RS</option>
-      </Select>
       <Select value={filtro.viagemId ?? ""} onChange={(v) => ir({ viagemId: v || undefined })} className="w-full sm:w-[300px]">
         <option value="">Todas as viagens e a empresa</option>
         {viagens.map((v) => (

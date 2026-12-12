@@ -81,7 +81,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
                       <Link href={`/clientes/${c.id}`} className="font-semibold text-texto hover:text-verde">{c.grupo}</Link>
                       <p className="text-[12px] text-cinza">
                         {NOMES_TIPO_CLIENTE[c.tipo]} · {c.tipo === "grupo" ? `Contato: ${c.titular}` : c.titular}
-                        {c.acompanhantes > 0 && ` + ${c.acompanhantes}`} · {c.filial === "RS" ? "Filial RS" : c.filial} · {c.codigo}
+                        {c.acompanhantes > 0 && ` + ${c.acompanhantes}`} · {c.codigo}
                       </p>
                     </Td>
                     <Td className="text-[13px]">

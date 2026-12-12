@@ -13,8 +13,10 @@ import {
   type CotacaoSnapshot,
   type Snapshot,
 } from "@/domain/aprovacoes";
-import { herdarAjustes, type TipoVersao } from "@/domain/negociacao";
-import type { FormaPagamento, Rateio } from "@/domain/precificacao";
+import { herdarAjustes, soInclusaoDeItens, type CobrancaAParte, type TipoVersao } from "@/domain/negociacao";
+import { pct1, resultadoDoPreco, type FormaPagamento, type Rateio } from "@/domain/precificacao";
+import { hojeEmCuiaba } from "@/domain/clientes";
+import { somarDias } from "@/domain/venda";
 import { diasDaViagem } from "@/domain/viagens";
 import type { Transacao } from "@/server/db/client";
 import { pessoas, viagemPassageiros, viagens, versoesPrecificacao, type NegociacaoLinha } from "@/server/db/schema";
@@ -40,7 +42,15 @@ export type VersaoMontada = {
   resultado: ResultadoVersao;
   /** A Margem mínima dos Parâmetros vigentes (política de hoje), também depois da venda. */
   margemMinimaPct: string;
+  /** Cobrança à parte (só inclusão de itens depois da venda); nula nas outras versões. */
+  cobrancaAParte: CobrancaAParte | null;
 };
+
+/** Pedido de cobrança à parte: a forma e o vencimento escolhidos, ou "se couber" (a prévia: Pix em 7 dias, se for só inclusão). */
+export type PedidoAParte = { forma: FormaPagamento; vencimento: string } | "se_couber" | null;
+
+export const MSG_A_PARTE_SO_INCLUSAO =
+  "Cobrar à parte só vale quando a negociação apenas inclui itens: os itens vendidos, as cotações e os passageiros não podem mudar.";
 
 /**
  * Monta a versão a partir dos itens vivos:
@@ -58,7 +68,7 @@ export type VersaoMontada = {
 export async function montarVersaoNa(
   tx: Transacao,
   v: ViagemLinha,
-  entrada: { forma: FormaPagamento; valorNegociado: bigint | null; tipo: TipoVersao; precoEstrategico: bigint | null },
+  entrada: { forma: FormaPagamento; valorNegociado: bigint | null; tipo: TipoVersao; precoEstrategico: bigint | null; aParte?: PedidoAParte },
   ctx: { vigente: VersaoLinha | null; negociacao: NegociacaoLinha | null; usuarioId: string },
 ): Promise<VersaoMontada | Falha> {
   const { vigente, negociacao } = ctx;
@@ -116,7 +126,27 @@ export async function montarVersaoNa(
   // Com versão vigente, o rateio dela (pode ser o que o Diretor escolheu no ajuste, C6); senão, o dos Parâmetros.
   const rateio = vigente ? (vigente.rateio as Rateio) : regras.rateio.metodo;
 
-  const precoInformado = ehNegociacao ? precoNegociado : entrada.precoEstrategico;
+  // Cobrança à parte (revisão 11/12/2026): o preço é o da venda mais o preço da fórmula do custo a mais (os itens
+  // novos), nas regras da venda e na forma escolhida para a cobrança (a taxa dela entra no preço do extra). Assim o
+  // desconto ou o ajuste do Diretor na venda ficam como estavam.
+  let cobrancaAParte: CobrancaAParte | null = null;
+  let precoAParte: bigint | null = null;
+  if (entrada.aParte && depoisDaVenda) {
+    const vendido = vigente.snapshot as Snapshot;
+    if (soInclusaoDeItens(vendido, snapshot)) {
+      const escolha = entrada.aParte === "se_couber" ? { forma: { tipo: "pix", parcelas: 1 } as FormaPagamento, vencimento: somarDias(hojeEmCuiaba(), 7) } : entrada.aParte;
+      const custoAMais = custosDoSnapshot(snapshot).custo - custosDoSnapshot(vendido).custo;
+      const diferenca = custoAMais > 0n ? precoCalculado(custoAMais, escolha.forma, regras) : 0n;
+      if (diferenca === null) return { ok: false, erro: MSG_NAO_CALCULA };
+      precoAParte = vigente.preco + diferenca;
+      const taxa = diferenca > 0n ? resultadoDoPreco(diferenca, 0n, escolha.forma, regras).taxas : 0n;
+      cobrancaAParte = { forma: escolha.forma, vencimento: escolha.vencimento, taxa: taxa.toString() };
+    } else if (entrada.aParte !== "se_couber") {
+      return { ok: false, erro: MSG_A_PARTE_SO_INCLUSAO };
+    }
+  }
+
+  const precoInformado = precoAParte ?? (ehNegociacao ? precoNegociado : entrada.precoEstrategico);
   const preco = precoInformado ?? precoCalculado(custosDoSnapshot(snapshot).custo, entrada.forma, regras);
   if (preco === null) return { ok: false, erro: MSG_NAO_CALCULA };
   let resultado: ResultadoVersao;
@@ -125,5 +155,15 @@ export async function montarVersaoNa(
   } catch {
     return { ok: false, erro: MSG_NAO_CALCULA };
   }
-  return { snapshot, preco, forma: entrada.forma, dias, rateio, regrasVersaoId, resultado, margemMinimaPct: vig.valores.margemMinimaPct };
+  if (cobrancaAParte && depoisDaVenda) {
+    // A taxa da versão: a da forma da venda sobre o que já foi vendido mais a da cobrança à parte sobre o extra
+    // (não a da forma da venda sobre o total). A margem antes e depois do fixo acompanha.
+    const taxaCalculada = BigInt(resultado.taxa);
+    const taxaReal = resultadoDoPreco(vigente.preco, 0n, entrada.forma, regras).taxas + BigInt(cobrancaAParte.taxa);
+    const ajuste = taxaReal - taxaCalculada;
+    const antesN = BigInt(resultado.antes) - ajuste;
+    const finalN = BigInt(resultado.final) - ajuste;
+    resultado = { ...resultado, taxa: taxaReal.toString(), antes: antesN.toString(), antesPct: pct1(antesN, preco), final: finalN.toString(), finalPct: pct1(finalN, preco) };
+  }
+  return { snapshot, preco, forma: entrada.forma, dias, rateio, regrasVersaoId, resultado, margemMinimaPct: vig.valores.margemMinimaPct, cobrancaAParte };
 }

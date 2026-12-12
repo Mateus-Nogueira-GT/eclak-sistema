@@ -2,6 +2,7 @@ import "server-only";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { rotuloForma } from "@/domain/aprovacoes";
 import {
+  formaDaFatura,
   MSG_FATURA_CANCELADA_REEMITIR,
   MSG_FATURA_JA_CANCELADA,
   MSG_CORRIGIR_A_COMPLETAR,
@@ -16,10 +17,10 @@ import {
   type VendaAtual,
 } from "@/domain/faturas";
 import type { FormaPagamento } from "@/domain/precificacao";
+import { ROTULO_MEIO } from "@/domain/venda";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { registrarAuditoria } from "@/server/auditoria";
 import { auditarAlteracao } from "./baixas-viagem";
-import { faltasDasViagens } from "@/server/clientes/faltas";
 import { db, type Transacao } from "@/server/db/client";
 import { clientes, faturas, faturasContador, faturasVersoes, parcelasReceber, vendas, versoesPrecificacao, viagens, type DadosFatura } from "@/server/db/schema";
 import { travarViagem } from "@/server/trava-viagem";
@@ -51,6 +52,19 @@ export async function parcelasAtuais(leitor: Leitor, vendaIds: string[]): Promis
   return mapa;
 }
 
+/** Rótulos dos meios das parcelas à parte não canceladas de cada venda (revisão 11/12/2026). */
+async function meiosAParte(leitor: Leitor, vendaIds: string[]): Promise<Map<string, string[]>> {
+  const mapa = new Map<string, string[]>(vendaIds.map((id) => [id, []]));
+  if (vendaIds.length === 0) return mapa;
+  const linhas = await leitor
+    .select({ vendaId: parcelasReceber.vendaId, meio: parcelasReceber.meio })
+    .from(parcelasReceber)
+    .where(and(inArray(parcelasReceber.vendaId, vendaIds), eq(parcelasReceber.aParte, true), ne(parcelasReceber.status, "cancelada")))
+    .orderBy(asc(parcelasReceber.numero));
+  for (const l of linhas) mapa.get(l.vendaId)!.push(ROTULO_MEIO[l.meio]);
+  return mapa;
+}
+
 /** Situação atual de cada venda para comparar com o retrato da fatura: nome, documento, total (texto) e parcelas. */
 export async function situacaoAtualDasVendas(leitor: Leitor, vendaIds: string[]): Promise<Map<string, VendaAtual>> {
   const mapa = new Map<string, VendaAtual>();
@@ -60,7 +74,11 @@ export async function situacaoAtualDasVendas(leitor: Leitor, vendaIds: string[])
     .from(vendas)
     .where(inArray(vendas.id, vendaIds));
   const parcelas = await parcelasAtuais(leitor, vendaIds);
-  for (const l of linhas) mapa.set(l.id, { nome: l.nome, documento: l.documento, total: l.total, forma: rotuloForma(l.forma as FormaPagamento), parcelas: parcelas.get(l.id)! });
+  const extras = await meiosAParte(leitor, vendaIds);
+  for (const l of linhas) {
+    const forma = formaDaFatura(rotuloForma(l.forma as FormaPagamento), extras.get(l.id)!);
+    mapa.set(l.id, { nome: l.nome, documento: l.documento, total: l.total, forma, parcelas: parcelas.get(l.id)! });
+  }
   return mapa;
 }
 
@@ -77,10 +95,9 @@ async function versoesAConferir(leitor: Leitor, vendaIds: string[]): Promise<Map
 /**
  * Bloqueios da fatura de cada venda (spec §6.8): o único caminho de leitura da regra `motivosParaNaoFaturar`, usado
  * pela fila (`vendasParaFaturar`) e pelos dois núcleos abaixo, que passam a `tx` depois de `travarViagem`. Lê
- * `vendas` e, pela etapa 3, o titular e os passageiros da viagem (`faltasDasViagens`); a etapa 4 acrescenta a
- * negociação a conferir (`versoesAConferir`, lida na mesma transação, depois de `travarViagem`). Venda que não existe não volta no mapa: quem chama trata a ausência como recusa.
- * Na transação da fatura (`leitor !== db`) as pessoas são lidas `for share`: um `salvarCliente` concorrente (que as
- * trava `for update`) termina antes ou espera a fatura. A fila (`db`, autocommit) lê sem trava.
+ * `vendas` e a negociação a conferir (`versoesAConferir`, lida na mesma transação, depois de `travarViagem`). Venda
+ * que não existe não volta no mapa: quem chama trata a ausência como recusa. Os documentos de quem viaja não entram
+ * na regra desde a revisão de 11/12/2026.
  */
 export async function motivosDasVendas(leitor: Leitor, vendaIds: string[]): Promise<Map<string, BloqueioFatura[]>> {
   const mapa = new Map<string, BloqueioFatura[]>();
@@ -88,7 +105,6 @@ export async function motivosDasVendas(leitor: Leitor, vendaIds: string[]): Prom
   const linhas = await leitor
     .select({
       id: vendas.id,
-      viagemId: vendas.viagemId,
       conferidaEm: vendas.conferidaEm,
       faturaNome: vendas.faturaNome,
       faturaDocumento: vendas.faturaDocumento,
@@ -96,13 +112,9 @@ export async function motivosDasVendas(leitor: Leitor, vendaIds: string[]): Prom
     .from(vendas)
     .where(inArray(vendas.id, vendaIds));
   if (linhas.length === 0) return mapa;
-  const faltas = await faltasDasViagens(leitor, [...new Set(linhas.map((l) => l.viagemId))], { travar: leitor !== db });
   const aConferir = await versoesAConferir(leitor, linhas.map((l) => l.id));
-  for (const { id, viagemId, ...situacao } of linhas) {
-    const f = faltas.get(viagemId);
-    // Toda venda tem viagem (FK); sem a entrada, nunca liberar por ausência: a venda fica fora do mapa (recusa).
-    if (!f) continue;
-    mapa.set(id, motivosParaNaoFaturar({ ...situacao, faltas: f, negociacaoAConferir: aConferir.get(id) ?? null }));
+  for (const { id, ...situacao } of linhas) {
+    mapa.set(id, motivosParaNaoFaturar({ ...situacao, negociacaoAConferir: aConferir.get(id) ?? null }));
   }
   return mapa;
 }
@@ -148,7 +160,7 @@ async function retratoDaVenda(tx: Transacao, vendaId: string): Promise<DadosFatu
     inicio: v.inicio,
     fim: v.fim,
     total: v.total.toString(),
-    forma: rotuloForma(v.forma as FormaPagamento),
+    forma: formaDaFatura(rotuloForma(v.forma as FormaPagamento), (await meiosAParte(tx, [vendaId])).get(vendaId)!),
     parcelas,
     canceladas: canceladas.reduce((t, p) => t + p.valor, 0n).toString(),
     parcelasCanceladas: canceladas.map((p) => ({ numero: p.numero, total: p.total })),

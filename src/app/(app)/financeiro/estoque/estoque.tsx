@@ -8,7 +8,7 @@ import { Grade } from "@/components/kit";
 import { Badge, Botao, Campo, Card, CardHeader, Select, Stat, cx, inputCls } from "@/components/ui";
 import { formatarReais, lerReais } from "@/domain/dinheiro";
 import { ROTULO_USO, USOS_ESTOQUE, type TipoMovimento, type UsoEstoque } from "@/domain/estoque";
-import { CENTROS, FORMAS_FINANCEIRO, type Centro } from "@/domain/financeiro";
+import { FORMAS_FINANCEIRO, type Centro } from "@/domain/financeiro";
 import { ajustarEstoque, desativarProduto, desfazerEntradaDeEstoque, registrarEntrada, registrarSaida, salvarProduto } from "@/server/actions/estoque";
 import type { MovimentoLinha, ProdutoLinha } from "@/server/queries/estoque";
 import { useAcao } from "../../viagens/[id]/acao";
@@ -108,13 +108,12 @@ export function Estoque({
       <span className="whitespace-nowrap text-[12px] text-cinza">{s.minimo > 0 ? `mín. ${s.minimo}` : "sem mínimo"}</span>
     </span>
   );
-  const repor = (p: ProdutoLinha) => [p.mt.abaixo && "MT", p.rs.abaixo && "RS"].filter(Boolean).join(" e ");
 
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Card className="p-5">
-          <Stat label="Valor em estoque" value={reais(valorTotal)} sub="MT e RS somados, pelo custo médio" />
+          <Stat label="Valor em estoque" value={reais(valorTotal)} sub="Pelo custo médio" />
         </Card>
         <Card className="p-5">
           <Stat
@@ -128,7 +127,7 @@ export function Estoque({
       <Card className="pb-2">
         <CardHeader
           title="Produtos"
-          eyebrow="Quantidade e mínimo por filial. Os itens saem sozinhos quando a caixa de experiência de uma viagem é confirmada."
+          eyebrow="Quantidade e mínimo de cada produto. Os itens saem sozinhos quando a caixa de experiência de uma viagem é confirmada."
           right={
             <Botao onClick={() => setAberto({ tipo: "produto", produto: null })}>
               <Plus size={16} /> Novo produto
@@ -138,30 +137,26 @@ export function Estoque({
         <Filtros key={urlDe(filtro)} filtro={filtro} />
         {produtos.length === 0 ? (
           <p className="px-6 pb-5 pt-4 text-[14px] text-cinza">
-            {filtro.uso || filtro.filial || filtro.soAbaixo ? "Nenhum produto com estes filtros." : "Nenhum produto cadastrado ainda."}
+            {filtro.uso || filtro.soAbaixo ? "Nenhum produto com estes filtros." : "Nenhum produto cadastrado ainda."}
           </p>
         ) : (
           <Grade
             className="mt-4"
-            right={[2, 3, 4, 5]}
-            head={["Produto", "Uso", "MT", "RS", "Custo médio", filtro.filial ? `Valor (${filtro.filial})` : "Valor total", ""]}
+            right={[2, 3, 4]}
+            head={["Produto", "Uso", "Quantidade", "Custo médio", "Valor", ""]}
             rows={produtos.map((p) => [
               <span key="n" className="block min-w-[170px]">
                 <b className="font-semibold">{p.nome}</b>
                 {!p.ativo && <Badge className="ml-2">Desativado</Badge>}
-                {(p.mt.abaixo || p.rs.abaixo) && (
+                {p.mt.abaixo && (
                   <span className="mt-0.5 block">
-                    <Badge tom="ouro">Repor {repor(p)}</Badge>
+                    <Badge tom="ouro">Repor</Badge>
                   </span>
                 )}
               </span>,
               <span key="u" className="whitespace-nowrap">{ROTULO_USO[p.uso]}</span>,
               quantidade(p.mt),
-              quantidade(p.rs),
-              <span key="c" className="inline-flex flex-col items-end whitespace-nowrap">
-                <span>MT {reais(p.custoMedioMt)}</span>
-                <span>RS {reais(p.custoMedioRs)}</span>
-              </span>,
+              <span key="c" className="whitespace-nowrap">{reais(p.custoMedioMt)}</span>,
               <b key="v" className="whitespace-nowrap font-semibold">{reais(p.valor)}</b>,
               <span key="a" className="flex min-w-[180px] flex-wrap justify-end gap-x-4 gap-y-1">
                 {p.ativo && <button className={link} onClick={() => setAberto({ tipo: "entrada", produto: p })}>Entrada</button>}
@@ -204,12 +199,6 @@ function Filtros({ filtro }: { filtro: FiltroTela }) {
           <option key={u} value={u}>{ROTULO_USO[u]}</option>
         ))}
       </Select>
-      <Select value={f.filial ?? ""} onChange={(v) => aplicar({ ...f, filial: (v || null) as Centro | null })}>
-        <option value="">MT e RS</option>
-        {CENTROS.map((c) => (
-          <option key={c} value={c}>Só {c}</option>
-        ))}
-      </Select>
       <label className="flex cursor-pointer items-center gap-2 text-[14px]">
         <input type="checkbox" className="accent-verde" checked={f.soAbaixo} onChange={(e) => aplicar({ ...f, soAbaixo: e.target.checked })} />
         Só abaixo do mínimo
@@ -234,10 +223,9 @@ function DialogoProduto({ produto, onFechar }: { produto: ProdutoLinha | null; o
   const [nome, setNome] = useState(produto?.nome ?? "");
   const [uso, setUso] = useState<string>(produto?.uso ?? "caixa_experiencia");
   const [minimoMt, setMinimoMt] = useState(produto ? String(produto.mt.minimo) : "0");
-  const [minimoRs, setMinimoRs] = useState(produto ? String(produto.rs.minimo) : "0");
 
   function salvar() {
-    const dados = { nome, uso, minimoMt: inteiro(minimoMt), minimoRs: inteiro(minimoRs) };
+    const dados = { nome, uso, minimoMt: inteiro(minimoMt), minimoRs: 0 };
     acao.executar(() => salvarProduto(dados, produto?.id), onFechar);
   }
   function desativar() {
@@ -279,11 +267,8 @@ function DialogoProduto({ produto, onFechar }: { produto: ProdutoLinha | null; o
             </select>
           )}
         </CampoErro>
-        <CampoErro acao={acao} chaves={["minimoMt"]} label="Mínimo em MT">
+        <CampoErro acao={acao} chaves={["minimoMt"]} label="Mínimo">
           {(m) => <input inputMode="numeric" className={`${inputCls} num text-right ${m}`} value={minimoMt} onChange={(e) => setMinimoMt(e.target.value)} />}
-        </CampoErro>
-        <CampoErro acao={acao} chaves={["minimoRs"]} label="Mínimo em RS">
-          {(m) => <input inputMode="numeric" className={`${inputCls} num text-right ${m}`} value={minimoRs} onChange={(e) => setMinimoRs(e.target.value)} />}
         </CampoErro>
         <p className="text-[13px] text-cinza sm:col-span-2">Abaixo do mínimo, a quantidade aparece em destaque com &quot;Repor&quot;. Mínimo 0 é sem aviso.</p>
       </div>
@@ -313,7 +298,7 @@ function DialogoEntrada({
   onFechar: () => void;
 }) {
   const acao = useAcao();
-  const [filial, setFilial] = useState<Centro>(filialInicial);
+  const filial = filialInicial;
   const [quantidade, setQuantidade] = useState("");
   const [unitario, setUnitario] = useState("");
   const [tipoPessoa, setTipoPessoa] = useState<TipoPessoa>("texto");
@@ -356,15 +341,7 @@ function DialogoEntrada({
       rodape={<Rodape acao={acao} rotulo="Registrar entrada" onFechar={onFechar} onSalvar={salvar} />}
     >
       <div className="grid grid-cols-1 gap-4 px-6 py-5 sm:grid-cols-6">
-        <CampoErro acao={acao} chaves={["filial"]} label="Filial" className="sm:col-span-2">
-          {(m) => (
-            <select className={`${inputCls} ${m}`} value={filial} onChange={(e) => setFilial(e.target.value as Centro)}>
-              {CENTROS.map((c) => (
-                <option key={c} value={c}>{c} (tem {c === "MT" ? produto.mt.quantidade : produto.rs.quantidade})</option>
-              ))}
-            </select>
-          )}
-        </CampoErro>
+        <p className="text-[13px] text-cinza sm:col-span-2 sm:self-end">Hoje: <b className="num text-texto">{produto.mt.quantidade}</b></p>
         <CampoErro acao={acao} chaves={["quantidade"]} label="Quantidade" className="sm:col-span-2">
           {(m) => <input autoFocus inputMode="numeric" className={`${inputCls} num text-right ${m}`} value={quantidade} onChange={(e) => setQuantidade(e.target.value)} />}
         </CampoErro>
@@ -421,7 +398,7 @@ function DialogoEntrada({
         <p className="text-[13px] text-cinza sm:col-span-6">
           {total !== null && total > 0n ? (
             <>
-              Total <b className="num text-texto">{reais(total)}</b>: entra em Lançamentos como conta a pagar, na categoria {ROTULO_USO[produto.uso]}, centro {filial}.
+              Total <b className="num text-texto">{reais(total)}</b>: entra em Lançamentos como conta a pagar, na categoria {ROTULO_USO[produto.uso]}.
               {noCartao && " No cartão, a conta vai para a fatura do ciclo da data da compra."}
             </>
           ) : total === 0n ? (
@@ -441,7 +418,7 @@ function DialogoEntrada({
 /** Saída manual (quantidade que sai, ao custo médio) ou ajuste de contagem (quantidade nova da filial), com motivo. */
 function DialogoSaidaOuAjuste({ tipo, produto, filialInicial, onFechar }: { tipo: "saida" | "ajuste"; produto: ProdutoLinha; filialInicial: Centro; onFechar: () => void }) {
   const acao = useAcao();
-  const [filial, setFilial] = useState<Centro>(filialInicial);
+  const filial = filialInicial;
   const [quantidade, setQuantidade] = useState("");
   const [motivo, setMotivo] = useState("");
   const saida = tipo === "saida";
@@ -466,20 +443,11 @@ function DialogoSaidaOuAjuste({ tipo, produto, filialInicial, onFechar }: { tipo
       rodape={<Rodape acao={acao} rotulo={saida ? "Registrar saída" : "Ajustar"} onFechar={onFechar} onSalvar={salvar} />}
     >
       <div className="grid grid-cols-1 gap-4 px-6 py-5 sm:grid-cols-2">
-        <CampoErro acao={acao} chaves={["filial"]} label="Filial">
-          {(m) => (
-            <select className={`${inputCls} ${m}`} value={filial} onChange={(e) => setFilial(e.target.value as Centro)}>
-              {CENTROS.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-          )}
-        </CampoErro>
         <CampoErro acao={acao} chaves={[chave]} label={saida ? "Quantidade que sai" : "Quantidade contada"}>
           {(m) => <input autoFocus inputMode="numeric" className={`${inputCls} num text-right ${m}`} value={quantidade} onChange={(e) => setQuantidade(e.target.value)} />}
         </CampoErro>
         <p className="text-[13px] text-cinza sm:col-span-2">
-          Hoje em {filial}: <b className="num text-texto">{tem}</b>.{" "}
+          Hoje: <b className="num text-texto">{tem}</b>.{" "}
           {saida
             ? "Sai ao custo médio; não gera lançamento."
             : "O movimento guarda a diferença ao custo médio; não gera lançamento."}
@@ -509,7 +477,7 @@ function DialogoHistorico({ nome, movimentos, voltar }: { nome: string; moviment
   const fechar = () => router.push(voltar, { scroll: false });
 
   function desfazer(m: MovimentoLinha) {
-    if (!window.confirm(`Desfazer a entrada de ${m.quantidade} em ${m.filial}? A conta a pagar dela é cancelada e o saldo volta ao de antes.`)) return;
+    if (!window.confirm(`Desfazer a entrada de ${m.quantidade}? A conta a pagar dela é cancelada e o saldo volta ao de antes.`)) return;
     acao.executar(() => desfazerEntradaDeEstoque(m.id));
   }
 
@@ -535,11 +503,10 @@ function DialogoHistorico({ nome, movimentos, voltar }: { nome: string; moviment
           <Grade
             compacta
             right={[3, 4]}
-            head={["Data", "Tipo", "Filial", "Quantidade", "Custo unitário", "Quem", "Motivo ou viagem", ""]}
+            head={["Data", "Tipo", "Quantidade", "Custo unitário", "Quem", "Motivo ou viagem", ""]}
             rows={movimentos.map((m) => [
               <span key="d" className="num">{dataHora(m.criadoEm)}</span>,
               ROTULO_TIPO[m.tipo],
-              m.filial,
               sinal(m.quantidade),
               reais(m.custoUnitario),
               m.usuario,

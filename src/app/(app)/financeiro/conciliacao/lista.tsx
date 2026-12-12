@@ -192,7 +192,7 @@ function DialogoCriar({ linha, categorias, onFechar }: { linha: LinhaConciliacao
   const lado = t.valor < 0n ? "pagar" : "receber";
   const [categoriaId, setCategoriaId] = useState("");
   const [descricao, setDescricao] = useState(t.descricao.slice(0, MAX_DESCRICAO));
-  const [centro, setCentro] = useState<"MT" | "RS">("MT");
+  const centro = "MT" as const;
   const invalido = (k: string) => (k in acao.campos ? "!border-ouro bg-ouro/15" : "");
   return (
     <Dialogo
@@ -228,12 +228,6 @@ function DialogoCriar({ linha, categorias, onFechar }: { linha: LinhaConciliacao
           </Campo>
           <Campo label="Descrição" className="col-span-2">
             <input className={`${inputCls} ${invalido("descricao")}`} maxLength={MAX_DESCRICAO} value={descricao} onChange={(e) => setDescricao(e.target.value)} />
-          </Campo>
-          <Campo label="Centro de custo">
-            <select className={inputCls} value={centro} onChange={(e) => setCentro(e.target.value as "MT" | "RS")}>
-              <option value="MT">MT (Rondonópolis)</option>
-              <option value="RS">RS</option>
-            </select>
           </Campo>
         </div>
         {acao.erro && (

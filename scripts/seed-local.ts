@@ -176,7 +176,9 @@ function montarClientes() {
     return c;
   };
   return CLIENTES.map(([grupo, titular, nasc, validade, quarto, alimentacao, assento, obs, familia], i) => {
-    const filial = GRUPOS_RS.includes(grupo) ? "RS" : "Rondonópolis";
+    // Filial única (revisão 11/12/2026): todos em Rondonópolis; o DDD 51 dos grupos do RS fica só no telefone.
+    const filial = "Rondonópolis";
+    const doRs = GRUPOS_RS.includes(grupo);
     const [primeiro, ...resto] = titular.replace(/^(Dona|Dra?\.|Sr\.|Sra\.) /, "").split(" ");
     const tipo = /^(Grupo|Formatura)/.test(grupo) ? "grupo" : grupo.startsWith("Casal") ? "casal" : grupo.startsWith("Família") ? "familia" : "individual";
     const pessoas: SeedPessoa[] = [
@@ -194,7 +196,7 @@ function montarClientes() {
       grupo,
       tipo,
       filial,
-      telefone: `${filial === "RS" ? "51" : "66"}9${dig(i + 3, 8)}`,
+      telefone: `${doRs ? "51" : "66"}9${dig(i + 3, 8)}`,
       email: `${semAcento(primeiro)}.${semAcento(resto[resto.length - 1] ?? "")}@email.com`,
       quarto,
       alimentacao,

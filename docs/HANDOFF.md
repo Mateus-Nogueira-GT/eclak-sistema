@@ -72,7 +72,7 @@ Os PRs #1 a #6 foram mergeados em `main` em ordem (merge commit, branches mantid
 - Next.js 16.4 (App Router; `src/proxy.ts` no lugar de middleware), React 19.3, Tailwind v4, TypeScript estrito.
 - Supabase: Postgres + Auth (+ Storage previsto, ainda não usado). **Acesso ao banco só pelo servidor via Drizzle**; RLS ligado em toda tabela de `public` **sem políticas** (bloqueia acesso direto do navegador).
 - Deploy previsto: **Railway, um único ambiente (produção)** + um único projeto Supabase. Nada foi publicado ainda.
-- Só a ECLAK usa (sem multiagência). Duas filiais: `Rondonópolis` e `RS`.
+- Só a ECLAK usa (sem multiagência). **Uma filial só, Rondonópolis (centro MT), desde 11/12/2026**: os enums do banco ainda têm `RS`, mas o app grava sempre Rondonópolis/MT e a migração 0074 levou o que era RS para lá (estoque somado, custo médio ponderado).
 - Server Actions (sem API separada). Zod para validação. Vitest para testes.
 
 ### Organização do código
@@ -401,6 +401,10 @@ Depois do merge das Etapas 1 a 5 na `main` local (`792dbe6`), três revisores ol
 - **Para conferir / ficou aberto:** trocar a moeda da cotação vendida com fornecedor excluído ainda é "troca" (cria conta para o fornecedor excluído); depois de trocar a cotação vendida para outro fornecedor, não dá para voltar ao excluído sem desistir da negociação; a regra de "fatura desatualizada" e a de "cartão direto" ficaram repetidas em `queries/negociacoes.ts` e `queries/clientes.ts` (um auxiliar comum evita que se afastem).
 - **Testes (`07dd9e0`):** lint e typecheck limpos; domínio 874/874; integração completa sob a trava 1106/1106 em 57 arquivos, com `--testTimeout=60000 --hookTimeout=60000`. Com a máquina carregada (Spotlight indexando um `node_modules` novo, carga 9 a 13), a rodada com os tempos padrão (5 s e 10 s) falhou só por tempo-limite e pelos deadlocks em cascata; os arquivos que falharam passam sozinhos.
 - **Navegador (`07dd9e0`, seed sob a trava, localhost:3004):** a conferência da Ribeiro mostra 0 pendências (venda ainda sem fatura); nenhuma das 32 fichas de cliente sugere negociação impossível; a passada geral em 1440 px cobriu 230 páginas (consultor, operacional, financeiro operacional e parte do estratégico) sem tela de erro, erro de console nem dado estratégico ao comercial, e foi interrompida pelo sistema por falta de memória antes do Diretor e dos 390 px.
+
+## Revisão ponta a ponta (11 e 12/12/2026)
+
+Branch `claude/revisao-ponta-a-ponta`. Três viagens percorridas pela tela (cliente novo, cliente que volta, passeio comprado depois da venda), grilling com o Mateus e as correções. Relatório e decisões em `docs/revisao-ponta-a-ponta-2026-12-11.md`. Em resumo: a fatura não exige mais CPF do titular nem passaporte (viram aviso de embarque); negociação que só inclui itens cobra a diferença à parte (parcela nova, `parcelas_receber.a_parte`, `versoes_precificacao.cobranca_a_parte`, migração 0073), também em venda de cartão direto; baixa com recebimento parcial; aceite em cartão direto sem reaprovação quando a proposta foi aprovada em Pix. `scripts/viagens-teste.mjs` cria as viagens de teste pela tela (local ou produção, com "sim"). Push, deploy e o script em produção só com o "sim" do Mateus.
 
 ## Trello removido (04/12/2026)
 

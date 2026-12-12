@@ -4,7 +4,7 @@ import { alias } from "drizzle-orm/pg-core";
 import type { ResultadoVersao, Snapshot } from "@/domain/aprovacoes";
 import { formatarReais } from "@/domain/dinheiro";
 import { retratoMudou } from "@/domain/faturas";
-import { diferencasEntreVersoes, pagoAcimaHoje, precoPorItemDaVersao, type DiferencaItem, type ResumoAplicacao, type TipoVersao } from "@/domain/negociacao";
+import { diferencasEntreVersoes, pagoAcimaHoje, precoPorItemAParte, precoPorItemDaVersao, type DiferencaItem, type ResumoAplicacao, type TipoVersao } from "@/domain/negociacao";
 import { PERFIS_FINANCEIRO, veCamadaEstrategica } from "@/domain/perfis";
 import type { FormaPagamento, TipoItem } from "@/domain/precificacao";
 import { formatarCodigoViagem } from "@/domain/viagens";
@@ -100,10 +100,10 @@ function numerosEstrategicos(ver: VersaoLinha): NumerosEstrategicos {
 async function montarComparacao(a: VersaoLinha, b: VersaoLinha, estrategico: boolean): Promise<Comparacao> {
   const sa = a.snapshot as Snapshot;
   const sb = b.snapshot as Snapshot;
-  const [precoA, precoB] = await Promise.all([
-    regrasDaVersao(a.regrasVersaoId).then((r) => precoPorItemDaVersao(sa, a.preco, r)),
-    regrasDaVersao(b.regrasVersaoId).then((r) => precoPorItemDaVersao(sb, b.preco, r)),
-  ]);
+  const [regrasA, regrasB] = await Promise.all([regrasDaVersao(a.regrasVersaoId), regrasDaVersao(b.regrasVersaoId)]);
+  const precoA = precoPorItemDaVersao(sa, a.preco, regrasA);
+  // Cobrada à parte sobre `a` (revisão 11/12/2026): os itens de `a` mantêm o preço; só os novos levam a diferença.
+  const precoB = b.cobrancaAParte !== null && b.numero > a.numero ? precoPorItemAParte(precoA, sb, b.preco, regrasB) : precoPorItemDaVersao(sb, b.preco, regrasB);
   const deA = new Map(sa.itens.map((i) => [i.id, i]));
   const deB = new Map(sb.itens.map((i) => [i.id, i]));
   const datas = (i: Snapshot["itens"][number] | undefined): string | null => (i?.checkin && i.checkout ? `${i.checkin}/${i.checkout}` : null);
@@ -402,11 +402,13 @@ async function pendenciasDoLote(
   const provisorio = (numero: number, vencimento: string, n: number) =>
     out.push({ tipo: "vencimento_provisorio", numero, vencimento, ...de(n, `Parcela ${numero}: vencimento provisório`) });
   const numeros = new Set<number>();
-  for (const p of (daLinha?.parcelasDepois ?? []).filter((x) => x.id === null)) {
+  // A cobrança à parte (revisão 11/12/2026) cria a parcela com o vencimento escolhido: não é provisório.
+  const linhaAParte = linha.cobrancaAParte !== null;
+  for (const p of linhaAParte ? [] : (daLinha?.parcelasDepois ?? []).filter((x) => x.id === null)) {
     numeros.add(p.numero);
     provisorio(p.numero, p.vencimento, linha.numero);
   }
-  const anterioresProvisorias = recentes.filter((x) => x.ver.id !== linha.id).flatMap((x) => x.ap.parcelasDepois.filter((p) => p.id === null).map((p) => ({ numero: p.numero, n: x.ver.numero })));
+  const anterioresProvisorias = recentes.filter((x) => x.ver.id !== linha.id && x.ver.cobrancaAParte === null).flatMap((x) => x.ap.parcelasDepois.filter((p) => p.id === null).map((p) => ({ numero: p.numero, n: x.ver.numero })));
   if (anterioresProvisorias.length > 0) {
     const abertas = new Map(
       (
@@ -639,17 +641,20 @@ export async function previaDaNegociacao(viagemId: string, versaoId?: string): P
       if (!travada) throw new DesfazerPrevia(null);
       const vigente = await versaoVigenteNa(tx, travada);
       if (!vigente) throw new DesfazerPrevia(null);
+      // A forma da venda (pode diferir da versão: Pix e cartão direto trocam no aceite). Só inclusão: a prévia mostra
+      // a cobrança à parte (Pix em 7 dias), que é o padrão do envio.
+      const [venda] = await tx.select({ forma: vendas.forma }).from(vendas).where(eq(vendas.id, n.vendaId));
       const m = await montarVersaoNa(
         tx,
         travada,
-        { forma: vigente.forma as FormaPagamento, valorNegociado: null, tipo: "negociacao_cliente", precoEstrategico: null },
+        { forma: (venda?.forma ?? vigente.forma) as FormaPagamento, valorNegociado: null, tipo: "negociacao_cliente", precoEstrategico: null, aParte: "se_couber" },
         { vigente, negociacao: n, usuarioId: usuario.id },
       );
       if ("ok" in m) throw new DesfazerPrevia({ plano: null, recusas: [m.erro] });
       const r = await previaDaAplicacaoNa(
         tx,
         v.id,
-        { id: n.id, numero: 0, snapshot: m.snapshot, preco: m.preco, forma: m.forma, resultado: m.resultado, regrasVersaoId: m.regrasVersaoId, dias: m.dias, vendaId: n.vendaId, aplicadaEm: null },
+        { id: n.id, numero: 0, snapshot: m.snapshot, preco: m.preco, forma: m.forma, resultado: m.resultado, regrasVersaoId: m.regrasVersaoId, dias: m.dias, vendaId: n.vendaId, aplicadaEm: null, cobrancaAParte: m.cobrancaAParte },
         n.passageiros,
       );
       throw new DesfazerPrevia(r === null ? null : previaEmTexto(r));

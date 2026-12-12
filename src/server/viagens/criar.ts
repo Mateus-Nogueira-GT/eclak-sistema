@@ -2,7 +2,7 @@ import "server-only";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { formatarCodigoCliente, hojeEmCuiaba, nomeDoGrupo } from "@/domain/clientes";
-import type { Filial } from "@/domain/perfis";
+import { FILIAL_UNICA, type Filial } from "@/domain/perfis";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { MSG_PASSAGEIRO_ALHEIO, type viagemClienteNovoSchema } from "@/domain/viagens-entrada";
 import { registrarAuditoria } from "@/server/auditoria";
@@ -68,7 +68,7 @@ export async function criarViagemNa(
   const agora = new Date();
   const [v] = await tx
     .insert(viagens)
-    .values({ ...campos, clienteId: cli.id, seq, filial: cli.filial, consultorId: usuarioId, criadoEm: agora, atualizadoEm: agora })
+    .values({ ...campos, clienteId: cli.id, seq, filial: FILIAL_UNICA, consultorId: usuarioId, criadoEm: agora, atualizadoEm: agora })
     .returning();
   await tx.insert(viagemPassageiros).values(passageiros.map((pessoaId) => ({ viagemId: v.id, pessoaId })));
   await registrarAuditoria(tx, {
@@ -116,7 +116,7 @@ export async function clientesComTelefone(tx: Transacao, telefone: string): Prom
 export async function criarViagemComClienteNovoNa(
   tx: Transacao,
   usuario: { id: string; filial: Filial },
-  dados: ViagemClienteNovoValidada,
+  dados: Omit<ViagemClienteNovoValidada, "cliente"> & { cliente: Omit<ViagemClienteNovoValidada["cliente"], "filial"> & { filial?: Filial } },
 ): Promise<
   | { viagemId: string; codigo: string; clienteId: string; codigoCliente: string }
   | { ok: false; erro: "Já existe cliente com este telefone"; telefoneEmUso: TelefoneEmUso[] }
@@ -135,7 +135,7 @@ export async function criarViagemComClienteNovoNa(
     .values({
       tipo: "individual",
       grupo: nomeDoGrupo("individual", cliente.nome),
-      filial: cliente.filial ?? usuario.filial,
+      filial: FILIAL_UNICA,
       telefone: cliente.telefone.replace(/\D/g, ""),
       clienteDesde: hojeEmCuiaba(),
       preCadastro: true,

@@ -119,8 +119,9 @@ describe("entradaSchema", () => {
     const outra = entradaSchema.safeParse({ ...entrada, cartaoId: U2 });
     expect(outra.success && outra.data.cartaoId).toBeNull();
   });
-  it("recusa filial e forma inválidas", () => {
-    expect(entradaSchema.safeParse({ ...entrada, filial: "SP" }).success).toBe(false);
+  it("filial única: qualquer filial vira MT (revisão 11/12/2026); forma inválida recusa", () => {
+    expect(entradaSchema.parse({ ...entrada, filial: "RS" }).filial).toBe("MT");
+    expect(entradaSchema.parse({ ...entrada, filial: undefined }).filial).toBe("MT");
     expect(entradaSchema.safeParse({ ...entrada, forma: "Cheque" }).success).toBe(false);
   });
 });

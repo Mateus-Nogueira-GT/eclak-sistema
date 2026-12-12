@@ -166,6 +166,8 @@ export const versoesPrecificacao = pgTable(
     aplicadaEm: timestamp("aplicada_em", { withTimezone: true }),
     /** Resumo do que a aplicação à venda fez (§6.5.6). */
     aplicacao: jsonb("aplicacao"),
+    /** Negociação que só inclui itens, cobrada à parte (`CobrancaAParte`, revisão 11/12/2026); nula nas outras. */
+    cobrancaAParte: jsonb("cobranca_a_parte"),
   },
   (t) => [
     unique("versoes_viagem_numero_unico").on(t.viagemId, t.numero),

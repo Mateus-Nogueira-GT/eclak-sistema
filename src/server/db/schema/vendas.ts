@@ -97,6 +97,8 @@ export const parcelasReceber = pgTable(
     observacao: text("observacao"),
     /** Conta da baixa (nula só nas baixas anteriores à fatia 4a). */
     contaBancariaId: uuid("conta_bancaria_id").references((): AnyPgColumn => contasBancarias.id, { onDelete: "restrict" }),
+    /** Criada por uma cobrança à parte (revisão 11/12/2026): fica fixa nas negociações seguintes. */
+    aParte: boolean("a_parte").notNull().default(false),
   },
   (t) => [
     check("parcelas_receber_valores", sql`${t.valor} >= 0 AND ${t.taxaPrevista} >= 0 AND (${t.valorRecebido} IS NULL OR ${t.valorRecebido} >= 0) AND (${t.taxaEfetiva} IS NULL OR ${t.taxaEfetiva} >= 0) AND (${t.valorRepassado} IS NULL OR ${t.valorRepassado} >= 0)`),

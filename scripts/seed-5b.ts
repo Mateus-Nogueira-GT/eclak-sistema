@@ -130,7 +130,8 @@ export async function semear5b(sql: Sql): Promise<{ produtos: number; entradas: 
   // Entradas (como `registrarEntrada`): uma por produto e filial, com a conta a pagar pelo núcleo.
   let entradas = 0;
   for (const [nome, uso, fornecedor, unitario, mt, rs] of PRODUTOS) {
-    for (const filial of ["MT", "RS"] as const) {
+    // Filial única (revisão 11/12/2026): as quantidades de MT e RS do protótipo entram juntas em MT.
+    for (const filial of ["MT"] as const) {
       const pid = produtoId(nome);
       const [movido] = await sql`select 1 from estoque_movimentos where produto_id = ${pid} and filial = ${filial} limit 1`;
       if (movido) continue;
@@ -139,7 +140,7 @@ export async function semear5b(sql: Sql): Promise<{ produtos: number; entradas: 
       const v = entradaSchema.parse({
         produtoId: pid,
         filial,
-        quantidade: (filial === "MT" ? mt : rs) + daCaixa,
+        quantidade: mt + rs + daCaixa,
         valorUnitario: unitario,
         fornecedorId: "",
         fornecedorTexto: fornecedor,

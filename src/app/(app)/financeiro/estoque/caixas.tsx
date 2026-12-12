@@ -43,12 +43,11 @@ export function Caixas({ caixas }: { caixas: CaixaProxima[] }) {
       ) : (
         <Grade
           className="mt-4"
-          head={["Viagem", "Cliente", "Embarque", "Filial", "Caixa"]}
+          head={["Viagem", "Cliente", "Embarque", "Caixa"]}
           rows={caixas.map((c) => [
             <Link key="v" href={`/viagens/${c.viagemId}`} className="num whitespace-nowrap font-semibold text-verde hover:underline">{c.codigo}</Link>,
             c.cliente,
             <span key="e" className="num whitespace-nowrap">{dataBr(c.embarque)}</span>,
-            c.filial,
             <Badge key="s" tom={SITUACAO[c.situacao].tom}>{SITUACAO[c.situacao].rotulo}</Badge>,
           ])}
         />

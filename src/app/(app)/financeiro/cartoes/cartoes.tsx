@@ -7,7 +7,7 @@ import { Grade } from "@/components/kit";
 import { Badge, Botao, Campo, Card, CardHeader, inputCls } from "@/components/ui";
 import type { Moeda } from "@/domain/cambio";
 import { formatarReais } from "@/domain/dinheiro";
-import { CENTROS, type Centro, type StatusLancamento } from "@/domain/financeiro";
+import type { Centro, StatusLancamento } from "@/domain/financeiro";
 import { criarCartao, desativarCartao, editarCartao } from "@/server/actions/cartoes";
 import { desfazerBaixaLinha } from "@/server/actions/financeiro";
 import { DialogoBaixaFatura } from "../lancamentos/baixa";
@@ -163,14 +163,6 @@ export function Cartoes({
           {texto("final", "Final (4 dígitos)", { inputMode: "numeric", maxLength: 4, placeholder: "1234" })}
           {texto("diaFechamento", "Dia de fechamento", { inputMode: "numeric", maxLength: 2, placeholder: "1 a 28" })}
           {texto("diaVencimento", "Dia de vencimento", { inputMode: "numeric", maxLength: 2, placeholder: "1 a 28" })}
-          <Campo label="Centro de custo">
-            <select className={`${inputCls} ${marca("centro")}`} value={v.centro} onChange={(e) => mudar("centro", e.target.value)}>
-              {CENTROS.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-            {erro("centro")}
-          </Campo>
           <Campo label="Conta de débito da fatura" className="sm:col-span-2 lg:col-span-3">
             <select className={`${inputCls} ${marca("contaBancariaId")}`} value={v.contaBancariaId} onChange={(e) => mudar("contaBancariaId", e.target.value)}>
               <option value="">{contas.length === 0 && !contaDesativada ? "Cadastre uma conta bancária antes" : "Escolha a conta"}</option>
@@ -201,14 +193,13 @@ export function Cartoes({
         ) : (
           <Grade
             className="mt-3"
-            head={["Nome", "Final", "Fecha dia", "Vence dia", "Conta de débito", "Centro", "Situação", ""]}
+            head={["Nome", "Final", "Fecha dia", "Vence dia", "Conta de débito", "Situação", ""]}
             rows={cartoes.map((k) => [
               <b key="n" className="font-semibold">{k.nome}</b>,
               <span key="f" className="num">{k.final}</span>,
               <span key="df" className="num">{k.diaFechamento}</span>,
               <span key="dv" className="num">{k.diaVencimento}</span>,
               k.contaBancaria,
-              k.centro,
               k.ativo ? <Badge key="s" tom="verde">Ativo</Badge> : <Badge key="s">Desativado</Badge>,
               <span key="a" className="flex justify-end gap-4">
                 {k.ativo && (

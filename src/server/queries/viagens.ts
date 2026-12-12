@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } 
 import { alias } from "drizzle-orm/pg-core";
 import {
   custosDoSnapshot,
+  itensDoSnapshot,
   MSG_PROPOSTA_INDISPONIVEL,
   RATEIOS,
   rotuloForma,
@@ -24,16 +25,16 @@ import {
   type Rateio,
   type TipoItem,
 } from "@/domain/precificacao";
-import type { TipoVersao } from "@/domain/negociacao";
+import { soInclusaoDeItens, type TipoVersao } from "@/domain/negociacao";
+import { lerItens } from "@/server/viagens/itens";
 import { veCamadaEstrategica } from "@/domain/perfis";
 import type { Regras } from "@/domain/regras";
-import { hojeEmCuiaba, type FaltasParaFaturar } from "@/domain/clientes";
+import { hojeEmCuiaba } from "@/domain/clientes";
 import { ROTULO_STATUS_VIAGEM, statusDaViagem, statusOperacionalDaViagem, type StatusViagemOperacional, type StatusViagem } from "@/domain/venda";
 import { dataReal } from "@/domain/clientes-entrada";
 import { diasDaViagem, formatarCodigoViagem, noites, type StatusOrcamento, type StatusVersao } from "@/domain/viagens";
 import { ehUuid } from "@/server/acesso";
 import { exigirPerfil } from "@/server/auth";
-import { faltasDasViagens } from "@/server/clientes/faltas";
 import { db } from "@/server/db/client";
 import {
   clientes,
@@ -178,6 +179,11 @@ export type FichaPrecificacao = {
    * e operacional). `null` sem versão vigente.
    */
   formaVigente: string | null;
+  /**
+   * Negociação aberta que, até agora, só inclui itens na venda (revisão 11/12/2026): o envio sugere "Cobrar a
+   * diferença à parte". Só sugestão; o servidor confere de novo no envio (com a herança do ajuste do Diretor).
+   */
+  soInclusao: boolean;
 };
 
 export type VersaoFicha = {
@@ -349,23 +355,21 @@ export async function consultoresDasViagens(): Promise<{ id: string; nome: strin
 }
 
 /**
- * Para a viagem (cinco perfis): o cliente, se é pré-cadastro e, só em viagem vendida não conciliada, as faltas
- * para faturar. null se a viagem não existe (ou foi excluída). Exige login.
+ * Para a viagem (cinco perfis): o cliente e se é pré-cadastro. null se a viagem não existe (ou foi excluída). Exige login.
  */
 export async function cadastroDaViagem(
   viagemId: string,
-): Promise<{ clienteId: string; preCadastro: boolean; clienteExcluido: boolean; faltas: FaltasParaFaturar | null } | null> {
+): Promise<{ clienteId: string; preCadastro: boolean; clienteExcluido: boolean } | null> {
   await exigirPerfil();
   if (!ehUuid(viagemId)) return null;
   const [v] = await db
-    .select({ clienteId: viagens.clienteId, status: viagens.status, conciliadaEm: viagens.conciliadaEm, preCadastro: clientes.preCadastro, clienteExcluidoEm: clientes.excluidoEm })
+    .select({ clienteId: viagens.clienteId, preCadastro: clientes.preCadastro, clienteExcluidoEm: clientes.excluidoEm })
     .from(viagens)
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
     .where(and(eq(viagens.id, viagemId), isNull(viagens.excluidoEm)))
     .limit(1);
   if (!v) return null;
-  const faltas = v.status === "vendida" && !v.conciliadaEm ? ((await faltasDasViagens(db, [viagemId])).get(viagemId) ?? null) : null;
-  return { clienteId: v.clienteId, preCadastro: v.preCadastro, clienteExcluido: v.clienteExcluidoEm !== null, faltas };
+  return { clienteId: v.clienteId, preCadastro: v.preCadastro, clienteExcluido: v.clienteExcluidoEm !== null };
 }
 
 /**
@@ -604,6 +608,7 @@ export async function obterPrecificacao(viagemId: string): Promise<FichaPrecific
     motivoSugerido: null,
     negociacao: null,
     formaVigente: null,
+    soInclusao: false,
   };
   const [neg] = await db
     .select({ n: negociacoes, abertaPor: usuarios.nome })
@@ -619,16 +624,26 @@ export async function obterPrecificacao(viagemId: string): Promise<FichaPrecific
       abertaEm: neg.n.abertaEm.toISOString(),
       passageiros: neg.n.passageiros,
     };
+    if (neg.n.situacao === "aberta") {
+      const [vendida] = await db
+        .select({ snapshot: versoesPrecificacao.snapshot })
+        .from(vendas)
+        .innerJoin(versoesPrecificacao, eq(versoesPrecificacao.id, vendas.versaoId))
+        .where(eq(vendas.viagemId, v.id))
+        .limit(1);
+      const vivos = itensDoSnapshot(await lerItens(db, v.id));
+      if (vendida && !("erro" in vivos)) {
+        const antes = vendida.snapshot as Snapshot;
+        const passageiros = neg.n.passageiros ? neg.n.passageiros.map((id) => ({ id, nome: "" })) : antes.passageiros;
+        resposta.soInclusao = soInclusaoDeItens(antes, { ...antes, passageiros, itens: vivos });
+      }
+    }
   }
-  // Versão vigente (spec §6.2): a da venda depois da venda; antes, a aprovada. Só a forma sai daqui.
+  // Forma vigente (spec §6.2): a da venda depois da venda (pode diferir da versão: Pix e cartão direto trocam no
+  // aceite, revisão 11/12/2026); antes, a da aprovada.
   const [vigente] =
     v.status === "vendida"
-      ? await db
-          .select({ forma: versoesPrecificacao.forma })
-          .from(vendas)
-          .innerJoin(versoesPrecificacao, eq(versoesPrecificacao.id, vendas.versaoId))
-          .where(eq(vendas.viagemId, v.id))
-          .limit(1)
+      ? await db.select({ forma: vendas.forma }).from(vendas).where(eq(vendas.viagemId, v.id)).limit(1)
       : v.versaoAprovadaId
         ? await db.select({ forma: versoesPrecificacao.forma }).from(versoesPrecificacao).where(eq(versoesPrecificacao.id, v.versaoAprovadaId))
         : [];
@@ -1046,6 +1061,14 @@ export async function obterProposta(viagemId: string): Promise<{ ok: true; propo
   const [ver] = await db.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, l.v.versaoAprovadaId));
   const s = ver.snapshot as Snapshot;
   const valores = await valoresAoClienteDaVersao(ver, () => regrasDaVersao(ver.regrasVersaoId));
+  // Vendida: a proposta só fica desatualizada com uma negociação em andamento (aberta ou enviada ao Diretor).
+  const emNegociacao =
+    l.v.status === "vendida" &&
+    (await db
+      .select({ id: negociacoes.id })
+      .from(negociacoes)
+      .where(and(eq(negociacoes.viagemId, viagemId), inArray(negociacoes.situacao, ["aberta", "enviada"])))
+      .limit(1)).length > 0;
   return {
     ok: true,
     proposta: {
@@ -1071,7 +1094,7 @@ export async function obterProposta(viagemId: string): Promise<{ ok: true; propo
       forma: valores.forma,
       validade: VALIDADE_PROPOSTA,
       aprovadaEm: ver.decididoEm,
-      desatualizada: l.v.status !== "aprovado",
+      desatualizada: l.v.status === "vendida" ? emNegociacao : l.v.status !== "aprovado",
     },
   };
 }

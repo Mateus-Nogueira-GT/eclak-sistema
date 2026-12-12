@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound, unstable_rethrow } from "next/navigation";
 import { ShieldAlert } from "lucide-react";
 import { alertasDoCliente, hojeEmCuiaba } from "@/domain/clientes";
@@ -92,7 +93,7 @@ async function avisosDeEmbarque(ficha: Ficha) {
   ).filter((a) => a.tipo !== "aniversario");
 }
 
-function BlocoEmbarque({ avisos }: { avisos: { texto: string }[] }) {
+function BlocoEmbarque({ avisos, ficha }: { avisos: { texto: string }[]; ficha?: string | null }) {
   if (avisos.length === 0) return null;
   return (
     <div className="mb-5 rounded-[6px] border border-ouro bg-ouro/15 px-5 py-4">
@@ -100,6 +101,7 @@ function BlocoEmbarque({ avisos }: { avisos: { texto: string }[] }) {
       <ul className="mt-1.5 space-y-0.5 pl-6 text-[14px] text-texto">
         {avisos.map((a, i) => <li key={i} className="list-disc">{a.texto}</li>)}
       </ul>
+      {ficha && <Link href={ficha} className="mt-2 inline-block pl-6 text-[13.5px] font-semibold text-verde hover:underline">Abrir a ficha do cliente</Link>}
     </div>
   );
 }
@@ -140,10 +142,11 @@ export default async function Pagina({ params, searchParams }: { params: Promise
       // Prévia "Efeito na venda": só para a camada estratégica (a query exige o perfil).
       negociacao && estrategico ? previaProtegida(id) : null,
     ]);
-    const cab = <>{selos}<BlocoEmbarque avisos={avisos} />{cabecalho && <Trilha viagem={cabecalho} ativa="viagem" />}</>;
+    const fichaDoCliente = cadastro && !cadastro.clienteExcluido ? `/clientes/${cadastro.clienteId}` : null;
+    const cab = <>{selos}<BlocoEmbarque avisos={avisos} ficha={fichaDoCliente} />{cabecalho && <Trilha viagem={cabecalho} ativa="viagem" />}</>;
     async function blocoCaixa(filial: Centro, somenteLeitura: boolean) {
       const produtos = somenteLeitura ? [] : await produtosParaCaixa(caixa?.filial ?? filial);
-      return <CaixaExperiencia viagemId={id} filial={filial} caixa={caixa} produtos={produtos} somenteLeitura={somenteLeitura} />;
+      return <CaixaExperiencia viagemId={id} caixa={caixa} produtos={produtos} somenteLeitura={somenteLeitura} />;
     }
     const f = ficha;
     function blocoNegociacao(somenteLeitura: boolean) {
@@ -227,7 +230,7 @@ export default async function Pagina({ params, searchParams }: { params: Promise
   return (
     <div className="mx-auto max-w-[1240px]">
       {selos}
-      <BlocoEmbarque avisos={avisos} />
+      <BlocoEmbarque avisos={avisos} ficha={cadastro && !cadastro.clienteExcluido ? `/clientes/${cadastro.clienteId}` : null} />
       <Painel
         ficha={ficha}
         pessoas={pessoas}

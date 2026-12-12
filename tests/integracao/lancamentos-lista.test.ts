@@ -76,7 +76,7 @@ const chave = (l: { origem: string; id: string }) => `${l.origem}:${l.id}`;
 describe("lista única de lançamentos", () => {
   beforeEach(limparBanco);
 
-  it("viagem vendida + 2 manuais: cada fonte uma vez, sem id repetido; parcelas em Vendas de viagem e centro RS", async () => {
+  it("viagem vendida + 2 manuais: cada fonte uma vez, sem id repetido; parcelas em Vendas de viagem e centro MT (filial única)", async () => {
     const x = await vendida();
     const aluguel = await categoria("Aluguel");
     await manual(x.fin.id, { vencimento: "2027-01-31", valor: "1.000,00", categoria: aluguel });
@@ -98,7 +98,7 @@ describe("lista única de lançamentos", () => {
     expect(new Set(r.linhas.map(chave)).size).toBe(r.linhas.length);
     for (const p of por("parcela")) {
       expect(p.categoria).toEqual({ grupo: "Vendas", nome: "Vendas de viagem" });
-      expect(p.centro).toBe("RS");
+      expect(p.centro).toBe("MT");
       expect(p.viagemId).toBe(x.viagemId);
       expect(p.situacao).toBe("a_vencer");
     }
@@ -153,7 +153,7 @@ describe("lista única de lançamentos", () => {
     expect(parcela.valorPrevisto).toBe(x.parcelas[0].valor - doHotel.reduce((t, l) => t + l.valorPrevisto, 0n));
   });
 
-  it("totais por lado: vencidos, vence hoje, a vencer e baixados; filtros de centro e categoria; cancelado fora", async () => {
+  it("totais por lado: vencidos, vence hoje, a vencer e baixados; filtro de categoria; centro sem efeito (filial única); cancelado fora", async () => {
     const fin = (await criarUsuarioTeste("fin_operacional")).id;
     const cb = await contaBancaria(fin);
     const hoje = hojeEmCuiaba();
@@ -190,8 +190,8 @@ describe("lista única de lançamentos", () => {
     expect(canceladas.totais).toEqual(r.totais);
 
     // Centro e categoria mudam os totais.
-    expect((await listar(fin, { centro: "MT" })).totais.receber.aVencer).toBe(0n);
-    expect((await listar(fin, { centro: "RS" })).totais.pagar).toEqual({ vencidos: 0n, venceHoje: 0n, aVencer: 0n, baixados: 0n });
+    // Filial única: o manual pedido em RS foi gravado em MT e o filtro de centro não muda nada.
+    expect((await listar(fin, { centro: "RS" })).totais).toEqual((await listar(fin, {})).totais);
     expect((await listar(fin, { categoriaId: telefone })).totais.pagar).toEqual({ vencidos: 0n, venceHoje: 0n, aVencer: 5000n, baixados: 0n });
     expect((await listar(fin, { grupo: "Administrativo" })).totais.pagar.aVencer).toBe(45000n);
     expect((await listar(fin, { busca: "celular" })).linhas).toHaveLength(1);

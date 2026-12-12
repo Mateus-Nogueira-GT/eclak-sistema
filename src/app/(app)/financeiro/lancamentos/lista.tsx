@@ -326,11 +326,6 @@ export function ListaLancamentos(p: Props) {
                   </optgroup>
                 ))}
             </Select>
-            <Select value={f.centro ?? ""} onChange={(c) => ir({ centro: c || undefined })}>
-              <option value="">MT e RS</option>
-              <option value="MT">Só MT</option>
-              <option value="RS">Só RS</option>
-            </Select>
             <Select value={f.contaBancariaId ?? ""} onChange={(c) => ir({ contaBancariaId: c || undefined })}>
               <option value="">Todas as contas bancárias</option>
               {p.contas.map((c) => (
@@ -436,7 +431,6 @@ export function ListaLancamentos(p: Props) {
                     </td>
                     <td className="whitespace-nowrap px-3 py-3">
                       {nomeCategoria.get(l.categoriaId) ?? l.categoria.nome}
-                      <span className="block text-[12px] text-cinza">{l.centro}</span>
                     </td>
                     <td className="whitespace-nowrap px-3 py-3">{rotuloForma(l.origem, l.forma)}</td>
                     <td className="num whitespace-nowrap px-3 py-3 text-right font-semibold">

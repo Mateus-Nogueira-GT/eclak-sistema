@@ -30,7 +30,6 @@ import {
   viagens,
   type DadosFatura,
 } from "@/server/db/schema";
-import { salvarCliente, type ClienteEntrada } from "@/server/actions/clientes";
 import { cancelarFatura, corrigirDadosDaFatura, definirProximoNumeroFatura, emitirFatura, reemitirFatura } from "@/server/actions/faturas";
 import { baixarParcela, cancelarParcela, desfazerBaixaParcela } from "@/server/actions/financeiro-viagem";
 import { completarVenda } from "@/server/actions/vendas";
@@ -47,7 +46,7 @@ import { obterCliente } from "@/server/queries/clientes";
 import { contarFaturasDesatualizadas, listarFaturas, obterFatura, proximoNumeroFatura, vendasParaFaturar } from "@/server/queries/faturas";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { negociada } from "../helpers/negociacao";
-import { contaBancaria, cpfDeTeste, souza, vendida, type Fixture } from "../helpers/venda";
+import { contaBancaria, vendida, type Fixture } from "../helpers/venda";
 
 const SEM_PERMISSAO = { ok: false, erro: "Sem permissão" };
 const MSG_A_COMPLETAR = "Venda a completar: confira vencimentos e dados da fatura antes de emitir";
@@ -201,20 +200,6 @@ describe("bloqueio da fatura (etapa 2 dos ajustes, §6.8)", () => {
   }, 60_000);
 });
 
-// Etapa 3 dos ajustes (§7 e §14): CPF do titular e passaporte de quem viaja.
-const MSG_PASSAPORTE = "Falta o passaporte de 1 passageiro";
-
-type PessoaLinha = typeof pessoas.$inferSelect;
-const naEntrada = (q: PessoaLinha, mudar: Partial<ClienteEntrada["titular"]> = {}): ClienteEntrada["titular"] => ({
-  id: q.id,
-  nome: q.nome,
-  parentesco: q.parentesco ?? undefined,
-  cpf: q.cpf ?? undefined,
-  passaporte: q.passaporte ?? undefined,
-  validadePassaporte: q.validadePassaporte ?? undefined,
-  ...mudar,
-});
-
 /** Cliente da viagem, as pessoas ativas na ordem e o `atualizadoEm` da ficha (para o `salvarCliente`). */
 async function clienteDa(x: Fixture) {
   const [v] = await db.select({ clienteId: viagens.clienteId }).from(viagens).where(eq(viagens.id, x.viagemId));
@@ -223,159 +208,25 @@ async function clienteDa(x: Fixture) {
   return { clienteId: v.clienteId, ps, atualizadoEm: ficha!.atualizadoEm };
 }
 
-/** `salvarCliente` com as mesmas pessoas e o passaporte da Júlia (a segunda) apagado. */
-async function apagarPassaporteDaJulia(x: Fixture) {
-  const { clienteId, ps, atualizadoEm } = await clienteDa(x);
-  const dados: ClienteEntrada = { ...souza, titular: naEntrada(ps[0]), acompanhantes: [naEntrada(ps[1], { passaporte: undefined, validadePassaporte: undefined })] };
-  return () => salvarCliente(dados, clienteId, atualizadoEm);
-}
-
-const passaporteDaJulia = async () => (await db.select({ p: pessoas.passaporte }).from(pessoas).where(eq(pessoas.nome, "Júlia Souza")))[0].p;
-const ultimaAuditoria = async (tabela: string) =>
-  (await db.select({ id: auditoria.id }).from(auditoria).where(eq(auditoria.tabela, tabela)).orderBy(asc(auditoria.id))).at(-1)?.id ?? null;
-/** Espera até alguma conexão estar parada no `pg_sleep` do trigger (a primeira transação já tem as travas). */
-async function quandoDormir(): Promise<void> {
-  const prazo = Date.now() + 45_000;
-  while (Date.now() < prazo) {
-    const r = await db.execute<{ n: number }>(
-      sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event = 'PgSleep'`,
-    );
-    if (r[0].n > 0) return;
-    await new Promise((ok) => setTimeout(ok, 25));
-  }
-  throw new Error("Nenhuma transação chegou ao pg_sleep");
-}
-
-/**
- * Atraso de 1,5 s num `insert` da tabela (trigger de teste), para forçar a ordem da corrida: a transação que insere
- * segura as travas que já tem, e a outra só começa quando ela está parada no `pg_sleep` (`quandoDormir`).
- */
-async function comAtrasoNoInsert<T>(tabela: "auditoria" | "faturas_versoes", quando: string, fn: () => Promise<T>): Promise<T> {
-  await db.execute(sql.raw(`create or replace function public.teste_atraso() returns trigger language plpgsql as $$ begin perform pg_sleep(1.5); return new; end $$`));
-  await db.execute(sql.raw(`create trigger teste_atraso before insert on public.${tabela} for each row when (${quando}) execute function public.teste_atraso()`));
-  try {
-    return await fn();
-  } finally {
-    await db.execute(sql.raw(`drop trigger if exists teste_atraso on public.${tabela}`));
-    await db.execute(sql.raw(`drop function if exists public.teste_atraso()`));
-  }
-}
-
-describe("dados para faturar (etapa 3 dos ajustes, §7)", () => {
-  it("passageiro sem passaporte: a fila mostra o motivo, emitir recusa (action e núcleo) sem mexer no contador; com o passaporte, emite", async () => {
+describe("documentos de quem viaja não travam a fatura (revisão 11/12/2026)", () => {
+  it("titular sem CPF e passageiro sem passaporte: a fila não bloqueia e a fatura sai (action e núcleo)", async () => {
     const x = await vendida();
-    const { clienteId } = await clienteDa(x);
-    await db.update(pessoas).set({ passaporte: null }).where(eq(pessoas.nome, "Júlia Souza"));
-    const bloqueio = [{ motivo: "dados_para_faturar", detalhe: MSG_PASSAPORTE }];
-    expect(await comSessao(x.fin.id, () => vendasParaFaturar())).toMatchObject([{ vendaId: x.vendaId, clienteId, bloqueios: bloqueio }]);
-    expect(await motivosDasVendas(db, [x.vendaId])).toEqual(new Map([[x.vendaId, bloqueio]]));
-
-    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: false, erro: MSG_PASSAPORTE });
-    // Por POST direto (o núcleo, sem a tela): também recusa.
-    expect(await db.transaction((tx) => emitirFaturaNa(tx, x.fin.id, x.vendaId))).toEqual({ ok: false, erro: MSG_PASSAPORTE });
-    expect(await contador()).toBe(1405);
-    expect(await db.select().from(faturas)).toEqual([]);
-
-    await db.update(pessoas).set({ passaporte: "FT000002" }).where(eq(pessoas.nome, "Júlia Souza"));
-    expect(await comSessao(x.fin.id, () => vendasParaFaturar())).toMatchObject([{ vendaId: x.vendaId, bloqueios: [] }]);
-    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: true, numero: 1405 });
-    expect(await contador()).toBe(1406);
-  }, 60_000);
-
-  it("titular sem CPF: recusa com a frase das faltas; com o CPF, emite", async () => {
-    const x = await vendida();
-    const marcos = await db.select().from(pessoas).where(eq(pessoas.nome, "Marcos Souza"));
     await db.update(pessoas).set({ cpf: null }).where(eq(pessoas.nome, "Marcos Souza"));
-    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: false, erro: "Falta o CPF do titular" });
-    await db.update(pessoas).set({ passaporte: null }).where(eq(pessoas.nome, "Júlia Souza"));
-    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: false, erro: "Falta o CPF do titular e o passaporte de 1 passageiro" });
-    // Venda a completar e dados faltando: a mensagem é a do primeiro motivo, a fila mostra os dois.
-    await db.update(vendas).set({ conferidaEm: null, conferidaPor: null, faturaNome: null, faturaDocumento: null }).where(eq(vendas.id, x.vendaId));
-    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: false, erro: MSG_A_COMPLETAR });
-    expect((await comSessao(x.fin.id, () => vendasParaFaturar()))[0].bloqueios).toEqual([
-      ...A_COMPLETAR,
-      { motivo: "dados_para_faturar", detalhe: "Falta o CPF do titular e o passaporte de 1 passageiro" },
-    ]);
-    expect(await contador()).toBe(1405);
-
-    await db.update(vendas).set({ conferidaEm: new Date(), conferidaPor: x.fin.id, faturaNome: "Marcos Souza", faturaDocumento: "52998224725" }).where(eq(vendas.id, x.vendaId));
-    await db.update(pessoas).set({ cpf: marcos[0].cpf }).where(eq(pessoas.nome, "Marcos Souza"));
-    await db.update(pessoas).set({ passaporte: "FT000002" }).where(eq(pessoas.nome, "Júlia Souza"));
+    await db.update(pessoas).set({ passaporte: null, validadePassaporte: null }).where(eq(pessoas.nome, "Júlia Souza"));
+    expect(await comSessao(x.fin.id, () => vendasParaFaturar())).toMatchObject([{ vendaId: x.vendaId, bloqueios: [] }]);
+    expect(await motivosDasVendas(db, [x.vendaId])).toEqual(new Map([[x.vendaId, []]]));
     expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: true, numero: 1405 });
-  }, 60_000);
-
-  it("passaporte apagado (salvarCliente) depois da emissão: a reemissão recusa sem gravar versão", async () => {
-    const x = await vendida();
-    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: true, numero: 1405 });
-    const [f] = await db.select().from(faturas).where(eq(faturas.vendaId, x.vendaId));
-    // Desatualizada: sem o bloqueio, a reemissão gravaria a versão 2.
-    expect(await comSessao(x.fin.id, () => cancelarParcela(x.parcelas[1].id, "Cliente pagou à parte"))).toEqual({ ok: true });
-    expect(await comSessao(x.u.id, await apagarPassaporteDaJulia(x))).toMatchObject({ ok: true });
-    expect(await passaporteDaJulia()).toBeNull();
-
-    expect(await comSessao(x.fin.id, () => reemitirFatura(f.id))).toEqual({ ok: false, erro: MSG_PASSAPORTE });
-    expect(await db.select().from(faturasVersoes).where(eq(faturasVersoes.faturaId, f.id))).toHaveLength(1);
     expect(await contador()).toBe(1406);
   }, 60_000);
 
-  describe("corrida com salvarCliente (pessoas for share na transação da fatura)", () => {
-    it("a emissão trava primeiro: emite, e o passaporte é apagado depois dela", async () => {
-      const x = await vendida();
-      const salvar = await apagarPassaporteDaJulia(x);
-      // A emissão segura as pessoas `for share` enquanto grava a versão; o salvar começa nesse intervalo e espera.
-      const [emissao, salvo] = await comAtrasoNoInsert("faturas_versoes", "true", () =>
-        comSessao(x.fin.id, () => Promise.all([emitirFatura(x.vendaId), quandoDormir().then(salvar)])),
-      );
-      expect(emissao).toEqual({ ok: true, numero: 1405 });
-      expect(salvo).toMatchObject({ ok: true });
-      expect(await passaporteDaJulia()).toBeNull();
-      // O salvar só gravou depois que a emissão terminou: a auditoria dele vem depois da da fatura.
-      expect(await ultimaAuditoria("clientes")).toBeGreaterThan((await ultimaAuditoria("faturas_versoes"))!);
-    }, 60_000);
-
-    it("o salvarCliente trava primeiro: a emissão espera e recusa pelo passaporte, sem consumir número", async () => {
-      const x = await vendida();
-      const salvar = await apagarPassaporteDaJulia(x);
-      // O salvar segura as pessoas `for update` (atraso na auditoria do cliente); a emissão começa nesse intervalo.
-      const [salvo, emissao] = await comAtrasoNoInsert("auditoria", "new.tabela = 'clientes'", () =>
-        comSessao(x.fin.id, () => Promise.all([salvar(), quandoDormir().then(() => emitirFatura(x.vendaId))])),
-      );
-      expect(salvo).toMatchObject({ ok: true });
-      expect(emissao).toEqual({ ok: false, erro: MSG_PASSAPORTE });
-      expect(await contador()).toBe(1405);
-      expect(await db.select().from(faturas)).toEqual([]);
-    }, 60_000);
-
-    it("troca de titular em paralelo não dá falso 'Falta o CPF do titular'", async () => {
-      const x = await vendida();
-      const { clienteId, ps, atualizadoEm } = await clienteDa(x);
-      // Júlia passa a titular (com CPF), Marcos vira acompanhante: os documentos continuam completos.
-      const dados: ClienteEntrada = { ...souza, titular: naEntrada(ps[1], { cpf: cpfDeTeste() }), acompanhantes: [naEntrada(ps[0])] };
-      const [salvo, emissao] = await comAtrasoNoInsert("auditoria", "new.tabela = 'clientes'", () =>
-        comSessao(x.fin.id, () => Promise.all([salvarCliente(dados, clienteId, atualizadoEm), quandoDormir().then(() => emitirFatura(x.vendaId))])),
-      );
-      expect(salvo).toMatchObject({ ok: true });
-      expect(emissao).toEqual({ ok: true, numero: 1405 });
-      const [titular] = await db.select().from(pessoas).where(and(eq(pessoas.clienteId, clienteId), eq(pessoas.titular, true)));
-      expect(titular.nome).toBe("Júlia Souza");
-    }, 60_000);
-
-    it("sem forçar a ordem: um dos dois resultados coerentes", async () => {
-      const x = await vendida();
-      const salvar = await apagarPassaporteDaJulia(x);
-      const [emissao, salvo] = await comSessao(x.fin.id, () => Promise.all([emitirFatura(x.vendaId), salvar()]));
-      expect(salvo).toMatchObject({ ok: true });
-      expect(await passaporteDaJulia()).toBeNull();
-      if (emissao.ok) {
-        expect(emissao).toEqual({ ok: true, numero: 1405 });
-        expect(await ultimaAuditoria("clientes")).toBeGreaterThan((await ultimaAuditoria("faturas_versoes"))!);
-      } else {
-        expect(emissao).toEqual({ ok: false, erro: MSG_PASSAPORTE });
-        expect(await contador()).toBe(1405);
-        expect(await db.select().from(faturas)).toEqual([]);
-      }
-    }, 60_000);
-  });
+  it("passaporte apagado depois da emissão não impede a reemissão", async () => {
+    const x = await vendida();
+    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: true, numero: 1405 });
+    const [f] = await db.select().from(faturas).where(eq(faturas.numero, 1405));
+    await db.update(pessoas).set({ passaporte: null }).where(eq(pessoas.nome, "Júlia Souza"));
+    await db.update(vendas).set({ faturaNome: "Outro Nome" }).where(eq(vendas.id, x.vendaId));
+    expect((await comSessao(x.fin.id, () => reemitirFatura(f.id))).ok).toBe(true);
+  }, 60_000);
 });
 
 // Etapa 4 dos ajustes (N15, §6.9): a V2 aplicada bloqueia a fatura até o financeiro conferir; a forma entra no retrato.
@@ -459,7 +310,7 @@ describe("negociação a conferir (etapa 4 dos ajustes, N15)", () => {
     expect(await comSessao(x.fin.id, () => contarFaturasDesatualizadas())).toBe(0);
   }, 60_000);
 
-  it("V2 com passageiro novo sem passaporte: depois da conferência, emitir e reemitir recusam pelos dados para faturar", async () => {
+  it("V2 com passageiro novo sem passaporte: depois da conferência, emite e reemite", async () => {
     const novo = async (x: Fixture) => {
       const [v] = await db.select().from(viagens).where(eq(viagens.id, x.viagemId));
       const ps = await db.select().from(pessoas).where(eq(pessoas.clienteId, v.clienteId));
@@ -472,18 +323,17 @@ describe("negociação a conferir (etapa 4 dos ajustes, N15)", () => {
     const va = await negociada(a, nada, { passageiros: await novo(a) });
     expect((await aplicar(a, va.versaoId)).ok).toBe(true);
     await conferir(va.versaoId);
-    expect(await comSessao(a.fin.id, () => emitirFatura(a.vendaId))).toEqual({ ok: false, erro: MSG_PASSAPORTE });
-    expect(await db.transaction((tx) => emitirFaturaNa(tx, a.fin.id, a.vendaId))).toEqual({ ok: false, erro: MSG_PASSAPORTE });
-    expect(await contador()).toBe(1405);
+    expect(await comSessao(a.fin.id, () => emitirFatura(a.vendaId))).toEqual({ ok: true, numero: 1405 });
 
     // Reemissão: a fatura emitida antes; a forma trocada deixa a fatura desatualizada.
     const b = await vendida();
-    const f = await emitida(b);
+    expect(await comSessao(b.fin.id, () => emitirFatura(b.vendaId))).toEqual({ ok: true, numero: 1406 });
+    const [f] = await db.select().from(faturas).where(eq(faturas.vendaId, b.vendaId));
     const vb = await negociada(b, nada, { forma: { tipo: "boleto", parcelas: 4 }, passageiros: await novo(b) });
     expect((await aplicar(b, vb.versaoId)).ok).toBe(true);
     await conferir(vb.versaoId);
-    expect(await comSessao(b.fin.id, () => reemitirFatura(f.id))).toEqual({ ok: false, erro: MSG_PASSAPORTE });
-    expect(await db.select().from(faturasVersoes).where(eq(faturasVersoes.faturaId, f.id))).toHaveLength(1);
+    expect((await comSessao(b.fin.id, () => reemitirFatura(f.id))).ok).toBe(true);
+    expect(await db.select().from(faturasVersoes).where(eq(faturasVersoes.faturaId, f.id))).toHaveLength(2);
   }, 60_000);
 });
 
@@ -747,15 +597,10 @@ describe("cancelarFatura", () => {
     expect(await ativas(v)).toBeLessThanOrEqual(1);
   }, 60_000);
 
-  it("guardas da etapa 2 e 3 continuam valendo para emitir e reemitir", async () => {
+  it("a guarda da etapa 2 continua valendo para emitir", async () => {
     const a = await vendida({ aCompletar: true });
     expect(await comSessao(a.fin.id, () => emitirFatura(a.vendaId))).toEqual({ ok: false, erro: MSG_A_COMPLETAR });
     expect(await contador()).toBe(1405);
-    const x = await vendida();
-    const { f } = await emitida(x);
-    await db.update(pessoas).set({ passaporte: null }).where(eq(pessoas.nome, "Júlia Souza"));
-    expect(await comSessao(x.fin.id, () => reemitirFatura(f.id))).toEqual({ ok: false, erro: MSG_PASSAPORTE });
-    expect(await contador()).toBe(1406);
   }, 60_000);
 });
 
@@ -822,9 +667,7 @@ describe("fila", () => {
   it("prontas primeiro, depois as bloqueadas pelo aceite; a venda da fatura cancelada volta com o número; emitida, sai", async () => {
     const pronta = await vendida();
     const aCompletar = await vendida({ aCompletar: true });
-    const semPassaporte = await vendida();
-    const { clienteId } = await clienteDa(semPassaporte);
-    await db.update(pessoas).set({ passaporte: null }).where(and(eq(pessoas.clienteId, clienteId), eq(pessoas.nome, "Júlia Souza")));
+    const semPassaporte = await vendida({ aCompletar: true });
     // A pronta tem o aceite mais novo; entre as bloqueadas, a a completar é a mais antiga.
     await db.update(vendas).set({ aceiteEm: "2026-11-25" }).where(eq(vendas.id, pronta.vendaId));
     await db.update(vendas).set({ aceiteEm: "2026-11-10" }).where(eq(vendas.id, aCompletar.vendaId));
@@ -835,7 +678,7 @@ describe("fila", () => {
     expect(antes.map((v) => v.vendaId)).toEqual([pronta.vendaId, aCompletar.vendaId, semPassaporte.vendaId]);
     expect(antes[0]).toMatchObject({ bloqueios: [], ultimaCancelada: null });
     expect(antes[1].bloqueios).toEqual(A_COMPLETAR);
-    expect(antes[2].bloqueios).toEqual([{ motivo: "dados_para_faturar", detalhe: "Falta o passaporte de 1 passageiro" }]);
+    expect(antes[2].bloqueios).toEqual(A_COMPLETAR);
 
     expect(await comSessao(pronta.fin.id, () => emitirFatura(pronta.vendaId))).toEqual({ ok: true, numero: 1405 });
     expect((await fila()).map((v) => v.vendaId)).toEqual([aCompletar.vendaId, semPassaporte.vendaId]);

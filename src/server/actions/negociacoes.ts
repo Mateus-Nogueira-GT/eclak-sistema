@@ -209,7 +209,8 @@ export async function conferirNegociacao(versaoId: string, dados: ConferenciaEnt
           if (p.data.parcelas.length !== abertas.length || abertas.some((x) => !datasPorId.has(x.id))) return PARCELAS_MUDARAM;
           // A ordem enviada não define o número da parcela.
           for (const parcela of abertas) ajustes.push({ parcela, vencimento: datasPorId.get(parcela.id)! });
-          if (!vencimentosEmOrdem(ajustes.map((a) => a.vencimento))) return { ok: false, erro: MSG_ORDEM_VENCIMENTOS, campos: { parcelas: MSG_ORDEM_VENCIMENTOS } };
+          // A parcela à parte (revisão 11/12/2026) tem vencimento próprio: fica fora da ordem das combinadas.
+          if (!vencimentosEmOrdem(ajustes.filter((a) => !a.parcela.aParte).map((a) => a.vencimento))) return { ok: false, erro: MSG_ORDEM_VENCIMENTOS, campos: { parcelas: MSG_ORDEM_VENCIMENTOS } };
         }
 
         for (const { parcela, vencimento } of ajustes) {

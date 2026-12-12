@@ -307,7 +307,7 @@ function Cotacoes({
   fechar: () => void;
 }) {
   const a = useAcao();
-  const th = "whitespace-nowrap px-2.5 py-1.5 text-[10.5px] font-bold uppercase tracking-[0.05em] text-cinza";
+  const th = "px-2.5 py-1.5 align-bottom leading-tight text-[10.5px] font-bold uppercase tracking-[0.05em] text-cinza";
   const td = "px-2.5 py-2 text-[13px] align-top";
   const varias = item.cotacoes.length > 1;
   return (

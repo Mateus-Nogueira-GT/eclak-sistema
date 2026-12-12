@@ -74,18 +74,18 @@ describe("avisos novos da central (spec §8.3)", () => {
       negociacao_a_conferir: "Financeiro",
       aniversario: "Comercial",
       pre_cadastro: "Comercial",
-      dados_para_faturar: "Comercial",
+      passaporte_embarque: "Comercial",
       tarefa_vencida: "Operacional",
       daily_a_gerar: "Operacional",
       caixa_a_montar: "Operacional",
     });
-    expect(tiposDosSetores(SETORES_DO_PERFIL.operacional)).toEqual(["aniversario", "pre_cadastro", "dados_para_faturar", "tarefa_vencida", "daily_a_gerar", "caixa_a_montar"]);
+    expect(tiposDosSetores(SETORES_DO_PERFIL.operacional)).toEqual(["aniversario", "pre_cadastro", "passaporte_embarque", "tarefa_vencida", "daily_a_gerar", "caixa_a_montar"]);
     expect(tiposDosSetores(SETORES_DO_PERFIL.fin_operacional)).toContain("venda_a_completar");
     expect(tiposDosSetores(SETORES_DO_PERFIL.consultor)).not.toContain("venda_a_completar");
     // Etapa 4 (§6.9): a negociação a conferir só para o setor Financeiro (leva os totais ao cliente).
     for (const p of ["diretor", "fin_estrategico", "fin_operacional"] as const) expect(tiposDosSetores(SETORES_DO_PERFIL[p])).toContain("negociacao_a_conferir");
     for (const p of ["consultor", "operacional"] as const) expect(tiposDosSetores(SETORES_DO_PERFIL[p])).not.toContain("negociacao_a_conferir");
-    expect(tiposDosSetores(SETORES_DO_PERFIL.consultor)).toEqual(["aniversario", "pre_cadastro", "dados_para_faturar", "tarefa_vencida", "daily_a_gerar", "caixa_a_montar"]);
+    expect(tiposDosSetores(SETORES_DO_PERFIL.consultor)).toEqual(["aniversario", "pre_cadastro", "passaporte_embarque", "tarefa_vencida", "daily_a_gerar", "caixa_a_montar"]);
   });
 
   it("filtro: só o Diretor escolhe o setor; para os outros vale sempre 'para mim'", () => {
@@ -115,7 +115,7 @@ describe("avisos novos da central (spec §8.3)", () => {
       reembolso_fornecedor: "Cobrar o fornecedor",
       reembolso_cliente: "Reembolsar o cliente",
       pre_cadastro: "Completar o cadastro do cliente",
-      dados_para_faturar: "Cadastrar os documentos de quem viaja",
+      passaporte_embarque: "Cadastrar os passaportes",
       venda_a_completar: "Conferir vencimentos e dados da fatura",
       negociacao_a_conferir: "Conferir a negociação",
     });

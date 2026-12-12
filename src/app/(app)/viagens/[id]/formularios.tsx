@@ -92,11 +92,11 @@ export function FormItem({ viagemId, item, aereo, onFechar }: { viagemId: string
           <input className={`${inputCls} ${marca("cidade")}`} value={cidade} onChange={(e) => setCidade(e.target.value)} />
           <Erro texto={a.campos.cidade} />
         </Campo>
-        <Campo label="Check-in">
+        <Campo label={rotulosDasDatas(tipo)[0]}>
           <input type="date" className={`${inputCls} ${marca("checkin")}`} value={checkin} onChange={(e) => { setCheckin(e.target.value); datas(e.target.value, checkout); }} />
           <Erro texto={a.campos.checkin} />
         </Campo>
-        <Campo label="Check-out">
+        <Campo label={rotulosDasDatas(tipo)[1]}>
           <input type="date" className={`${inputCls} ${marca("checkout")}`} value={checkout} onChange={(e) => { setCheckout(e.target.value); datas(checkin, e.target.value); }} />
           <Erro texto={a.campos.checkout} />
         </Campo>
@@ -114,6 +114,14 @@ export function FormItem({ viagemId, item, aereo, onFechar }: { viagemId: string
       </div>
     </div>
   );
+}
+
+/** Rótulos das duas datas do item: check-in/out só na hotelaria; aéreo e carro com os nomes deles; o resto, "Data". */
+function rotulosDasDatas(tipo: string): [string, string] {
+  if (tipo === "Hotelaria") return ["Check-in", "Check-out"];
+  if (tipo === "Aéreo") return ["Ida", "Volta (opcional)"];
+  if (tipo === "Carro") return ["Retirada", "Devolução"];
+  return ["Data", "Até (opcional)"];
 }
 
 /** Cotação nova (sem `cotacao`) ou edição. Fornecedor preenche comissão (e a tarifa fixa do aéreo) com o padrão dele. */
