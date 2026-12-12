@@ -66,8 +66,8 @@ describe("clienteRapidoSchema", () => {
   it("chave a mais", () => {
     expect(msgs({ ...ok, cpf: "52998224725" }).length).toBeGreaterThan(0);
   });
-  it("filial opcional, enum", () => {
+  it("filial única: o que vier é ignorado e grava Rondonópolis (revisão 11/12/2026)", () => {
     expect(msgs({ ...ok, filial: "RS" })).toEqual([]);
-    expect(msgs({ ...ok, filial: "XX" }).length).toBeGreaterThan(0);
+    expect(clienteRapidoSchema.parse({ ...ok, filial: "RS" }).filial).toBe("Rondonópolis");
   });
 });

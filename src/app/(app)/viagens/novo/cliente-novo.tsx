@@ -5,8 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { Trash2 } from "lucide-react";
-import { Badge, Botao, Campo, Card, CardHeader, Select, inputCls } from "@/components/ui";
-import { FILIAIS, type Filial } from "@/domain/perfis";
+import { Badge, Botao, Campo, Card, CardHeader, inputCls } from "@/components/ui";
 import { criarViagemComClienteNovo } from "@/server/actions/viagens";
 
 type Resposta = Awaited<ReturnType<typeof criarViagemComClienteNovo>>;
@@ -23,11 +22,10 @@ const novaChave = () => `acomp-${++proximaChave}`;
  * Atalho da "Nova viagem": cliente em pré-cadastro (nome e telefone) e a viagem, salvos juntos.
  * Telefone já usado por outro cliente: mostra quem é e deixa usar esse cliente ou criar outro mesmo assim.
  */
-export function FormularioViagemClienteNovo({ filial: filialInicial, nome: nomeInicial, telefone: telefoneInicial }: { filial: Filial; nome: string; telefone: string }) {
+export function FormularioViagemClienteNovo({ nome: nomeInicial, telefone: telefoneInicial }: { nome: string; telefone: string }) {
   const router = useRouter();
   const [nome, setNome] = useState(nomeInicial);
   const [telefone, setTelefone] = useState(telefoneInicial);
-  const [filial, setFilial] = useState<Filial>(filialInicial);
   const [acompanhantes, setAcompanhantes] = useState<Acompanhante[]>([]);
   const [destino, setDestino] = useState("");
   const [inicio, setInicio] = useState("");
@@ -61,7 +59,7 @@ export function FormularioViagemClienteNovo({ filial: filialInicial, nome: nomeI
     setMsg(null);
     if (!mesmoAssim) setEmUso(null);
     const dados = {
-      cliente: { nome, telefone, filial, acompanhantes: acompanhantes.map((a) => ({ nome: a.nome })) },
+      cliente: { nome, telefone, acompanhantes: acompanhantes.map((a) => ({ nome: a.nome })) },
       destino,
       inicio,
       fim,
@@ -143,11 +141,6 @@ export function FormularioViagemClienteNovo({ filial: filialInicial, nome: nomeI
               }}
             />
             {erro("cliente.telefone")}
-          </Campo>
-          <Campo label="Filial">
-            <Select value={filial} onChange={(x) => setFilial(x as Filial)} className="w-full">
-              {FILIAIS.map((f) => <option key={f} value={f}>{f === "RS" ? "Filial RS" : f}</option>)}
-            </Select>
           </Campo>
         </div>
         {umaPalavra && (

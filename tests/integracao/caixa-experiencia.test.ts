@@ -17,7 +17,7 @@ import { margensVendidas } from "@/server/queries/vendas";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { vendida, type Fixture } from "../helpers/venda";
 
-// A viagem da fixture é da filial RS (cliente Souza): a caixa sai do estoque RS.
+// Filial única (revisão 11/12/2026): a viagem da fixture é de Rondonópolis e a caixa sai do estoque MT.
 
 const HOJE = hojeEmCuiaba();
 const MSG_CONFIRME_OU_CANCELE = "Confirme ou cancele a caixa de experiência antes";
@@ -41,7 +41,7 @@ async function produto(fin: string, nome: string, uso = "caixa_experiencia") {
   return id(await comSessao(fin, () => salvarProduto({ nome, uso, minimoMt: 0, minimoRs: 0 })));
 }
 
-async function entrada(fin: string, produtoId: string, quantidade: number, valorUnitario: string, filial = "RS") {
+async function entrada(fin: string, produtoId: string, quantidade: number, valorUnitario: string, filial = "MT") {
   return id(
     await comSessao(fin, () =>
       registrarEntrada({
@@ -59,7 +59,7 @@ async function entrada(fin: string, produtoId: string, quantidade: number, valor
   );
 }
 
-const saldo = async (produtoId: string, filial: "MT" | "RS" = "RS") =>
+const saldo = async (produtoId: string, filial: "MT" | "RS" = "MT") =>
   (await db.select().from(estoqueSaldos).where(and(eq(estoqueSaldos.produtoId, produtoId), eq(estoqueSaldos.filial, filial))))[0];
 const movimentosDaCaixa = (caixaId: string) =>
   db.select().from(estoqueMovimentos).where(eq(estoqueMovimentos.caixaId, caixaId)).orderBy(asc(estoqueMovimentos.produtoId));
@@ -83,7 +83,7 @@ function realDe(m: MargemReal | { erro: string }): MargemReal {
 }
 const finalDa = async (viagemId: string) => realDe((await margensVendidas([viagemId])).get(viagemId)!.real).final;
 
-/** Dois produtos de caixa com estoque na RS: A (10 a 38,00) e B (5 a 12,50); `a` é o de menor id. */
+/** Dois produtos de caixa com estoque: A (10 a 38,00) e B (5 a 12,50); `a` é o de menor id. */
 async function doisProdutos(fin: string) {
   const p1 = await produto(fin, "Caderno de viagem");
   const p2 = await produto(fin, "Necessaire");
@@ -125,7 +125,7 @@ describe("caixa de experiência", () => {
     expect(depois.movimentos).toEqual(antes.movimentos);
 
     const [caixa] = await caixasDa(x.viagemId);
-    expect(caixa).toMatchObject({ situacao: "rascunho", filial: "RS", custoTotal: null, criadoPor: x.u.id });
+    expect(caixa).toMatchObject({ situacao: "rascunho", filial: "MT", custoTotal: null, criadoPor: x.u.id });
     expect((await itensDa(caixa.id)).map((i) => ({ produtoId: i.produtoId, quantidade: i.quantidade, custoUnitario: i.custoUnitario }))).toEqual(
       [
         { produtoId: p1, quantidade: 3, custoUnitario: null },
@@ -161,7 +161,7 @@ describe("caixa de experiência", () => {
     );
     const movs = await movimentosDaCaixa(caixa.id);
     expect(movs.map((m) => ({ produtoId: m.produtoId, filial: m.filial, tipo: m.tipo, quantidade: m.quantidade, custoUnitario: m.custoUnitario, custoMedioAntes: m.custoMedioAntes, usuarioId: m.usuarioId }))).toEqual(
-      [p1, p2].sort().map((p) => ({ produtoId: p, filial: "RS", tipo: "caixa", quantidade: -qtd[p], custoUnitario: custo[p], custoMedioAntes: custo[p], usuarioId: x.u.id })),
+      [p1, p2].sort().map((p) => ({ produtoId: p, filial: "MT", tipo: "caixa", quantidade: -qtd[p], custoUnitario: custo[p], custoMedioAntes: custo[p], usuarioId: x.u.id })),
     );
     expect(await saldo(p1)).toMatchObject({ quantidade: 8, custoMedio: 3800n });
     expect(await saldo(p2)).toMatchObject({ quantidade: 4, custoMedio: 1250n });
@@ -181,20 +181,19 @@ describe("caixa de experiência", () => {
 
   it("item acima do saldo: a mensagem do spec e nada gravado", async () => {
     const { p1, p2 } = await doisProdutos(x.fin.id);
-    // O de maior id fica sem saldo na RS (a entrada é na MT): o de menor id já foi travado e conferido quando ele falha.
+    // Um produto sem entrada nenhuma: os outros já foram travados e conferidos quando ele falha.
     const [menor, maior] = [p1, p2].sort();
     const sem = await produto(x.fin.id, "Garrafa térmica");
-    await entrada(x.fin.id, sem, 3, "50,00", "MT");
     const itens = [{ produtoId: menor, quantidade: 1 }, { produtoId: maior, quantidade: 1 }, { produtoId: sem, quantidade: 2 }];
     ok(await comSessao(x.u.id, () => salvarCaixa(x.viagemId, itens)));
     const antes = await foto();
-    expect(await comSessao(x.u.id, () => confirmarCaixa(x.viagemId))).toEqual({ ok: false, erro: "Estoque insuficiente de Garrafa térmica em RS: há 0" });
+    expect(await comSessao(x.u.id, () => confirmarCaixa(x.viagemId))).toEqual({ ok: false, erro: "Estoque insuficiente de Garrafa térmica: há 0" });
     expect(await foto()).toEqual(antes);
 
     // Acima de um saldo que existe.
     ok(await comSessao(x.u.id, () => salvarCaixa(x.viagemId, [{ produtoId: p2, quantidade: 6 }])));
     const antes2 = await foto();
-    expect(await comSessao(x.u.id, () => confirmarCaixa(x.viagemId))).toEqual({ ok: false, erro: "Estoque insuficiente de Necessaire em RS: há 5" });
+    expect(await comSessao(x.u.id, () => confirmarCaixa(x.viagemId))).toEqual({ ok: false, erro: "Estoque insuficiente de Necessaire: há 5" });
     expect(await foto()).toEqual(antes2);
   });
 
@@ -290,7 +289,7 @@ describe("caixa de experiência", () => {
     ok(await comSessao(x.u.id, () => salvarCaixa(y.viagemId, [{ produtoId: p, quantidade: 1 }])));
     const rs = await comSessao(x.u.id, () => Promise.all([confirmarCaixa(x.viagemId), confirmarCaixa(y.viagemId)]));
     expect(rs.filter((r) => r.ok).length).toBe(1);
-    expect(rs.find((r) => !r.ok)).toEqual({ ok: false, erro: "Estoque insuficiente de Kit de chá em RS: há 0" });
+    expect(rs.find((r) => !r.ok)).toEqual({ ok: false, erro: "Estoque insuficiente de Kit de chá: há 0" });
     expect(await saldo(p)).toMatchObject({ quantidade: 0, custoMedio: 0n });
     const caixas = [...(await caixasDa(x.viagemId)), ...(await caixasDa(y.viagemId))];
     expect(caixas.map((c) => c.situacao).sort()).toEqual(["confirmada", "rascunho"]);
@@ -305,10 +304,10 @@ describe("caixa de experiência", () => {
       const c = (await comSessao(quem, () => caixaDaViagem(x.viagemId)))!;
       expect(c).not.toHaveProperty("total");
       expect(c.situacao).toBe("rascunho");
-      expect(c.filial).toBe("RS");
+      expect(c.filial).toBe("MT");
       expect(c.itens).toEqual([{ produtoId: p1, nome: "Caderno de viagem", quantidade: 2, disponivel: 10 }]);
       for (const i of c.itens) expect(Object.keys(i)).not.toContain("custoUnitario");
-      const ps = await comSessao(quem, () => produtosParaCaixa("RS"));
+      const ps = await comSessao(quem, () => produtosParaCaixa("MT"));
       expect(ps.map((p) => p.nome)).toEqual(["Caderno de viagem", "Necessaire"]);
       for (const p of ps) expect(Object.keys(p)).not.toContain("custoMedio");
       await expect(comSessao(quem, () => caixasProximas())).rejects.toBeInstanceOf(ErroAcesso);
@@ -318,7 +317,7 @@ describe("caixa de experiência", () => {
     const est = (await comSessao(x.d.id, () => caixaDaViagem(x.viagemId)))!;
     expect(est.itens).toEqual([{ produtoId: p1, nome: "Caderno de viagem", quantidade: 2, disponivel: 10, custoUnitario: 3800n }]);
     expect(est.total).toBe(7600n);
-    expect(await comSessao(x.d.id, () => produtosParaCaixa("RS"))).toEqual(
+    expect(await comSessao(x.d.id, () => produtosParaCaixa("MT"))).toEqual(
       [
         { id: p1, nome: "Caderno de viagem", disponivel: 10, custoMedio: 3800n },
         { id: p2, nome: "Necessaire", disponivel: 5, custoMedio: 1250n },
@@ -345,7 +344,7 @@ describe("caixa de experiência", () => {
     await db.update(viagens).set({ inicio: dias(HOJE, 10), fim: dias(HOJE, 20) }).where(eq(viagens.id, x.viagemId));
     await db.update(viagens).set({ inicio: dias(HOJE, 90), fim: dias(HOJE, 100) }).where(eq(viagens.id, y.viagemId));
     const lista = await comSessao(x.fin.id, () => caixasProximas());
-    expect(lista).toEqual([{ viagemId: x.viagemId, codigo: expect.any(String), cliente: expect.any(String), embarque: dias(HOJE, 10), filial: "RS", situacao: "sem_caixa" }]);
+    expect(lista).toEqual([{ viagemId: x.viagemId, codigo: expect.any(String), cliente: expect.any(String), embarque: dias(HOJE, 10), filial: "MT", situacao: "sem_caixa" }]);
 
     ok(await comSessao(x.u.id, () => salvarCaixa(x.viagemId, [])));
     expect((await comSessao(x.d.id, () => caixasProximas()))[0].situacao).toBe("rascunho");
@@ -373,16 +372,16 @@ describe("caixa de experiência", () => {
     expect(await saldo(p1)).toMatchObject({ quantidade: 2, custoMedio: 3800n });
 
     // Saída e ajuste esvaziam o produto desativado.
-    ok(await comSessao(x.fin.id, () => registrarSaida({ produtoId: p1, filial: "RS", quantidade: 1, motivo: "Brinde avulso" })));
+    ok(await comSessao(x.fin.id, () => registrarSaida({ produtoId: p1, filial: "MT", quantidade: 1, motivo: "Brinde avulso" })));
     expect(await saldo(p1)).toMatchObject({ quantidade: 1, custoMedio: 3800n });
-    ok(await comSessao(x.fin.id, () => ajustarEstoque({ produtoId: p1, filial: "RS", quantidadeNova: 0, motivo: "Contagem do mês" })));
+    ok(await comSessao(x.fin.id, () => ajustarEstoque({ produtoId: p1, filial: "MT", quantidadeNova: 0, motivo: "Contagem do mês" })));
     expect(await saldo(p1)).toMatchObject({ quantidade: 0, custoMedio: 0n });
 
     // Entrada e caixa só com produto ativo.
     const antes = await foto();
     expect(
       await comSessao(x.fin.id, () =>
-        registrarEntrada({ produtoId: p1, filial: "RS", quantidade: 1, valorUnitario: "38,00", fornecedorId: "", fornecedorTexto: "Loja", vencimento: "2027-01-31", forma: "PIX", cartaoId: "" }),
+        registrarEntrada({ produtoId: p1, filial: "MT", quantidade: 1, valorUnitario: "38,00", fornecedorId: "", fornecedorTexto: "Loja", vencimento: "2027-01-31", forma: "PIX", cartaoId: "" }),
       ),
     ).toEqual({ ok: false, erro: "Produto desativado" });
     expect(await comSessao(x.u.id, () => salvarCaixa(x.viagemId, [{ produtoId: p1, quantidade: 1 }]))).toEqual({

@@ -86,7 +86,7 @@ export function FormularioLancamento({
   const [competencia, setCompetencia] = useState(l?.competencia ?? competenciaDe(hoje));
   const [vencimento, setVencimento] = useState(l?.vencimento ?? "");
   const [valor, setValor] = useState(l ? reaisParaCampo(l.valor) : "");
-  const [centro, setCentro] = useState<"MT" | "RS">(l?.centro ?? "MT");
+  const centro = "MT" as const;
   const [repeticao, setRepeticao] = useState<Repeticao>("unica");
   const [parcelas, setParcelas] = useState("2");
   const [frequencia, setFrequencia] = useState<Frequencia>("mensal");
@@ -256,12 +256,6 @@ export function FormularioLancamento({
             </Campo>
             <Campo label={noCartao ? (repeticao === "unica" ? "Data da compra" : "Data da primeira") : repeticao === "unica" ? "Vencimento" : "Primeiro vencimento"} className="col-span-2">
               <input type="date" className={`${inputCls} ${marca(acao, "vencimento")}`} value={vencimento} onChange={(e) => setVencimento(e.target.value)} />
-            </Campo>
-            <Campo label="Centro de custo" className="col-span-2">
-              <select className={inputCls} value={centro} onChange={(e) => setCentro(e.target.value as "MT" | "RS")}>
-                <option value="MT">MT (Rondonópolis)</option>
-                <option value="RS">RS</option>
-              </select>
             </Campo>
             <Campo label="Emissão" className="col-span-2">
               <input type="date" className={`${inputCls} ${marca(acao, "emissao")}`} value={emissao} onChange={(e) => setEmissao(e.target.value)} />

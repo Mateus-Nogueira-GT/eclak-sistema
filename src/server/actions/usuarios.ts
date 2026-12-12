@@ -3,7 +3,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { FILIAIS, PERFIS_VALORES, type Filial, type Perfil } from "@/domain/perfis";
+import { filialUnica, PERFIS_VALORES, type Filial, type Perfil } from "@/domain/perfis";
 import { comPerfil, ehUuid } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { db } from "@/server/db/client";
@@ -52,14 +52,14 @@ const esquemaNovo = z.object({
     .toLowerCase()
     .pipe(z.email("E-mail inválido")),
   perfil: z.enum(PERFIS_VALORES, { error: "Nível de acesso inválido" }),
-  filial: z.enum(FILIAIS, { error: "Filial inválida" }),
+  filial: filialUnica,
 });
 
 const esquemaAlterar = z.object({
   id: z.uuid("Usuário inválido"),
   dados: z.object({
     perfil: z.enum(PERFIS_VALORES, { error: "Nível de acesso inválido" }).optional(),
-    filial: z.enum(FILIAIS, { error: "Filial inválida" }).optional(),
+    filial: z.unknown().optional().transform(() => undefined),
     ativo: z.boolean({ error: "Situação inválida" }).optional(),
   }),
 });
@@ -68,7 +68,8 @@ export async function criarUsuario(dados: {
   nome: string;
   email: string;
   perfil: Perfil;
-  filial: Filial;
+  /** Ignorada: a ECLAK tem uma filial só (revisão 11/12/2026). */
+  filial?: Filial;
 }): Promise<Resultado<{ id: string; link: string }>> {
   return comPerfil(["diretor"], (diretor) => criar(diretor.id, dados));
 }

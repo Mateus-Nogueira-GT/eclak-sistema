@@ -7,7 +7,6 @@ import { useState, useTransition } from "react";
 import { Plus, Trash2, UserRoundCheck } from "lucide-react";
 import { Botao, Campo, Card, CardHeader, PageHeader, Select, inputCls } from "@/components/ui";
 import { NOMES_TIPO_CLIENTE, TIPOS_CLIENTE, nomeDoGrupo, type TipoCliente } from "@/domain/clientes";
-import { FILIAIS, type Filial } from "@/domain/perfis";
 import { salvarCliente } from "@/server/actions/clientes";
 import { PESSOA_VAZIA, paraEntrada, type ValoresCliente, type ValoresPessoa } from "./valores";
 
@@ -186,7 +185,7 @@ export function FormularioCliente({
 
       <div className="space-y-5">
         <Card className="pb-6">
-          <CardHeader title="Cliente" eyebrow="Como ele aparece nas viagens e em qual filial é atendido." />
+          <CardHeader title="Cliente" eyebrow="Como ele aparece nas viagens." />
           <div className="mt-4 grid grid-cols-1 gap-4 px-6 sm:grid-cols-2 lg:grid-cols-3">
             <Campo label="Tipo de cliente">
               <Select value={v.tipo} onChange={(x) => mudar("tipo", x as TipoCliente | "")} className={`w-full ${marca("tipo")}`}>
@@ -203,11 +202,6 @@ export function FormularioCliente({
                 onChange={(e) => mudar("grupo", e.target.value)}
               />
               {erro("grupo")}
-            </Campo>
-            <Campo label="Filial">
-              <Select value={v.filial} onChange={(x) => mudar("filial", x as Filial)} className="w-full">
-                {FILIAIS.map((f) => <option key={f} value={f}>{f === "RS" ? "Filial RS" : f}</option>)}
-              </Select>
             </Campo>
             {texto("telefone", "Telefone (WhatsApp)", "(66) 9 0000-0000")}
             {texto("email", "E-mail")}

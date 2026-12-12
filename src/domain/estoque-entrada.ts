@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CENTROS } from "./financeiro";
+import { CENTRO_UNICO, type Centro } from "./financeiro";
 import { ehCompraNoCartao, formaFinanceiro, uuid, uuidOpcional } from "./financeiro-entrada";
 import { USOS_ESTOQUE } from "./estoque";
 import { data, MSG_CARTAO_CORPORATIVO, obrigatorio, reais, texto } from "./venda-entrada";
@@ -12,14 +12,16 @@ const MSG_MINIMO = "O mínimo precisa ser um número inteiro, 0 ou mais";
 
 const quantidade = z.number({ error: MSG_QUANTIDADE }).int(MSG_QUANTIDADE).min(1, MSG_QUANTIDADE);
 const minimo = z.number({ error: MSG_MINIMO }).int(MSG_MINIMO).min(0, MSG_MINIMO);
-const filial = z.enum(CENTROS, { error: "Filial inválida" });
+// Filial única (revisão 11/12/2026): aceita e ignora o que vier; grava sempre MT.
+const filial = z.unknown().optional().transform((): Centro => CENTRO_UNICO);
 const motivo = z.string({ error: MSG_MOTIVO }).trim().min(5, MSG_MOTIVO).max(200, MSG_MOTIVO);
 
 export const produtoSchema = z.strictObject({
   nome: obrigatorio("Informe o nome do produto", 120),
   uso: z.enum(USOS_ESTOQUE, { error: "Uso inválido" }),
   minimoMt: minimo,
-  minimoRs: minimo,
+  /** Filial única: o mínimo é um só (`minimoMt`); este fica 0. */
+  minimoRs: z.unknown().optional().transform(() => 0),
 });
 
 /** Compra de estoque; forma e cartão seguem as regras do lançamento manual a pagar. */

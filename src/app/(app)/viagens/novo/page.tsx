@@ -27,7 +27,7 @@ function hrefClienteNovo(busca: string) {
 
 export default async function Pagina({ searchParams }: { searchParams: Promise<Busca> }) {
   const sp = await searchParams;
-  const usuario = await exigirPerfil();
+  await exigirPerfil();
   const clienteId = um(sp.cliente);
 
   if (clienteId) {
@@ -62,7 +62,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
     return (
       <div className="mx-auto max-w-[1180px]">
         <PageHeader title="Nova viagem" subtitle={SUBTITULO} />
-        <FormularioViagemClienteNovo filial={usuario.filial} nome={um(sp.nome)} telefone={um(sp.telefone)} />
+        <FormularioViagemClienteNovo nome={um(sp.nome)} telefone={um(sp.telefone)} />
       </div>
     );
   }

@@ -64,6 +64,8 @@ export type Lado = (typeof LADOS)[number];
 
 export const CENTROS = ["MT", "RS"] as const;
 export type Centro = (typeof CENTROS)[number];
+/** Centro de custo da filial única (revisão 11/12/2026); "RS" fica só no enum do banco. */
+export const CENTRO_UNICO: Centro = "MT";
 
 /** Centro de custo = filial da viagem. */
 export function centroDaFilial(filial: Filial): Centro {

@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 export const PERFIS_VALORES = [
   "diretor",
   "consultor",
@@ -13,6 +15,10 @@ export const FILIAIS = ["Rondonópolis", "RS"] as const;
 
 export type Perfil = (typeof PERFIS_VALORES)[number];
 export type Filial = (typeof FILIAIS)[number];
+/** A ECLAK tem uma filial só (revisão 11/12/2026): tudo é gravado nela; "RS" fica só no enum do banco. */
+export const FILIAL_UNICA: Filial = "Rondonópolis";
+/** Entrada de filial: aceita (e ignora) o que vier e grava sempre a filial única. */
+export const filialUnica = z.unknown().optional().transform((): Filial => FILIAL_UNICA);
 
 export const PERFIS: Record<Perfil, { nome: string }> = {
   diretor: { nome: "Diretor" },

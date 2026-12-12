@@ -5,7 +5,6 @@ import { Minus, Plus } from "lucide-react";
 import { Grade } from "@/components/kit";
 import { Badge, Botao, Campo, Card, CardHeader, cx, inputCls } from "@/components/ui";
 import { formatarReais } from "@/domain/dinheiro";
-import type { Centro } from "@/domain/financeiro";
 import { cancelarCaixa, confirmarCaixa, salvarCaixa } from "@/server/actions/caixa-experiencia";
 import type { CaixaDaViagem, ProdutoParaCaixa } from "@/server/queries/caixa-experiencia";
 import { dataHora } from "../formatos";
@@ -16,7 +15,8 @@ type Acao = ReturnType<typeof useAcao>;
 /** Linha do editor: produto da lista ou item do rascunho que saiu dela (desativado ou trocado de uso). */
 type Linha = { id: string; nome: string; disponivel: number; custoMedio?: bigint; fora: boolean };
 
-const estoqueDe = (filial: Centro) => `estoque ${filial}`;
+// Filial única (revisão 11/12/2026): o estoque é um só.
+const ESTOQUE = "estoque";
 
 function MsgAcao({ acao }: { acao: Acao }) {
   const msg = acao.campos.itens ?? acao.campos.motivo ?? acao.erro;
@@ -35,19 +35,17 @@ function MsgAcao({ acao }: { acao: Acao }) {
  */
 export function CaixaExperiencia({
   viagemId,
-  filial,
   caixa,
   produtos,
   somenteLeitura,
 }: {
   viagemId: string;
-  filial: Centro;
   caixa: CaixaDaViagem | null;
   produtos: ProdutoParaCaixa[];
   somenteLeitura: boolean;
 }) {
   const situacao = caixa?.situacao ?? null;
-  const estoque = estoqueDe(caixa?.filial ?? filial);
+  const estoque = ESTOQUE;
   // Recusa da confirmação: fica aqui, fora do editor, para sobreviver ao refresh que mostra o rascunho gravado.
   const [recusa, setRecusa] = useState<string | null>(null);
   return (
@@ -63,7 +61,7 @@ export function CaixaExperiencia({
         <p className="px-6 pb-4 pt-3 text-[14px] text-cinza">Sem caixa de experiência.</p>
       ) : (
         // A chave refaz o editor com o que o servidor gravou (o `router.refresh` não zera o estado local).
-        <Editor key={JSON.stringify(caixa?.itens.map((i) => [i.produtoId, i.quantidade]) ?? null)} viagemId={viagemId} filial={filial} caixa={caixa} produtos={produtos} recusa={recusa} setRecusa={setRecusa} />
+        <Editor key={JSON.stringify(caixa?.itens.map((i) => [i.produtoId, i.quantidade]) ?? null)} viagemId={viagemId} caixa={caixa} produtos={produtos} recusa={recusa} setRecusa={setRecusa} />
       )}
     </Card>
   );
@@ -115,7 +113,7 @@ function Confirmada({ viagemId, caixa, somenteLeitura }: { viagemId: string; cai
                 placeholder="Ex.: cliente pediu outros itens"
               />
             </Campo>
-            <p className="mt-2 text-[13px] text-cinza">Os itens voltam ao {estoqueDe(caixa.filial)}. Depois, outra caixa pode ser montada.</p>
+            <p className="mt-2 text-[13px] text-cinza">Os itens voltam ao {ESTOQUE}. Depois, outra caixa pode ser montada.</p>
             <div className="-mx-6"><MsgAcao acao={acao} /></div>
             <div className="mt-4 flex flex-wrap gap-2">
               <Botao type="submit" disabled={acao.pendente}>Cancelar a caixa</Botao>
@@ -133,14 +131,12 @@ function Confirmada({ viagemId, caixa, somenteLeitura }: { viagemId: string; cai
 
 function Editor({
   viagemId,
-  filial,
   caixa,
   produtos,
   recusa,
   setRecusa,
 }: {
   viagemId: string;
-  filial: Centro;
   caixa: CaixaDaViagem | null;
   produtos: ProdutoParaCaixa[];
   /** Mensagem da última confirmação recusada (o rascunho já foi gravado). */
@@ -203,7 +199,7 @@ function Editor({
                   <p className="text-[14px] font-semibold text-texto">{l.nome}</p>
                   <p className="text-[12.5px] text-cinza">
                     {l.custoMedio !== undefined && !l.fora && `${formatarReais(l.custoMedio)} cada · `}
-                    {l.disponivel} no {estoqueDe(filial)}
+                    {l.disponivel} no {ESTOQUE}
                     {l.fora ? " · não está mais disponível para a caixa: tire da lista" : passa ? " · passa do disponível" : ""}
                   </p>
                 </div>

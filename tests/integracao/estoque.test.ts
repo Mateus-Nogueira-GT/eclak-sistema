@@ -106,7 +106,8 @@ describe("estoque: actions e queries", () => {
       const p = await novoProduto("Caderno", "caixa_experiencia", { minimoMt: 5 });
       expect((await db.select().from(produtosEstoque).where(eq(produtosEstoque.id, p)))[0]).toMatchObject({ nome: "Caderno", minimoMt: 5, ativo: true });
       expect(await comSessao(c.fin, () => salvarProduto({ nome: "Caderno A5", uso: "papelaria", minimoMt: 2, minimoRs: 3 }, p))).toEqual({ ok: true, id: p });
-      expect((await db.select().from(produtosEstoque).where(eq(produtosEstoque.id, p)))[0]).toMatchObject({ nome: "Caderno A5", uso: "papelaria", minimoRs: 3 });
+      // Filial única: o mínimo é um só; o de RS que vier é ignorado.
+      expect((await db.select().from(produtosEstoque).where(eq(produtosEstoque.id, p)))[0]).toMatchObject({ nome: "Caderno A5", uso: "papelaria", minimoMt: 2, minimoRs: 0 });
       expect((await auditoriaDe("produtos_estoque", p)).map((a) => a.acao)).toEqual(["criar", "alterar"]);
       expect(await comSessao(c.fin, () => salvarProduto({ nome: "caderno a5", uso: "papelaria", minimoMt: 0, minimoRs: 0 }))).toEqual({
         ok: false,
@@ -176,12 +177,13 @@ describe("estoque: actions e queries", () => {
       expect(ligar).toMatchObject({ acao: "alterar", depois: { estoqueMovimentoId: m2 } });
     });
 
-    it("papelaria vai para a categoria Papelaria e o centro é a filial", async () => {
+    it("papelaria vai para a categoria Papelaria; filial única: a entrada pedida em RS cai em MT (revisão 11/12/2026)", async () => {
       const p = await novoProduto("Caneta", "papelaria");
       const m = await entrada(p, { filial: "RS", quantidade: 3, valorUnitario: "2,50" });
       const conta = await lancamento((await movimento(m)).lancamentoId!);
-      expect(conta).toMatchObject({ categoriaId: await categoriaSistema("papelaria"), centro: "RS", valor: 750n });
-      expect(await saldo(p, "RS")).toMatchObject({ quantidade: 3, custoMedio: 250n });
+      expect(conta).toMatchObject({ categoriaId: await categoriaSistema("papelaria"), centro: "MT", valor: 750n });
+      expect(await saldo(p, "MT")).toMatchObject({ quantidade: 3, custoMedio: 250n });
+      expect(await saldo(p, "RS")).toBeUndefined();
     });
 
     it("valor 0 (doação) entra no saldo e não cria conta", async () => {
@@ -225,7 +227,6 @@ describe("estoque: actions e queries", () => {
       const p = await novoProduto();
       const m1 = await entrada(p);
       const m2 = await entrada(p, { quantidade: 5, valorUnitario: "44,00" });
-      await entrada(p, { filial: "RS", quantidade: 1 });
       expect(await desfazer(m1)).toEqual({ ok: false, erro: MSG_AJUSTE });
 
       expect(await desfazer(m2)).toEqual({ ok: true, id: m2 });
@@ -355,8 +356,7 @@ describe("estoque: actions e queries", () => {
       const p = await novoProduto();
       await entrada(p, { quantidade: 3, valorUnitario: "10,00" });
       const antes = await foto(p);
-      expect(await saida(p, 4)).toEqual({ ok: false, erro: "Só há 3 na filial", campos: { quantidade: "Só há 3 na filial" } });
-      expect(await saida(p, 1, "RS")).toMatchObject({ ok: false, erro: "Só há 0 na filial" });
+      expect(await saida(p, 4)).toEqual({ ok: false, erro: "Só há 3 em estoque", campos: { quantidade: "Só há 3 em estoque" } });
       expect(await foto(p)).toEqual(antes);
 
       const s = id(await saida(p, 2));
@@ -375,29 +375,14 @@ describe("estoque: actions e queries", () => {
       const a2 = id(await ajuste(p, 9));
       expect((await movimento(a2)).quantidade).toBe(2);
       expect(await saldo(p)).toMatchObject({ quantidade: 9, custoMedio: 4000n });
-      expect(await ajuste(p, 9)).toEqual({ ok: false, erro: "A quantidade da filial já é essa", campos: { quantidadeNova: "A quantidade da filial já é essa" } });
+      expect(await ajuste(p, 9)).toEqual({ ok: false, erro: "A quantidade em estoque já é essa", campos: { quantidadeNova: "A quantidade em estoque já é essa" } });
       await ajuste(p, 0);
       expect(await saldo(p)).toMatchObject({ quantidade: 0, custoMedio: 0n });
-      // Filial sem saldo ainda: a linha nasce e o ajuste soma ao custo 0.
-      const a3 = id(await ajuste(p, 3, "RS"));
+      // Saldo zerado: o ajuste positivo entra ao custo 0.
+      const a3 = id(await ajuste(p, 3));
       expect(await movimento(a3)).toMatchObject({ quantidade: 3, custoUnitario: 0n });
-      expect(await saldo(p, "RS")).toMatchObject({ quantidade: 3, custoMedio: 0n });
+      expect(await saldo(p)).toMatchObject({ quantidade: 3, custoMedio: 0n });
       expect(await db.select().from(lancamentos)).toHaveLength(1);
-    });
-
-    it("ajuste positivo em filial com saldo 0 entra ao custo médio da outra filial (passar itens de uma para a outra)", async () => {
-      const p = await novoProduto();
-      await entrada(p, { quantidade: 5, valorUnitario: "40,00" });
-      const a = id(await ajuste(p, 2, "RS"));
-      expect(await movimento(a)).toMatchObject({ filial: "RS", quantidade: 2, custoUnitario: 4000n, custoMedioAntes: 0n });
-      expect(await saldo(p, "RS")).toMatchObject({ quantidade: 2, custoMedio: 4000n });
-      // A outra metade da passagem: MT baixa ao seu custo médio, que não muda.
-      await ajuste(p, 3, "MT");
-      expect(await saldo(p, "MT")).toMatchObject({ quantidade: 3, custoMedio: 4000n });
-      // Com saldo na filial, o ajuste positivo fica no custo médio dela, não no da outra.
-      await entrada(p, { filial: "RS", quantidade: 2, valorUnitario: "50,00" });
-      await ajuste(p, 5, "RS");
-      expect(await saldo(p, "RS")).toMatchObject({ quantidade: 5, custoMedio: 4500n });
     });
 
     it("duas saídas simultâneas do último item: uma passa, a outra é recusada; saldo nunca negativo", async () => {
@@ -405,7 +390,7 @@ describe("estoque: actions e queries", () => {
       await entrada(p, { quantidade: 1 });
       const rs = await Promise.all([saida(p, 1), saida(p, 1)]);
       expect(rs.filter((r) => r.ok)).toHaveLength(1);
-      expect(rs.find((r) => !r.ok)).toMatchObject({ ok: false, erro: "Só há 0 na filial" });
+      expect(rs.find((r) => !r.ok)).toMatchObject({ ok: false, erro: "Só há 0 em estoque" });
       expect(await saldo(p)).toMatchObject({ quantidade: 0, custoMedio: 0n });
       expect((await movimentos(p)).filter((m) => m.tipo === "saida")).toHaveLength(1);
     });
@@ -422,38 +407,26 @@ describe("estoque: actions e queries", () => {
   });
 
   describe("queries", () => {
-    it("listarEstoque: quantidades, mínimos, custo médio, valor e abaixo do mínimo; filtros", async () => {
-      const caderno = await novoProduto("Caderno", "caixa_experiencia", { minimoMt: 5, minimoRs: 1 });
-      const caneta = await novoProduto("Caneta", "papelaria", { minimoRs: 10 });
+    it("listarEstoque: quantidades, mínimo, custo médio, valor e abaixo do mínimo; filtros (filial única)", async () => {
+      const caderno = await novoProduto("Caderno", "caixa_experiencia", { minimoMt: 7 });
+      const caneta = await novoProduto("Caneta", "papelaria");
       await entrada(caderno, { quantidade: 4, valorUnitario: "10,00" });
+      // Pedida em RS, cai no mesmo estoque (MT).
       await entrada(caderno, { filial: "RS", quantidade: 2, valorUnitario: "12,00" });
-      await entrada(caneta, { filial: "RS", quantidade: 20, valorUnitario: "1,00" });
+      await entrada(caneta, { quantidade: 20, valorUnitario: "1,00" });
 
       const tudo = await comSessao(c.fin, () => listarEstoque({}));
-      expect(tudo.valorTotal).toBe(4000n + 2400n + 2000n);
+      const cad = tudo.produtos.find((x) => x.id === caderno)!;
+      expect(cad).toMatchObject({ uso: "caixa_experiencia", ativo: true, mt: { quantidade: 6, minimo: 7, abaixo: true }, rs: { quantidade: 0 } });
+      expect(cad.valor).toBe(6n * cad.custoMedioMt);
+      expect(tudo.valorTotal).toBe(cad.valor + 2000n);
       expect(tudo.abaixoDoMinimo).toBe(1);
       expect(tudo.produtos.map((x) => x.nome)).toEqual(["Caderno", "Caneta"]);
-      expect(tudo.produtos[0]).toMatchObject({
-        id: caderno,
-        uso: "caixa_experiencia",
-        ativo: true,
-        mt: { quantidade: 4, minimo: 5, abaixo: true },
-        rs: { quantidade: 2, minimo: 1, abaixo: false },
-        custoMedioMt: 1000n,
-        custoMedioRs: 1200n,
-        valor: 6400n,
-      });
-      expect(tudo.produtos[1]).toMatchObject({ mt: { quantidade: 0, minimo: 0, abaixo: false }, custoMedioMt: 0n, valor: 2000n });
 
       expect((await comSessao(c.fin, () => listarEstoque({ soAbaixo: true }))).produtos.map((x) => x.id)).toEqual([caderno]);
       expect((await comSessao(c.fin, () => listarEstoque({ uso: "papelaria" }))).produtos.map((x) => x.id)).toEqual([caneta]);
-      // Os cartões somam sempre as duas filiais e todos os usos, com qualquer filtro.
-      const rs = await comSessao(c.fin, () => listarEstoque({ filial: "RS" }));
-      expect(rs).toMatchObject({ valorTotal: 8400n, abaixoDoMinimo: 1 });
-      expect(await comSessao(c.fin, () => listarEstoque({ uso: "papelaria" }))).toMatchObject({ valorTotal: 8400n, abaixoDoMinimo: 1 });
-      expect(await comSessao(c.fin, () => listarEstoque({ uso: "papelaria", filial: "MT", soAbaixo: true }))).toMatchObject({ produtos: [], valorTotal: 8400n, abaixoDoMinimo: 1 });
-      expect(rs.produtos.find((x) => x.id === caderno)?.valor).toBe(2400n);
-      expect((await comSessao(c.fin, () => listarEstoque({ filial: "RS", soAbaixo: true }))).produtos).toHaveLength(0);
+      // Os cartões somam sempre todos os usos, com qualquer filtro.
+      expect(await comSessao(c.fin, () => listarEstoque({ uso: "papelaria" }))).toMatchObject({ valorTotal: tudo.valorTotal, abaixoDoMinimo: 1 });
     });
 
     it("historicoDoProduto: mais recentes primeiro, com quem, fornecedor e quais entradas se desfazem", async () => {
@@ -465,7 +438,8 @@ describe("estoque: actions e queries", () => {
       expect(h.map((x) => x.id)).toEqual([s, m2, m1]);
       expect(h[0]).toMatchObject({ tipo: "saida", filial: "MT", quantidade: -1, custoUnitario: 3800n, motivo: "Brinde avulso", desfazivel: false });
       expect(h[0].usuario).toEqual(expect.any(String));
-      expect(h[1]).toMatchObject({ tipo: "entrada", fornecedor: "Papelaria Central", desfazivel: true });
+      // Filial única: a saída depois dela deixa a entrada m2 sem desfazer.
+      expect(h[1]).toMatchObject({ tipo: "entrada", fornecedor: "Papelaria Central", desfazivel: false });
       expect(h[2]).toMatchObject({ fornecedor: "Papelaria do Zé", desfazivel: false });
       expect(await comSessao(c.fin, () => historicoDoProduto("nao-e-uuid"))).toEqual([]);
     });

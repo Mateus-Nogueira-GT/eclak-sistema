@@ -194,7 +194,7 @@ describe("cartaoSchema", () => {
   it("aceita e lê os dias como número", () => {
     expect(cartaoSchema.parse(cartao)).toEqual({ ...cartao, diaFechamento: 15, diaVencimento: 25 });
   });
-  it("final de 4 dígitos, dias de 1 a 28, conta e centro obrigatórios", () => {
+  it("final de 4 dígitos, dias de 1 a 28 e conta obrigatórios; centro sempre MT", () => {
     expect(erro(cartaoSchema.safeParse({ ...cartao, final: "123" }))).toEqual(["final: Informe os 4 últimos dígitos do cartão"]);
     expect(erro(cartaoSchema.safeParse({ ...cartao, final: "12a4" }))).toEqual(["final: Informe os 4 últimos dígitos do cartão"]);
     expect(erro(cartaoSchema.safeParse({ ...cartao, diaFechamento: "29" }))).toEqual(["diaFechamento: Escolha um dia de 1 a 28"]);
@@ -203,7 +203,7 @@ describe("cartaoSchema", () => {
     expect(erro(cartaoSchema.safeParse({ ...cartao, diaVencimento: "1.5" }))).toEqual(["diaVencimento: Escolha um dia de 1 a 28"]);
     expect(erro(cartaoSchema.safeParse({ ...cartao, nome: " " }))).toEqual(["nome: Informe o nome do cartão"]);
     expect(erro(cartaoSchema.safeParse({ ...cartao, contaBancariaId: "" }))).toEqual(["contaBancariaId: Escolha a conta bancária"]);
-    expect(erro(cartaoSchema.safeParse({ ...cartao, centro: "SP" }))).toEqual(["centro: Centro de custo inválido"]);
+    expect(cartaoSchema.parse({ ...cartao, centro: "RS" }).centro).toBe("MT");
   });
 });
 

@@ -65,7 +65,7 @@ async function produtoAtivo(tx: Transacao, id: string): Promise<Produto> {
   return p;
 }
 
-const semSaldo = (s: SaldoLinha): Falha => falha(`Só há ${s.quantidade} na filial`, "quantidade");
+const semSaldo = (s: SaldoLinha): Falha => falha(`Só há ${s.quantidade} em estoque`, "quantidade");
 
 // ---------------------------------------------------------------------------
 // Produtos
@@ -253,7 +253,7 @@ export async function ajustarEstoque(dados: unknown) {
       await produtoTravado(tx, v.produtoId);
       const s = await travarSaldo(tx, u.id, v.produtoId, v.filial);
       const diferenca = v.quantidadeNova - s.quantidade;
-      if (diferenca === 0) throw new Desfazer(falha("A quantidade da filial já é essa", "quantidadeNova"));
+      if (diferenca === 0) throw new Desfazer(falha("A quantidade em estoque já é essa", "quantidadeNova"));
       let custo = s.custoMedio;
       if (s.quantidade === 0 && diferenca > 0) {
         const outra: Centro = v.filial === "MT" ? "RS" : "MT";

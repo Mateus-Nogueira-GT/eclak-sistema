@@ -592,7 +592,7 @@ describe("conciliação do extrato OFX", () => {
       const ok = await comSessao(c.fin, () => criarLancamentoDaTransacao(e.id, { categoriaId: CAT.rendimentos, descricao: "Rendimento", centro: "RS" }));
       expect(ok).toMatchObject({ ok: true });
       const [rec] = await db.select().from(lancamentos).where(eq(lancamentos.id, (ok as { id: string }).id));
-      expect(rec).toMatchObject({ lado: "receber", valor: 150000n, centro: "RS" });
+      expect(rec).toMatchObject({ lado: "receber", valor: 150000n, centro: "MT" });
     });
 
     it("recusas: sem categoria, categoria desativada, transação já conciliada; nada é gravado", async () => {

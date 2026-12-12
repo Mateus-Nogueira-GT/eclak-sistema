@@ -519,6 +519,13 @@
       "when": 1797072804139,
       "tag": "0073_cobranca_a_parte",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1797075711367,
+      "tag": "0074_filial_unica",
+      "breakpoints": true
     }
   ]
 }

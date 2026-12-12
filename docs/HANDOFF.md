@@ -72,7 +72,7 @@ Os PRs #1 a #6 foram mergeados em `main` em ordem (merge commit, branches mantid
 - Next.js 16.4 (App Router; `src/proxy.ts` no lugar de middleware), React 19.3, Tailwind v4, TypeScript estrito.
 - Supabase: Postgres + Auth (+ Storage previsto, ainda não usado). **Acesso ao banco só pelo servidor via Drizzle**; RLS ligado em toda tabela de `public` **sem políticas** (bloqueia acesso direto do navegador).
 - Deploy previsto: **Railway, um único ambiente (produção)** + um único projeto Supabase. Nada foi publicado ainda.
-- Só a ECLAK usa (sem multiagência). Duas filiais: `Rondonópolis` e `RS`.
+- Só a ECLAK usa (sem multiagência). **Uma filial só, Rondonópolis (centro MT), desde 11/12/2026**: os enums do banco ainda têm `RS`, mas o app grava sempre Rondonópolis/MT e a migração 0074 levou o que era RS para lá (estoque somado, custo médio ponderado).
 - Server Actions (sem API separada). Zod para validação. Vitest para testes.
 
 ### Organização do código

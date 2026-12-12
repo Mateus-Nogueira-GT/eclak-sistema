@@ -29,7 +29,7 @@ export default async function Pagina({ params }: { params: Promise<{ id: string 
       <div className="mb-6 flex flex-wrap items-end justify-between gap-6">
         <div>
           <Eyebrow>
-            {c.codigo} · {NOMES_TIPO_CLIENTE[c.tipo]} · {c.filial === "RS" ? "Filial RS" : c.filial} · cliente desde {c.clienteDesde.slice(0, 4)}
+            {c.codigo} · {NOMES_TIPO_CLIENTE[c.tipo]} · cliente desde {c.clienteDesde.slice(0, 4)}
           </Eyebrow>
           <h1 className="titulo mt-1.5 text-[36px] leading-tight text-texto">{c.grupo}</h1>
           {titular && (

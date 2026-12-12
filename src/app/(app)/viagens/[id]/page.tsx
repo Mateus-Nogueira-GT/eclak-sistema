@@ -146,7 +146,7 @@ export default async function Pagina({ params, searchParams }: { params: Promise
     const cab = <>{selos}<BlocoEmbarque avisos={avisos} ficha={fichaDoCliente} />{cabecalho && <Trilha viagem={cabecalho} ativa="viagem" />}</>;
     async function blocoCaixa(filial: Centro, somenteLeitura: boolean) {
       const produtos = somenteLeitura ? [] : await produtosParaCaixa(caixa?.filial ?? filial);
-      return <CaixaExperiencia viagemId={id} filial={filial} caixa={caixa} produtos={produtos} somenteLeitura={somenteLeitura} />;
+      return <CaixaExperiencia viagemId={id} caixa={caixa} produtos={produtos} somenteLeitura={somenteLeitura} />;
     }
     const f = ficha;
     function blocoNegociacao(somenteLeitura: boolean) {
