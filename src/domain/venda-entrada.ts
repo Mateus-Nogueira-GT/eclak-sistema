@@ -193,6 +193,7 @@ export const MSG_MOTIVO = "Escreva o motivo";
 export const MSG_PARCELA_RECEBIDA = "Parcela já recebida";
 export const MSG_PARCELA_CANCELADA = "Parcela cancelada";
 export const MSG_DIFERENCA_RECEBIDA = "Explique a diferença do valor recebido";
+export const MSG_PARCIAL_MAIOR = "O recebimento parcial precisa ser menor que o valor da parcela";
 export const MSG_PARCELA_EM_ABERTO = "Esta parcela não foi baixada";
 export const MSG_PAGAMENTO_PAGO = "Pagamento já baixado";
 export const MSG_PAGAMENTO_EM_ABERTO = "Este pagamento não foi baixado";
@@ -269,9 +270,14 @@ export function baixaParcelaSchema(hoje: string = hojeEmCuiaba()) {
     valorRecebido: reais(false),
     /** Taxa cobrada de fato (maquininha, boleto); vazia = a prevista. */
     taxaEfetiva: reais(true),
-    /** Obrigatória (no núcleo) quando o valor recebido é diferente do valor da parcela; entra em linha nova. */
+    /** Obrigatória (no núcleo) quando o valor recebido é diferente do valor da parcela, salvo no recebimento parcial. */
     observacao: texto(2000),
     contaBancariaId,
+    /**
+     * Recebimento parcial (revisão 11/12/2026): o valor menor quita só a parte paga, e o saldo vira uma parcela nova,
+     * a receber. Sem a marca, o valor diferente é "diferença" (desconto ou tarifa) e quita a parcela.
+     */
+    parcial: z.boolean({ error: "Valor inválido" }).optional().default(false),
   });
 }
 

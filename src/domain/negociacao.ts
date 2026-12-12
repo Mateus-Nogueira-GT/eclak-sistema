@@ -154,6 +154,30 @@ export const mesmaForma = (a: FormaPagamento, b: FormaPagamento): boolean =>
 
 const pixOuCartaoDireto = (f: FormaPagamento) => (f.tipo === "pix" || f.tipo === "cartao_fornecedor") && f.parcelas === 1;
 
+const ehTaxaAutomatica = (i: ItemSnapshot) => i.automatico || i.tipo === "Taxa";
+// Campo a campo: o snapshot lido do jsonb volta com as chaves em outra ordem.
+const mesmaCotacao = (x: CotacaoSnapshot, y: CotacaoSnapshot) =>
+  x.id === y.id && cotacaoIgualABase(x, y) && x.valorBrl === y.valorBrl && Boolean(x.ajustadoPeloDiretor) === Boolean(y.ajustadoPeloDiretor);
+
+/**
+ * A negociação só inclui itens (revisão 11/12/2026, "cobrar à parte")? Os passageiros são os mesmos, todo item da
+ * versão vendida continua com os mesmos dados e as mesmas cotações escolhida e precificada, e há ao menos um item
+ * novo. A taxa de roteiro automática fica de fora: incluir um item pode criá-la ou mudá-la.
+ */
+export function soInclusaoDeItens(antes: Snapshot, depois: Snapshot): boolean {
+  const ids = (ps: Snapshot["passageiros"]) => ps.map((p) => p.id).sort().join(",");
+  if (ids(antes.passageiros) !== ids(depois.passageiros)) return false;
+  const vendidos = antes.itens.filter((i) => !ehTaxaAutomatica(i));
+  const vivos = depois.itens.filter((i) => !ehTaxaAutomatica(i));
+  for (const a of vendidos) {
+    const b = vivos.find((i) => i.id === a.id);
+    if (!b) return false;
+    if (b.tipo !== a.tipo || b.cidade !== a.cidade || b.servico !== a.servico || b.checkin !== a.checkin || b.checkout !== a.checkout || b.diarias !== a.diarias) return false;
+    if (!mesmaCotacao(b.escolhida, a.escolhida) || !mesmaCotacao(b.precificada, a.precificada)) return false;
+  }
+  return vivos.some((i) => !vendidos.some((a) => a.id === i.id));
+}
+
 /**
  * Forma acordada que fecha a venda sem nova aprovação (revisão 11/12/2026): a mesma forma, ou Pix e cartão direto no
  * fornecedor entre si, que a proposta mostra juntos ("Pix / cartão direto no fornecedor"). O servidor ainda confere
@@ -176,13 +200,22 @@ export type ParcelaEstado = {
   meio: MeioRecebimento;
   taxaPrevista: bigint;
   temAnexo: boolean;
+  /** Parcela criada por uma cobrança à parte (revisão 11/12/2026): fica fixa nas negociações seguintes. */
+  aParte: boolean;
 };
+
+/**
+ * Cobrança à parte de uma negociação que só inclui itens (revisão 11/12/2026): a diferença vira parcela(s) nova(s)
+ * na forma e no vencimento escolhidos, sem mexer nas parcelas combinadas. `taxa`: a taxa prevista da forma sobre a
+ * diferença, em centavos (string), calculada no envio.
+ */
+export type CobrancaAParte = { forma: FormaPagamento; vencimento: string; taxa: string };
 
 export type PlanoParcelas = {
   mudou: boolean;
   alterar: { id: string; valor: bigint; vencimento: string; meio: MeioRecebimento; taxaPrevista: bigint; totalParcelas: number }[];
   apagar: string[];
-  criar: { numero: number; valor: bigint; vencimento: string; meio: MeioRecebimento; taxaPrevista: bigint; totalParcelas: number }[];
+  criar: { numero: number; valor: bigint; vencimento: string; meio: MeioRecebimento; taxaPrevista: bigint; totalParcelas: number; aParte?: true }[];
   /** Números das parcelas com vencimento novo (pendência da conferência). */
   provisorias: number[];
 };
@@ -206,9 +239,10 @@ export function replanejarParcelas(e: {
   hoje: string;
 }): PlanoParcelas | RecusaParcelas {
   const { parcelas, totalNovo, formaAntiga, formaNova, taxaNova, hoje } = e;
-  const rec = parcelas.filter((p) => p.status === "recebida");
+  // A parcela à parte em aberto fica fixa como a recebida: outra negociação não a reaproveita nem a apaga.
+  const rec = parcelas.filter((p) => p.status === "recebida" || (p.status === "a_receber" && p.aParte));
   const can = parcelas.filter((p) => p.status === "cancelada");
-  const abertas = parcelas.filter((p) => p.status === "a_receber").sort((a, b) => a.numero - b.numero);
+  const abertas = parcelas.filter((p) => p.status === "a_receber" && !p.aParte).sort((a, b) => a.numero - b.numero);
   const R = somaBig(rec.map((p) => p.valor));
   const C = somaBig(can.map((p) => p.valor));
   const A = totalNovo - R - C;
@@ -272,6 +306,33 @@ export function replanejarParcelas(e: {
   });
 
   return { mudou: true, alterar, apagar: sobram.map((p) => p.id), criar, provisorias: criar.map((c) => c.numero) };
+}
+
+/**
+ * Parcelas da cobrança à parte (revisão 11/12/2026): a diferença entre o total novo e as parcelas não canceladas vira
+ * parcela(s) nova(s) na forma e a partir do vencimento escolhidos (mês a mês), marcadas `aParte`. As parcelas que já
+ * existem mudam só o total de parcelas. Sem diferença, nada muda; total menor que o combinado é R3.
+ */
+export function parcelasAParte(e: { parcelas: ParcelaEstado[]; totalNovo: bigint; cobranca: CobrancaAParte }): PlanoParcelas | RecusaParcelas {
+  const { parcelas, totalNovo, cobranca } = e;
+  const combinado = somaBig(parcelas.filter((p) => p.status !== "cancelada").map((p) => p.valor));
+  const extra = totalNovo - combinado;
+  if (extra < 0n) return { codigo: "R3", total: totalNovo, minimo: combinado };
+  if (extra === 0n) return { mudou: false, alterar: [], apagar: [], criar: [], provisorias: [] };
+  let k = Math.max(1, cobranca.forma.parcelas);
+  if (BigInt(k) > extra) k = Number(extra);
+  const cron = cronogramaRecebimento(extra, k, cobranca.vencimento);
+  const taxas = alocarTaxasPrevistas(BigInt(cobranca.taxa), cron.map((c) => c.valor));
+  const N = parcelas.length + k;
+  const maior = parcelas.reduce((m, p) => Math.max(m, p.numero), 0);
+  const meio = meioDaForma(cobranca.forma);
+  return {
+    mudou: true,
+    alterar: parcelas.map((p) => ({ id: p.id, valor: p.valor, vencimento: p.vencimento, meio: p.meio, taxaPrevista: p.taxaPrevista, totalParcelas: N })),
+    apagar: [],
+    criar: cron.map((c, i) => ({ numero: maior + 1 + i, valor: c.valor, vencimento: c.vencimento, meio, taxaPrevista: taxas[i], totalParcelas: N, aParte: true as const })),
+    provisorias: [],
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -713,7 +774,16 @@ export type EstadoVenda = {
   hoje: string;
 };
 
-export type VersaoNova = { id: string; numero: number; snapshot: Snapshot; preco: bigint; forma: FormaPagamento; resultado: ResultadoVersao };
+export type VersaoNova = {
+  id: string;
+  numero: number;
+  snapshot: Snapshot;
+  preco: bigint;
+  forma: FormaPagamento;
+  resultado: ResultadoVersao;
+  /** Negociação que só inclui itens, cobrada à parte (revisão 11/12/2026). */
+  cobrancaAParte?: CobrancaAParte | null;
+};
 
 /** R13: lista vazia (sem `alheio`) ou com pessoa que não é do cliente, ou removida (`alheio`, de `conferirPassageiros`). */
 export type Recusa = { codigo: "R1" | "R2" | "R10" } | { codigo: "R13"; alheio?: true } | RecusaParcelas | RecusaContas;
@@ -843,21 +913,26 @@ export function planejarAplicacao(
   const novos = ctx.passageirosNovos;
 
   if (estado.conciliada) recusas.push({ codigo: "R1" });
-  if (estado.cartaoDireto || nova.forma.tipo === "cartao_fornecedor") recusas.push({ codigo: "R2" });
+  // Cobrança à parte (só inclusão, mesma forma da venda): o cartão direto da venda fica como está (revisão 11/12/2026).
+  const aParte = nova.cobrancaAParte ?? null;
+  const aParteValida = aParte !== null && mesmaForma(nova.forma, estado.forma) && aParte.forma.tipo !== "cartao_fornecedor";
+  if (!aParteValida && (estado.cartaoDireto || nova.forma.tipo === "cartao_fornecedor")) recusas.push({ codigo: "R2" });
   const mesmosPassageiros = novos === null || mesmoConjunto(novos, estado.passageiros);
   if (mesmosPassageiros && nadaMudou({ snapshot: estado.versao.snapshot, preco: estado.versao.preco, forma: estado.forma }, nova)) {
     recusas.push({ codigo: "R10" });
   }
   if (novos !== null && novos.length === 0) recusas.push({ codigo: "R13" });
 
-  const parcelas = replanejarParcelas({
-    parcelas: estado.parcelas,
-    totalNovo: total,
-    formaAntiga: estado.forma,
-    formaNova: nova.forma,
-    taxaNova: BigInt(nova.resultado.taxa),
-    hoje: estado.hoje,
-  });
+  const parcelas = aParteValida
+    ? parcelasAParte({ parcelas: estado.parcelas, totalNovo: total, cobranca: aParte })
+    : replanejarParcelas({
+        parcelas: estado.parcelas,
+        totalNovo: total,
+        formaAntiga: estado.forma,
+        formaNova: nova.forma,
+        taxaNova: BigInt(nova.resultado.taxa),
+        hoje: estado.hoje,
+      });
   if ("codigo" in parcelas) recusas.push(parcelas);
   const contas = planejarContas({ contas: estado.contas, antes: estado.versao.snapshot, depois: nova.snapshot, modalidades: ctx.modalidades, fim: estado.fim });
   if (!Array.isArray(contas)) recusas.push(contas);
@@ -892,8 +967,8 @@ export function mensagemDaRecusa(r: Recusa, estrategico: boolean, nomes?: { cart
         : "Esta viagem não aceita mais negociação. Fale com o financeiro.";
     case "R2":
       return estrategico
-        ? "Cartão direto: o repasse liga a parcela às contas do fornecedor; refazer quebraria o repasse esperado."
-        : "Venda paga no cartão do fornecedor: a negociação depois da venda é feita com o financeiro, fora do sistema.";
+        ? "Cartão direto: o repasse liga a parcela às contas do fornecedor; refazer quebraria o repasse esperado. Para incluir itens, marque \"Cobrar a diferença à parte\"."
+        : "Venda paga no cartão do fornecedor: só dá para incluir itens, cobrando a diferença à parte.";
     case "R3":
       return estrategico
         ? `O novo total (${formatarReais(r.total)}) é menor que o já recebido e cancelado (${formatarReais(r.minimo)}). Envie a negociação com total de pelo menos ${formatarReais(r.minimo)} e registre a devolução da diferença ao cliente em Reembolsos (Pix, transferência ou crédito).`

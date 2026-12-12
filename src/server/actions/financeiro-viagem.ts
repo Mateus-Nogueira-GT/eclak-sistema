@@ -444,6 +444,8 @@ export type BaixaParcelaEntrada = {
   taxaEfetiva?: string | null;
   observacao?: string | null;
   contaBancariaId: string;
+  /** Recebimento parcial: o saldo vira uma parcela nova, a receber. */
+  parcial?: boolean;
 };
 
 /**

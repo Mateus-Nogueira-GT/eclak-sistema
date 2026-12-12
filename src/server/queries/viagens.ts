@@ -617,15 +617,11 @@ export async function obterPrecificacao(viagemId: string): Promise<FichaPrecific
       passageiros: neg.n.passageiros,
     };
   }
-  // Versão vigente (spec §6.2): a da venda depois da venda; antes, a aprovada. Só a forma sai daqui.
+  // Forma vigente (spec §6.2): a da venda depois da venda (pode diferir da versão: Pix e cartão direto trocam no
+  // aceite, revisão 11/12/2026); antes, a da aprovada.
   const [vigente] =
     v.status === "vendida"
-      ? await db
-          .select({ forma: versoesPrecificacao.forma })
-          .from(vendas)
-          .innerJoin(versoesPrecificacao, eq(versoesPrecificacao.id, vendas.versaoId))
-          .where(eq(vendas.viagemId, v.id))
-          .limit(1)
+      ? await db.select({ forma: vendas.forma }).from(vendas).where(eq(vendas.viagemId, v.id)).limit(1)
       : v.versaoAprovadaId
         ? await db.select({ forma: versoesPrecificacao.forma }).from(versoesPrecificacao).where(eq(versoesPrecificacao.id, v.versaoAprovadaId))
         : [];

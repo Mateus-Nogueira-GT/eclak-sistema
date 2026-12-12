@@ -114,7 +114,7 @@ export function FormularioCliente({
   }
 
   const sugerido = v.tipo && v.titular.nome.trim() ? nomeDoGrupo(v.tipo, v.titular.nome) : "";
-  const paraFaturar = preCadastro ? <span className="mt-1 block text-[12px] text-cinza">necessário para faturar</span> : null;
+  const paraFaturar = preCadastro ? <span className="mt-1 block text-[12px] text-cinza">necessário antes do embarque</span> : null;
   const marca = (chave: string) => (erros[chave] ? "!border-ouro bg-ouro/15" : "");
   const erro = (chave: string) =>
     erros[chave] ? <span className="mt-1 block text-[12px] text-texto">{erros[chave]}</span> : null;
@@ -219,7 +219,7 @@ export function FormularioCliente({
           <div className="mt-4 grid grid-cols-1 gap-4 px-6 sm:grid-cols-2 lg:grid-cols-3">
             {campoPessoa("Nome completo", v.titular.nome, (x) => mudarTitular("nome", x), "titular.nome", { className: "sm:col-span-2" })}
             {campoPessoa("Nascimento", v.titular.nascimento, (x) => mudarTitular("nascimento", x), "titular.nascimento", { type: "date" })}
-            {campoPessoa("CPF", v.titular.cpf, (x) => mudarTitular("cpf", x), "titular.cpf", { placeholder: "000.000.000-00", faturar: true, mascara: mascararCpf })}
+            {campoPessoa("CPF", v.titular.cpf, (x) => mudarTitular("cpf", x), "titular.cpf", { placeholder: "000.000.000-00", mascara: mascararCpf })}
             {campoPessoa("Passaporte", v.titular.passaporte, (x) => mudarTitular("passaporte", x), "titular.passaporte", { faturar: true })}
             {campoPessoa("Validade do passaporte", v.titular.validadePassaporte, (x) => mudarTitular("validadePassaporte", x), "titular.validadePassaporte", { type: "date", faturar: true })}
           </div>

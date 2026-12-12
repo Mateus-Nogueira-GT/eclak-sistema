@@ -24,7 +24,7 @@ export function recebe(perfil: Perfil, setor: Setor): boolean {
 export type TipoAvisoPainel = Aviso["tipo"];
 /**
  * Os avisos que só a central mostra (spec 5b §8.3; da etapa 2 dos ajustes, `venda_a_completar`; da etapa 3, pré-cadastro
- * e dados para faturar, §8.5; da etapa 4, `negociacao_a_conferir`, §6.9).
+ * §8.5; da etapa 4, `negociacao_a_conferir`, §6.9).
  */
 export const TIPOS_AVISO_CENTRAL = [
   "tarefa_vencida",

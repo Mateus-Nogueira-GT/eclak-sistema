@@ -25,6 +25,7 @@ import {
   MSG_PARCELA_CANCELADA,
   MSG_PARCELA_EM_ABERTO,
   MSG_PARCELA_RECEBIDA,
+  MSG_PARCIAL_MAIOR,
   MSG_REPASSE_ESTRANGEIRA,
   MSG_REPASSE_MAIOR,
   MSG_USE_REPASSE,
@@ -33,6 +34,7 @@ import {
   type ComissaoRecebidaValidada,
 } from "@/domain/venda-entrada";
 import type { RepasseValidado } from "@/domain/financeiro-entrada";
+import { alocarTaxasPrevistas } from "@/domain/venda";
 import { registrarAuditoria } from "@/server/auditoria";
 import type { Transacao } from "@/server/db/client";
 import {
@@ -243,9 +245,51 @@ export function baixarParcelaNa(tx: Transacao, usuarioId: string, parcelaId: str
     if (p.meio === "cartao_fornecedor") return USE_REPASSE;
     const recusa = recusaParcelaFechada(p);
     if (recusa) return recusa;
-    if (dados.valorRecebido !== p.valor && !dados.observacao) return falha(MSG_DIFERENCA_RECEBIDA, "observacao");
+    if (dados.parcial) {
+      if (dados.valorRecebido >= p.valor || dados.valorRecebido <= 0n) return falha(MSG_PARCIAL_MAIOR, "valorRecebido");
+    } else if (dados.valorRecebido !== p.valor && !dados.observacao) return falha(MSG_DIFERENCA_RECEBIDA, "observacao");
     const semConta = await recusaContaBancaria(t, dados.contaBancariaId);
     if (semConta) return semConta;
+    if (dados.parcial) {
+      // A parcela fica com o valor pago; o saldo nasce numa parcela nova, no fim, com o mesmo meio e vencimento. A
+      // taxa prevista se divide na proporção. Todas as parcelas da venda passam a contar uma a mais.
+      const saldo = p.valor - dados.valorRecebido;
+      const [taxaPaga, taxaSaldo] = alocarTaxasPrevistas(p.taxaPrevista, [dados.valorRecebido, saldo]);
+      const irmas = await t.select().from(parcelasReceber).where(eq(parcelasReceber.vendaId, p.vendaId)).for("update");
+      const total = irmas.length + 1;
+      const maior = irmas.reduce((m, q) => Math.max(m, q.numero), 0);
+      for (const q of irmas) {
+        if (q.id === p.id) continue;
+        await t.update(parcelasReceber).set({ totalParcelas: total }).where(eq(parcelasReceber.id, q.id));
+        await auditarAlteracao(t, usuarioId, "parcelas_receber", q, { totalParcelas: total });
+      }
+      const [nova] = await t
+        .insert(parcelasReceber)
+        .values({
+          viagemId: p.viagemId,
+          vendaId: p.vendaId,
+          numero: maior + 1,
+          totalParcelas: total,
+          vencimento: p.vencimento,
+          valor: saldo,
+          meio: p.meio,
+          taxaPrevista: taxaSaldo,
+          observacao: `Saldo da parcela ${p.numero}`,
+        })
+        .returning();
+      await registrarAuditoria(t, { usuarioId, tabela: "parcelas_receber", registroId: nova.id, acao: "criar", depois: Object.fromEntries(Object.entries(nova).filter(([k]) => k !== "id")) });
+      return {
+        status: "recebida",
+        valor: dados.valorRecebido,
+        taxaPrevista: taxaPaga,
+        totalParcelas: total,
+        recebidaEm: dados.recebidaEm,
+        valorRecebido: dados.valorRecebido,
+        taxaEfetiva: dados.taxaEfetiva,
+        contaBancariaId: dados.contaBancariaId,
+        observacao: juntarObservacao(p.observacao, dados.observacao ?? `Recebimento parcial; saldo na parcela ${maior + 1}`),
+      };
+    }
     return {
       status: "recebida",
       recebidaEm: dados.recebidaEm,

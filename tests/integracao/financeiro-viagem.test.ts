@@ -285,6 +285,48 @@ describe("recebimento diferente do valor e parcela cancelada na margem real", ()
     expect(await comSessao(x.fin.id, () => baixarParcela(x.parcelas[1].id, { contaBancariaId: cb, recebidaEm: "2026-11-21", valorRecebido: reais(x.parcelas[1].valor) }))).toEqual({ ok: true });
   });
 
+  describe("recebimento parcial (revisão 11/12/2026)", () => {
+    const parcelasDa = (vendaId: string) => db.select().from(parcelasReceber).where(eq(parcelasReceber.vendaId, vendaId)).orderBy(asc(parcelasReceber.numero));
+
+    it("divide a parcela: a recebida fica com o valor pago e nasce a do saldo, no mesmo meio e vencimento; a soma não muda", async () => {
+      const x = await vendida();
+      const p = x.parcelas[1];
+      const antes = await parcelasDa(x.vendaId);
+      const somaAntes = antes.reduce((a, q) => a + q.valor, 0n);
+      const taxaAntes = antes.reduce((a, q) => a + q.taxaPrevista, 0n);
+      expect(await comSessao(x.fin.id, () => baixarParcela(p.id, { contaBancariaId: cb, recebidaEm: "2026-11-21", valorRecebido: "1000,00", parcial: true }))).toEqual({ ok: true });
+      const depois = await parcelasDa(x.vendaId);
+      expect(depois).toHaveLength(antes.length + 1);
+      expect(depois.reduce((a, q) => a + q.valor, 0n)).toBe(somaAntes);
+      expect(depois.reduce((a, q) => a + q.taxaPrevista, 0n)).toBe(taxaAntes);
+      const recebida = depois.find((q) => q.id === p.id)!;
+      expect(recebida).toMatchObject({ status: "recebida", valor: 100000n, valorRecebido: 100000n });
+      const saldo = depois.at(-1)!;
+      expect(saldo).toMatchObject({ status: "a_receber", valor: p.valor - 100000n, vencimento: p.vencimento, meio: p.meio, numero: antes.length + 1 });
+      for (const q of depois) expect(q.totalParcelas).toBe(antes.length + 1);
+      // O resumo mostra o saldo a receber, sem diferença no recebimento.
+      const r = await estrategico(x.fin.id, x.viagemId);
+      expect(r.f.resumo.diferencaRecebimento).toBe(0n);
+      expect(r.f.resumo.aReceber).toBe(somaAntes - 100000n);
+      // Desfazer a baixa da parte recebida: volta a receber com o valor dela; o saldo continua.
+      expect(await comSessao(x.fin.id, () => desfazerBaixaParcela(p.id))).toEqual({ ok: true });
+      const desfeita = await parcelasDa(x.vendaId);
+      expect(desfeita.find((q) => q.id === p.id)).toMatchObject({ status: "a_receber", valor: 100000n });
+      expect(desfeita.reduce((a, q) => a + q.valor, 0n)).toBe(somaAntes);
+    });
+
+    it("parcial com valor igual ou maior que a parcela é recusado; sem a marca, o valor menor continua sendo diferença", async () => {
+      const x = await vendida();
+      const p = x.parcelas[1];
+      expect(await comSessao(x.fin.id, () => baixarParcela(p.id, { contaBancariaId: cb, recebidaEm: "2026-11-21", valorRecebido: reais(p.valor), parcial: true }))).toMatchObject({
+        ok: false,
+        erro: "O recebimento parcial precisa ser menor que o valor da parcela",
+      });
+      expect(await comSessao(x.fin.id, () => baixarParcela(p.id, { contaBancariaId: cb, recebidaEm: "2026-11-21", valorRecebido: "1000,00" }))).toMatchObject({ ok: false });
+      expect(await parcelasDa(x.vendaId)).toHaveLength(x.parcelas.length);
+    });
+  });
+
   it("parcela cancelada sai da receita (parte do pacote) e das taxas; ponte 'Parcela cancelada: 2 de 2'", async () => {
     const x = await vendida();
     const p = x.parcelas[1];

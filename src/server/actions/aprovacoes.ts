@@ -23,7 +23,7 @@ import { motivoNegociacaoSchema, MSG_NEGOCIACAO_ENVIADA, MSG_VIAGEM_VENDIDA } fr
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { db, type Transacao } from "@/server/db/client";
-import { negociacoes, versoesPrecificacao, viagens, type NegociacaoLinha } from "@/server/db/schema";
+import { negociacoes, versoesPrecificacao, viagens, type NegociacaoLinha, vendas } from "@/server/db/schema";
 import { Desfazer } from "@/server/financeiro/baixas-viagem";
 import { regrasDaVersao, regrasVigentes } from "@/server/queries/regras";
 import { travarViagem } from "@/server/trava-viagem";
@@ -53,6 +53,11 @@ export type EnvioEntrada = {
    * Vazio = preço da fórmula na forma.
    */
   valorNegociado?: string | null;
+  /**
+   * Só depois da venda, numa negociação que apenas inclui itens (revisão 11/12/2026): cobrar a diferença à parte, na
+   * forma e a partir do vencimento escolhidos, sem mexer nas parcelas combinadas. A forma da versão fica a da venda.
+   */
+  aParte?: { forma: FormaPagamento; vencimento: string } | null;
 };
 
 /**
@@ -209,7 +214,8 @@ export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada)
     if (!ehUuid(viagemId)) return ORCAMENTO_NAO_ENCONTRADO;
     const p = envioSchema((await regrasVigentes()).valores.parcelamentoMaximo).safeParse(dados);
     if (!p.success) return falhaDeValidacao(p.error);
-    const { forma, alteracao } = p.data;
+    const { alteracao } = p.data;
+    let forma = p.data.forma;
     const estrategico = veCamadaEstrategica(usuario.perfil);
     // Motivo da negociação: obrigatório (de 10 a 1.000); depois da venda, sem ele vale o da negociação aberta.
     const lerMotivo = (padrao: string | null): string | Falha => {
@@ -242,6 +248,12 @@ export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada)
         // A versão vigente (a aprovada antes da venda; a da venda depois) só importa para a negociação: rateio,
         // herança e automática.
         const vigente = vendida ? vigenteVenda : negociacao ? await versaoVigenteNa(tx, v) : null;
+        // Cobrança à parte (revisão 11/12/2026): só depois da venda; a forma da versão fica a da venda.
+        const aParte = vendida && n ? p.data.aParte : null;
+        if (aParte && n) {
+          const [venda] = await tx.select({ forma: vendas.forma }).from(vendas).where(eq(vendas.id, n.vendaId));
+          forma = venda.forma as FormaPagamento;
+        }
         const agora = new Date();
         // Revisão interna: só perfis com camada estratégica podem informar um preço diferente da fórmula; os demais
         // sempre usam o calculado. Negociação: só o valor negociado (o `preco` estratégico é ignorado, N6).
@@ -249,7 +261,7 @@ export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada)
         const m = await montarVersaoNa(
           tx,
           v,
-          { forma, tipo, valorNegociado: negociacao ? p.data.valorNegociado : null, precoEstrategico: !negociacao && estrategico ? p.data.preco : null },
+          { forma, tipo, valorNegociado: negociacao && !aParte ? p.data.valorNegociado : null, precoEstrategico: !negociacao && estrategico ? p.data.preco : null, aParte },
           { vigente, negociacao: n, usuarioId: usuario.id },
         );
         if ("ok" in m) throw new FalhaDoEnvio(m);
@@ -278,6 +290,7 @@ export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada)
             motivo,
             margemMinimaPct,
             aprovadaAutomaticamente: automatica,
+            cobrancaAParte: m.cobrancaAParte,
             // Depois da venda, a versão é da venda (aplicada a ela na aprovação).
             vendaId: n ? n.vendaId : null,
             enviadoPor: usuario.id,
@@ -504,10 +517,11 @@ export async function aprovarComAjuste(
             rateio,
             resultado,
             alteracao: "Ajuste do Diretor",
-            // A nova herda da ajustada o tipo, o motivo e a venda (spec §6.1).
+            // A nova herda da ajustada o tipo, o motivo, a venda e a cobrança à parte (spec §6.1).
             tipo: ver.tipo,
             motivo: ver.motivo,
             vendaId: ver.vendaId,
+            cobrancaAParte: ver.cobrancaAParte,
             enviadoPor: usuario.id,
             enviadoEm: agora,
             decididoPor: usuario.id,

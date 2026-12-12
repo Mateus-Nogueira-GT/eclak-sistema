@@ -389,7 +389,7 @@ const SEM_PASSAPORTE_DE_PROPOSITO = "Marina Ribeiro";
 
 /**
  * Dados para faturar das vendas do seed (P8): CPF do titular e passaporte de quem viaja, só onde está nulo. Marina
- * Ribeiro fica sem passaporte de propósito, para a central e a fila mostrarem "Faltam dados para faturar".
+ * Ribeiro fica sem passaporte de propósito (aviso de embarque; desde 11/12/2026 não trava a fatura).
  */
 async function completarDadosParaFaturar(sql: Sql): Promise<void> {
   const grupos = ["Família Ribeiro", "Casal Vasconcelos", "Família Teixeira"];

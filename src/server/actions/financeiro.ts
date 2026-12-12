@@ -599,7 +599,7 @@ async function baixarPeloPrevisto(tx: Transacao, usuarioId: string, l: LinhaLote
       return baixarLancamentoNa(tx, usuarioId, l.id, { data, valorPago: l.valorPrevisto, juros: 0n, desconto: 0n, contaBancariaId, observacao: null });
     case "parcela":
       // Taxa prevista como efetiva (cartão e boleto); valor recebido = o da parcela.
-      return baixarParcelaNa(tx, usuarioId, l.id, { recebidaEm: data, valorRecebido: l.valorPrevisto, taxaEfetiva: l.taxa, observacao: null, contaBancariaId });
+      return baixarParcelaNa(tx, usuarioId, l.id, { recebidaEm: data, valorRecebido: l.valorPrevisto, taxaEfetiva: l.taxa, observacao: null, contaBancariaId, parcial: false });
     case "pagamento": {
       // Só BRL chega aqui (moeda estrangeira exige baixa individual): o valor pago é o valor original da linha.
       const [p] = await tx.select({ valorOriginal: pagamentosFornecedor.valorOriginal }).from(pagamentosFornecedor).where(eq(pagamentosFornecedor.id, l.id));

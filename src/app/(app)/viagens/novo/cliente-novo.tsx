@@ -208,7 +208,7 @@ export function FormularioViagemClienteNovo({ filial: filialInicial, nome: nomeI
         </fieldset>
 
         <p className="mx-6 mt-5 text-[13px] text-cinza">
-          O cliente fica em pré-cadastro. Complete depois da venda; a fatura só sai com o CPF do titular e o passaporte de quem viaja.
+          O cliente fica em pré-cadastro. Complete o cadastro depois da venda; os passaportes são cobrados antes do embarque.
         </p>
       </Card>
 

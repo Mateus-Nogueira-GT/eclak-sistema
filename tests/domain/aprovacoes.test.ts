@@ -69,7 +69,15 @@ describe("forma de pagamento da versão", () => {
       tipo: "revisao_interna",
       motivo: null,
       valorNegociado: null,
+      aParte: null,
     });
+    // Cobrança à parte: Pix, boleto ou cartão com vencimento; nunca no cartão do fornecedor.
+    expect(e.parse({ forma: { tipo: "pix", parcelas: 1 }, alteracao: "", aParte: { forma: { tipo: "boleto", parcelas: 2 }, vencimento: "2027-01-05" } }).aParte).toEqual({
+      forma: { tipo: "boleto", parcelas: 2 },
+      vencimento: "2027-01-05",
+    });
+    expect(e.safeParse({ forma: { tipo: "pix", parcelas: 1 }, alteracao: "", aParte: { forma: { tipo: "cartao_fornecedor", parcelas: 1 }, vencimento: "2027-01-05" } }).success).toBe(false);
+    expect(e.safeParse({ forma: { tipo: "pix", parcelas: 1 }, alteracao: "", aParte: { forma: { tipo: "pix", parcelas: 1 }, vencimento: "" } }).success).toBe(false);
     expect(e.parse({ preco: "50.000,10", forma: { tipo: "pix", parcelas: 1 }, alteracao: "Primeira" }).preco).toBe(5000010n);
     const r = e.safeParse({ preco: "abc", forma: { tipo: "pix", parcelas: 1 }, alteracao: "" });
     expect(r.success ? null : r.error.issues[0].message).toBe("Valor inválido");

@@ -621,20 +621,15 @@ describe("pré-cadastro na viagem", () => {
     );
     if (!pre.ok) throw new Error(pre.erro);
     const cad = (id: string) => comSessao(u.id, () => cadastroDaViagem(id));
-    expect(await cad(pre.viagemId)).toEqual({ clienteId: pre.clienteId, preCadastro: true, clienteExcluido: false, faltas: null });
-    expect(await cad(normal.id)).toEqual({ clienteId, preCadastro: false, clienteExcluido: false, faltas: null });
+    expect(await cad(pre.viagemId)).toEqual({ clienteId: pre.clienteId, preCadastro: true, clienteExcluido: false });
+    expect(await cad(normal.id)).toEqual({ clienteId, preCadastro: false, clienteExcluido: false });
     expect(await cad("00000000-0000-0000-0000-000000000000")).toBeNull();
     expect(await cad("nao-e-uuid")).toBeNull();
 
     await db.update(viagens).set({ status: "vendida", vendidaEm: new Date() }).where(eq(viagens.id, pre.viagemId));
-    expect(await cad(pre.viagemId)).toEqual({
-      clienteId: pre.clienteId,
-      preCadastro: true,
-      clienteExcluido: false,
-      faltas: { cpfTitular: true, semPassaporte: ["Helena Prado", "Rui Prado"] },
-    });
+    expect(await cad(pre.viagemId)).toEqual({ clienteId: pre.clienteId, preCadastro: true, clienteExcluido: false });
     await db.update(viagens).set({ conciliadaEm: new Date() }).where(eq(viagens.id, pre.viagemId));
-    expect(await cad(pre.viagemId)).toEqual({ clienteId: pre.clienteId, preCadastro: true, clienteExcluido: false, faltas: null });
+    expect(await cad(pre.viagemId)).toEqual({ clienteId: pre.clienteId, preCadastro: true, clienteExcluido: false });
 
     const lista = await comSessao(u.id, () => listarOrcamentos());
     expect(Object.fromEntries(lista.map((l) => [l.codigo, l.preCadastro]))).toEqual({ "ECL-0001-01": false, "ECL-0002-01": true });

@@ -512,6 +512,13 @@
       "when": 1796134072466,
       "tag": "0072_contas_excesso_pago",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1797072804139,
+      "tag": "0073_cobranca_a_parte",
+      "breakpoints": true
     }
   ]
 }

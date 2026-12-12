@@ -639,17 +639,20 @@ export async function previaDaNegociacao(viagemId: string, versaoId?: string): P
       if (!travada) throw new DesfazerPrevia(null);
       const vigente = await versaoVigenteNa(tx, travada);
       if (!vigente) throw new DesfazerPrevia(null);
+      // A forma da venda (pode diferir da versão: Pix e cartão direto trocam no aceite). Só inclusão: a prévia mostra
+      // a cobrança à parte (Pix em 7 dias), que é o padrão do envio.
+      const [venda] = await tx.select({ forma: vendas.forma }).from(vendas).where(eq(vendas.id, n.vendaId));
       const m = await montarVersaoNa(
         tx,
         travada,
-        { forma: vigente.forma as FormaPagamento, valorNegociado: null, tipo: "negociacao_cliente", precoEstrategico: null },
+        { forma: (venda?.forma ?? vigente.forma) as FormaPagamento, valorNegociado: null, tipo: "negociacao_cliente", precoEstrategico: null, aParte: "se_couber" },
         { vigente, negociacao: n, usuarioId: usuario.id },
       );
       if ("ok" in m) throw new DesfazerPrevia({ plano: null, recusas: [m.erro] });
       const r = await previaDaAplicacaoNa(
         tx,
         v.id,
-        { id: n.id, numero: 0, snapshot: m.snapshot, preco: m.preco, forma: m.forma, resultado: m.resultado, regrasVersaoId: m.regrasVersaoId, dias: m.dias, vendaId: n.vendaId, aplicadaEm: null },
+        { id: n.id, numero: 0, snapshot: m.snapshot, preco: m.preco, forma: m.forma, resultado: m.resultado, regrasVersaoId: m.regrasVersaoId, dias: m.dias, vendaId: n.vendaId, aplicadaEm: null, cobrancaAParte: m.cobrancaAParte },
         n.passageiros,
       );
       throw new DesfazerPrevia(r === null ? null : previaEmTexto(r));

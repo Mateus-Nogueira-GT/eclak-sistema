@@ -27,12 +27,13 @@ import { salvarRegras } from "@/server/actions/regras";
 import { regrasVigentes } from "@/server/queries/regras";
 import { aprovar, devolver, enviarParaAprovacao } from "@/server/actions/aprovacoes";
 import { alterarOrcamento, criarOrcamento, escolherCotacao, salvarCotacao, salvarItem, type ItemEntrada } from "@/server/actions/viagens";
-import { fecharVenda, pedirNovaForma, registrarNegociacao, type FechamentoEntrada } from "@/server/actions/vendas";
+import { completarVenda, fecharVenda, pedirNovaForma, registrarNegociacao, type FechamentoEntrada } from "@/server/actions/vendas";
+import { baixarRepasse } from "@/server/actions/financeiro";
 import { obterCliente } from "@/server/queries/clientes";
 import { obterPrecificacao } from "@/server/queries/viagens";
 import { listarPropostas } from "@/server/queries/vendas";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
-import { fornecedorPadrao } from "../helpers/venda";
+import { contaBancaria, fornecedorPadrao } from "../helpers/venda";
 
 const souza: ClienteEntrada = {
   tipo: "familia",
@@ -319,12 +320,26 @@ describe("fecharVenda", () => {
   });
 
   it("aprovada em Pix: o aceite em cartão direto no fornecedor fecha sem nova aprovação (revisão 11/12/2026)", async () => {
-    const { u, viagemId } = await aprovada({ tipo: "pix", parcelas: 1 });
+    const { u, viagemId, palazzo } = await aprovada({ tipo: "pix", parcelas: 1 });
     const r = await comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, forma: { tipo: "cartao_fornecedor", parcelas: 1 } }));
     expect(r).toMatchObject({ ok: true });
     const [vd] = await db.select().from(vendas).where(eq(vendas.viagemId, viagemId));
     expect(vd.forma).toMatchObject({ tipo: "cartao_fornecedor", parcelas: 1 });
     expect((await viagem(viagemId)).status).toBe("vendida");
+
+    // O resto do caminho do cartão direto: conferência com o fornecedor do cartão, repasse e a forma na ficha.
+    const fin = await criarUsuarioTeste("fin_operacional");
+    const [p] = await db.select().from(parcelasReceber).where(eq(parcelasReceber.vendaId, vd.id));
+    expect(p.meio).toBe("cartao_fornecedor");
+    expect(await comSessao(fin.id, () => completarVenda(vd.id, {
+      faturaNome: "Marcos Souza", faturaDocumento: "529.982.247-25", fornecedorCartaoId: palazzo,
+      parcelas: [{ id: p.id, vencimento: p.vencimento }],
+    }))).toEqual({ ok: true });
+    const cb = await contaBancaria(fin.id);
+    const [l] = await db.select().from(lancamentosFinanceiros).where(and(eq(lancamentosFinanceiros.origem, "parcela"), eq(lancamentosFinanceiros.id, p.id)));
+    const reais = (v: bigint) => `${v / 100n},${(v % 100n).toString().padStart(2, "0")}`;
+    expect(await comSessao(fin.id, () => baixarRepasse(p.id, { data: p.vencimento, valorRepassado: reais(l.valorPrevisto), contaBancariaId: cb }))).toEqual({ ok: true });
+    expect((await comSessao(u.id, () => obterPrecificacao(viagemId)))?.formaVigente).toBe("Cartão direto no fornecedor");
   });
 
   it("aprovada em Pix com taxa de cartão direto diferente nos Parâmetros: o cartão direto continua pedindo nova aprovação", async () => {

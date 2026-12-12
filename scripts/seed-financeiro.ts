@@ -118,8 +118,7 @@ async function semearLancamentos(sql: Sql, contas: Map<string, string>): Promise
 
 /**
  * Emite a fatura da venda do Casal Vasconcelos (a conciliada) pelo núcleo do app (uma vez; a numeração vem do
- * contador). Não é a da Família Ribeiro: Marina Ribeiro fica sem passaporte de propósito (seed-vendas), a regra da
- * fatura recusa a emissão, e a venda da Ribeiro fica na fila com "Faltam dados para faturar" (etapa 3 dos ajustes).
+ * contador). A da Família Ribeiro fica na fila (negociação a conferir).
  */
 async function emitirFaturas(sql: Sql): Promise<number> {
   const [v] = await sql`

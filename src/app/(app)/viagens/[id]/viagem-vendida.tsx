@@ -179,12 +179,17 @@ function FormBaixaParcela({ parcela, hoje, contas, onFechar }: { parcela: Parcel
   const [valor, setValor] = useState(reaisParaCampo(parcela.valor));
   const [taxa, setTaxa] = useState("");
   const [observacao, setObservacao] = useState("");
-  let diferente = false;
+  // Valor menor que a parcela: recebimento parcial (padrão, o saldo continua a receber) ou diferença (quita).
+  const [modo, setModo] = useState<"parcial" | "diferenca">("parcial");
+  let recebido: bigint | null = null;
   try {
-    diferente = lerReais(valor) !== parcela.valor;
+    recebido = lerReais(valor);
   } catch {
     // valor ilegível: o servidor responde com o erro do campo
   }
+  const menor = recebido !== null && recebido > 0n && recebido < parcela.valor;
+  const parcial = menor && modo === "parcial";
+  const diferente = recebido !== null && recebido !== parcela.valor && !parcial;
   return (
     <Formulario
       titulo={`Dar baixa na parcela ${parcela.numero}/${parcela.totalParcelas}`}
@@ -193,7 +198,7 @@ function FormBaixaParcela({ parcela, hoje, contas, onFechar }: { parcela: Parcel
       onFechar={onFechar}
       onEnviar={() =>
         acao.executar(
-          () => baixarParcela(parcela.id, { recebidaEm: data, valorRecebido: valor, taxaEfetiva: taxa || null, observacao: observacao || null, contaBancariaId: conta }),
+          () => baixarParcela(parcela.id, { recebidaEm: data, valorRecebido: valor, taxaEfetiva: taxa || null, observacao: observacao || null, contaBancariaId: conta, parcial }),
           onFechar,
         )
       }
@@ -208,6 +213,19 @@ function FormBaixaParcela({ parcela, hoje, contas, onFechar }: { parcela: Parcel
         <input className={`${inputCls} num ${marca(acao, "taxaEfetiva")}`} inputMode="decimal" placeholder="Deixe vazio para usar a prevista" value={taxa} onChange={(e) => setTaxa(e.target.value)} />
       </Campo>
       <CampoContaBancaria contas={contas} valor={conta} onChange={setConta} acao={acao} />
+      {menor && recebido !== null && (
+        <fieldset className="sm:col-span-2 lg:col-span-4 space-y-1.5 text-[14px] text-texto">
+          <legend className="mb-1 text-[12px] font-bold uppercase tracking-wide text-cinza">O valor é menor que a parcela</legend>
+          <label className="flex items-center gap-2">
+            <input type="radio" name={`modo-${parcela.id}`} checked={modo === "parcial"} onChange={() => setModo("parcial")} />
+            Recebimento parcial: o saldo de {formatarReais(parcela.valor - recebido)} continua a receber
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" name={`modo-${parcela.id}`} checked={modo === "diferenca"} onChange={() => setModo("diferenca")} />
+            Diferença (desconto ou tarifa): a parcela fica quitada
+          </label>
+        </fieldset>
+      )}
       <Campo label={diferente ? "Observação (obrigatória: valor diferente da parcela)" : "Observação (opcional)"} className="sm:col-span-2 lg:col-span-4">
         <input
           className={`${inputCls} ${marca(acao, "observacao")}`}

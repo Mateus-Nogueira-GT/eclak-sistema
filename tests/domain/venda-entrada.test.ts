@@ -128,7 +128,9 @@ describe("entradas do financeiro da viagem", () => {
       taxaEfetiva: null,
       observacao: null,
       contaBancariaId: CB,
+      parcial: false,
     });
+    expect(baixaParcelaSchema(HOJE).parse({ contaBancariaId: CB, recebidaEm: "2026-11-21", valorRecebido: "10", parcial: true }).parcial).toBe(true);
     expect(baixaParcelaSchema(HOJE).parse({ contaBancariaId: CB, recebidaEm: "2026-11-21", valorRecebido: "10", taxaEfetiva: "1,50" }).taxaEfetiva).toBe(150n);
     expect(baixaParcelaSchema(HOJE).parse({ contaBancariaId: CB, recebidaEm: "2026-11-21", valorRecebido: "10", observacao: "  Tarifa  " }).observacao).toBe("Tarifa");
     expect(baixaParcelaSchema(HOJE).parse({ contaBancariaId: CB, recebidaEm: "2026-11-21", valorRecebido: "10", observacao: "  " }).observacao).toBeNull();
