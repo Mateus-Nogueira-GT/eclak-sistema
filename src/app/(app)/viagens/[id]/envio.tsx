@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { Botao, Campo, Card, CardHeader, Select, inputCls } from "@/components/ui";
 import { MSG_SEM_ITEM_COTADO, formaDoRotulo, msgSemCotacao } from "@/domain/aprovacoes";
@@ -60,6 +60,8 @@ export function Envio({
   const [parcelas, setParcelas] = useState("4");
   const [preco, setPreco] = useState("");
   const [precoMexido, setPrecoMexido] = useState(false);
+  // O clique que dá foco ao campo de preço não pode desfazer a seleção (no Safari, o mouseup a desfaz).
+  const acabouDeFocar = useRef(false);
   const [alteracao, setAlteracao] = useState("");
   const [localErro, setLocalErro] = useState<string | null>(null);
   // Cobrança à parte (revisão 11/12/2026): sugerida quando a negociação só inclui itens.
@@ -254,7 +256,10 @@ export function Envio({
               placeholder={boleto || manter || !sugerido ? "Calculado pelo sistema" : undefined}
               value={campoPreco}
               // Ao entrar no campo, o valor sugerido fica selecionado: o que se digita o substitui.
-              onFocus={(e) => e.currentTarget.select()}
+              onFocus={(e) => { e.currentTarget.select(); acabouDeFocar.current = true; }}
+              onMouseUp={(e) => { if (acabouDeFocar.current) e.preventDefault(); acabouDeFocar.current = false; }}
+              onKeyDown={() => { acabouDeFocar.current = false; }}
+              onBlur={() => { acabouDeFocar.current = false; }}
               onChange={(e) => { setPreco(e.target.value); setPrecoMexido(true); a.limparCampo("preco"); }}
             />
             {msgCampo("preco")}
