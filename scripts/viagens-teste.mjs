@@ -122,7 +122,7 @@ async function cotar(servico, valor, fornecedor, modalidade = "Net") {
   await page.locator("tr", { hasText: servico }).first().getByRole("button", { name: "Cotação" }).click();
   await esperar(500);
   await page.getByLabel(/^Valor em/).pressSequentially(valor);
-  const campo = page.locator('label:has-text("Fornecedor") input').first();
+  const campo = page.locator('label:has(> span:text-is("Fornecedor")) input').first();
   await campo.pressSequentially(fornecedor);
   await esperar(600);
   const existente = page.getByRole("option", { name: fornecedor, exact: true });
