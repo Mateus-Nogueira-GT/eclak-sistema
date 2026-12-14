@@ -13,6 +13,7 @@ import {
   type Idioma,
 } from "@/domain/roteiro";
 import { tarefasDoRoteiro } from "@/domain/tarefas";
+import { PERFIS_VALORES } from "@/domain/perfis";
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { db, type Transacao } from "@/server/db/client";
@@ -20,7 +21,7 @@ import { itensViagem, roteiros, viagens } from "@/server/db/schema";
 import { criarTarefasAutomaticas } from "@/server/operacao/tarefas-automaticas";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
-// Qualquer usuário ativo (os cinco perfis). Toda escrita lê o roteiro `for update` e audita na mesma transação.
+// Qualquer perfil ativo, inclusive Somente roteiros. Toda escrita lê o roteiro `for update` e audita na mesma transação.
 // Só `salvarRoteiro` e `trazerHoteisEVoos` mudam `atualizado_em` (D32): as ações de status gravam só as próprias colunas,
 // então um editor aberto não entra em conflito por causa de uma aprovação.
 
@@ -112,7 +113,7 @@ const conferirVersao = (r: RoteiroDb, esperado: string) =>
 
 /** Cria o roteiro da viagem vendida: um dia por data, hotéis e voos dos itens não excluídos. */
 export async function criarRoteiro(viagemId: string, dados: { idioma: Idioma; fuso: string }): Promise<{ ok: true; id: string } | Falha> {
-  return comPerfil([], async (usuario) => {
+  return comPerfil([...PERFIS_VALORES], async (usuario) => {
     if (!ehUuid(viagemId)) return VIAGEM_NAO_ENCONTRADA;
     const p = cabecalhoSchema.safeParse(dados);
     if (!p.success) return falhaDeValidacao(p.error);
@@ -147,7 +148,7 @@ export async function salvarRoteiro(
   dados: { idioma: Idioma; fuso: string; abertura: string; conteudo: ConteudoRoteiro },
   atualizadoEmEsperado: string,
 ): Promise<{ ok: true; atualizadoEm: string } | Falha> {
-  return comPerfil([], async (usuario) => {
+  return comPerfil([...PERFIS_VALORES], async (usuario) => {
     if (!ehUuid(roteiroId)) return NAO_ENCONTRADO;
     const p = documentoSchema.safeParse(dados);
     if (!p.success) return falhaDeValidacao(p.error);
@@ -179,7 +180,7 @@ export async function salvarRoteiro(
 
 /** Substitui `hoteis` e `voos` pelos itens não excluídos da viagem (o resto do documento fica). */
 export async function trazerHoteisEVoos(roteiroId: string, atualizadoEmEsperado: string): Promise<{ ok: true; atualizadoEm: string } | Falha> {
-  return comPerfil([], async (usuario) => {
+  return comPerfil([...PERFIS_VALORES], async (usuario) => {
     if (!ehUuid(roteiroId)) return NAO_ENCONTRADO;
     let r: { viagemId: string; atualizadoEm: Date } | Falha;
     try {
@@ -221,7 +222,7 @@ async function mudarStatus<T extends object>(
   mensagem: string,
   fn: (tx: Transacao, r: RoteiroDb, v: { id: string; consultorId: string }, usuarioId: string) => Promise<{ colunas: Partial<RoteiroDb>; extra: T } | Falha>,
 ): Promise<({ ok: true } & T) | Falha> {
-  return comPerfil([], async (usuario) => {
+  return comPerfil([...PERFIS_VALORES], async (usuario) => {
     if (!ehUuid(roteiroId)) return NAO_ENCONTRADO;
     let r: { viagemId: string; extra: T } | Falha;
     try {

@@ -4,6 +4,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { chavePasta } from "@/domain/drive";
 import { linkHttps } from "@/domain/integracoes";
+import { PERFIS_VALORES, type Perfil } from "@/domain/perfis";
 import {
   ORIENTACAO_TAREFA,
   ordenarTarefas,
@@ -124,7 +125,11 @@ export async function viagemPorCodigo(codigo: string): Promise<{ id: string; cod
 
 /** Cabeçalho da trilha da operação (só dados cadastrais; nada de preço, custo, margem ou comissão). */
 export async function cabecalhoDaViagem(viagemId: string): Promise<CabecalhoViagem | null> {
-  const usuario = await exigirPerfil();
+  const { perfil } = await exigirPerfil();
+  return carregarCabecalhoDaViagem(viagemId, perfil);
+}
+
+async function carregarCabecalhoDaViagem(viagemId: string, perfil: Perfil): Promise<CabecalhoViagem | null> {
   if (!ehUuid(viagemId)) return null;
   const [v] = await db
     .select({
@@ -145,7 +150,7 @@ export async function cabecalhoDaViagem(viagemId: string): Promise<CabecalhoViag
     .innerJoin(usuarios, eq(usuarios.id, viagens.consultorId))
     .where(and(eq(viagens.id, viagemId), isNull(viagens.excluidoEm)))
     .limit(1);
-  if (!v) return null;
+  if (!v || (perfil === "roteiros" && v.status !== "vendida")) return null;
   const [titular] = await db
     .select({ nome: pessoas.nome })
     .from(pessoas)
@@ -157,10 +162,10 @@ export async function cabecalhoDaViagem(viagemId: string): Promise<CabecalhoViag
     .innerJoin(pessoas, eq(pessoas.id, viagemPassageiros.pessoaId))
     .where(and(eq(viagemPassageiros.viagemId, v.id), isNull(pessoas.removidoEm)))
     .orderBy(asc(pessoas.ordem), asc(pessoas.nome));
-  const envios = await enviosDaViagem(v.id);
+  const envios = perfil === "roteiros" ? { drive: null, pastaDrive: null } : await enviosDaViagem(v.id);
   const vendida = v.status === "vendida";
   const integracoesNaViagem =
-    usuario.perfil === "diretor"
+    perfil === "diretor"
       ? {
           drive: situacaoNaViagem(envios.drive, estadoIntegracao("drive").configurada, vendida),
         }
@@ -451,8 +456,8 @@ export async function roteiroDaViagem(viagemId: string): Promise<{
   aniversarios: Aniversario[];
   sugestao: { idioma: Idioma; fuso: string } | null;
 } | null> {
-  await exigirPerfil();
-  const cabecalho = await cabecalhoDaViagem(viagemId);
+  const { perfil } = await exigirPerfil(...PERFIS_VALORES);
+  const cabecalho = await carregarCabecalhoDaViagem(viagemId, perfil);
   if (!cabecalho) return null;
   const [[r], passageiros] = await Promise.all([
     db
@@ -514,7 +519,7 @@ export type RoteiroDaLista = {
 
 /** Viagens vendidas ainda não terminadas (`fim >= hoje` em Cuiabá), por início, com a situação do roteiro. */
 export async function listarRoteiros(): Promise<RoteiroDaLista[]> {
-  await exigirPerfil();
+  await exigirPerfil(...PERFIS_VALORES);
   const linhas = await db
     .select({
       viagemId: viagens.id,

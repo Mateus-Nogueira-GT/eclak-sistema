@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { aposEntrada, aposSaida } from "@/domain/estoque";
 import { caixaItensSchema } from "@/domain/estoque-entrada";
 import { centroDaFilial } from "@/domain/financeiro";
-import { PERFIS_VALORES, veCamadaEstrategica, type Perfil } from "@/domain/perfis";
+import { PERFIS_GERAIS, veCamadaEstrategica, type Perfil } from "@/domain/perfis";
 import { motivoSchema } from "@/domain/venda-entrada";
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
@@ -22,7 +22,7 @@ import { CONCILIADA, Desfazer, ehFalha, falha, naViagemVendidaNa, type Falha, ty
 // update`) → produtos (`for share`) e saldos (`for update`) em ordem crescente de `produto_id`. Toda escrita audita
 // na mesma transação. Respostas só `{ ok }` ou a falha.
 
-const TODOS = [...PERFIS_VALORES];
+const TODOS = [...PERFIS_GERAIS];
 const VIAGEM_NAO_ENCONTRADA = falha("Viagem não encontrada");
 const SEM_CAIXA = falha("Viagem sem caixa de experiência");
 const JA_CONFIRMADA = falha("A caixa já foi confirmada");

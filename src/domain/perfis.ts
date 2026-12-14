@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const PERFIS_VALORES = [
+export const PERFIS_GERAIS = [
   "diretor",
   "consultor",
   "operacional",
@@ -8,7 +8,8 @@ export const PERFIS_VALORES = [
   "fin_estrategico",
 ] as const;
 /** Quem registra o aceite e os retornos do cliente em Propostas. */
-export const PERFIS_VENDA = PERFIS_VALORES;
+export const PERFIS_VENDA = PERFIS_GERAIS;
+export const PERFIS_VALORES = [...PERFIS_GERAIS, "roteiros"] as const;
 /** Quem usa as telas e actions do financeiro (fatia 4). */
 export const PERFIS_FINANCEIRO = ["diretor", "fin_operacional", "fin_estrategico"] as const;
 export const FILIAIS = ["Rondonópolis", "RS"] as const;
@@ -26,6 +27,7 @@ export const PERFIS: Record<Perfil, { nome: string }> = {
   operacional: { nome: "Operacional" },
   fin_operacional: { nome: "Financeiro operacional" },
   fin_estrategico: { nome: "Financeiro estratégico" },
+  roteiros: { nome: "Somente roteiros" },
 };
 
 /** Tarefas, roteiros e dailies (fatia 5): os cinco perfis. */
@@ -41,9 +43,13 @@ export const ROTAS_POR_PERFIL: Record<Perfil, string[]> = {
   operacional: [...OPERACAO, "/viagens", "/clientes", "/fornecedores", "/propostas", AVISOS],
   fin_operacional: ["/financeiro/lancamentos", "/clientes", "/viagens", "/fornecedores", "/propostas", "/financeiro", ...OPERACAO, AVISOS],
   fin_estrategico: ["/visao-geral", "/clientes", "/viagens", "/fornecedores", "/propostas", "/financeiro", ...OPERACAO, AVISOS],
+  roteiros: ["/roteiros"],
 };
 
+const ROTA_DE_ROTEIRO = /^\/viagens\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/roteiro(?:\/imprimir)?$/i;
+
 export function podeAcessar(perfil: Perfil, caminho: string): boolean {
+  if (perfil === "roteiros") return caminho === "/roteiros" || ROTA_DE_ROTEIRO.test(caminho);
   return ROTAS_POR_PERFIL[perfil].some(
     (rota) => caminho === rota || caminho.startsWith(rota + "/"),
   );

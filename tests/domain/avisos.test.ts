@@ -26,6 +26,7 @@ describe("setores dos avisos (spec §8.2)", () => {
       fin_operacional: ["Financeiro", "Geral"],
       consultor: ["Comercial", "Operacional", "Geral"],
       operacional: ["Comercial", "Operacional", "Geral"],
+      roteiros: [],
     });
     // C12: o operacional recebe o setor Comercial, igual ao consultor.
     expect(SETORES_DO_PERFIL.operacional).toEqual(SETORES_DO_PERFIL.consultor);
