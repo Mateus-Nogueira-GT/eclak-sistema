@@ -226,9 +226,11 @@ describe("fluxo de caixa", () => {
     expect(empresa.meses.reduce((s, m) => s + m.saidas, 0n)).toBe(25000n);
     expect(empresa.meses.reduce((s, m) => s + m.entradas, 0n)).toBe(0n);
 
-    // Centro e viagem filtram os movimentos: a viagem é RS, o manual é MT.
+    // Centro e viagem filtram os movimentos. Filial única (revisão 11/12/2026): a viagem e o manual são MT; RS fica vazio.
     const mt = await comSessao(fin, () => obterFluxoDeCaixa({ centro: "MT" }));
-    expect(mt.meses.reduce((s, m) => s + m.entradas, 0n)).toBe(0n);
+    expect(mt.meses.reduce((s, m) => s + m.entradas, 0n)).toBe(entradasMeses);
+    const rs = await comSessao(fin, () => obterFluxoDeCaixa({ centro: "RS" }));
+    expect(rs.meses.reduce((s, m) => s + m.entradas + m.saidas, 0n)).toBe(0n);
     const viagem = await comSessao(fin, () => obterFluxoDeCaixa({ viagemId: x.viagemId }));
     expect(viagem.semanas[0].vencidas).toBe(0n);
     expect(viagem.meses.reduce((s, m) => s + m.entradas, 0n)).toBe(entradasMeses);

@@ -3,7 +3,8 @@
 import { asc, eq } from "drizzle-orm";
 import type { FormaPagamento } from "@/domain/precificacao";
 import type { Regras } from "@/domain/regras";
-import { somarMeses } from "@/domain/venda";
+import { hojeEmCuiaba } from "@/domain/clientes";
+import { somarDias, somarMeses } from "@/domain/venda";
 import { db } from "@/server/db/client";
 import { comissoes, contasPagar, pagamentosFornecedor, parcelasReceber } from "@/server/db/schema";
 import { salvarCliente, type ClienteEntrada } from "@/server/actions/clientes";
@@ -158,7 +159,9 @@ export async function vendida(
   if (!o.aCompletar) {
     const parcelas = await lerParcelas();
     const conferida = await comSessao(fin.id, () => completarVenda(f.id, {
-      parcelas: parcelas.map((p) => ({ id: p.id, vencimento: somarMeses("2026-12-10", p.numero - 1) })),
+      // 1º vencimento 20 dias à frente de hoje (era a data fixa 10/12/2026, que venceu e quebrou os testes de caixa,
+      // lista e avisos): a parcela da fixture nasce sempre a vencer.
+      parcelas: parcelas.map((p) => ({ id: p.id, vencimento: somarMeses(somarDias(hojeEmCuiaba(), 20), p.numero - 1) })),
       faturaNome: "Marcos Souza",
       faturaDocumento: "529.982.247-25",
       fornecedorCartaoId,
