@@ -294,9 +294,10 @@ describe("view lancamentos_financeiros", () => {
     expect(ps.find((p) => p.id === x.parcelas[1].id)!.status_base).toBe("cancelado");
   });
 
-  it("fatura emitida: número em todas as linhas da viagem", async () => {
+  it("fatura emitida: número em todas as linhas da viagem (a parcela pela fatura que a cobre, decisão 14/12/2026)", async () => {
     const [venda] = await sql`select id from vendas where viagem_id = ${x.viagemId}`;
-    await sql`insert into faturas (venda_id, numero, emitida_por) values (${venda.id}, 1405, ${x.fin.id})`;
+    const ids = x.parcelas.map((p) => p.id);
+    await sql`insert into faturas (venda_id, numero, emitida_por, parcelas_ids) values (${venda.id}, 1405, ${x.fin.id}, ${ids}::uuid[])`;
     const daV = (await linhas()).filter((l) => l.viagem_id === x.viagemId);
     expect(daV.length).toBeGreaterThan(0);
     expect(daV.every((l) => l.fatura_numero === 1405)).toBe(true);
