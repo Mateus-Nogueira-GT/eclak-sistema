@@ -121,7 +121,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
                             {o.negociacaoAberta && <Badge tom="terracota">Negociação aberta</Badge>}
                           </span>
                         </Td>
-                        <Td className="num text-cinza">{o.versaoAprovada ? `Versão ${o.versaoAprovada}` : "-"}</Td>
+                        <Td className="num text-cinza">{o.versaoEnviada ? `V${o.versaoEnviada} enviada` : o.versaoAprovada ? `Versão ${o.versaoAprovada}` : "-"}</Td>
                         {estrategico && (
                           <Td className="num text-right">
                             {o.estrategico === undefined ? "" : "erro" in o.estrategico ? <span className="text-[12.5px] text-cinza">{o.estrategico.erro}</span> : o.estrategico.preco === null ? <span className="text-cinza">-</span> : formatarReais(o.estrategico.preco)}

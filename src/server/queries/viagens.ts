@@ -229,6 +229,8 @@ export type OrcamentoLista = {
   status: StatusOrcamento;
   /** Número da versão aprovada. */
   versaoAprovada: number | null;
+  /** Versão enviada e aguardando o Diretor (a lista mostra "V1 enviada" em vez de "-"; revisão 14/12/2026). */
+  versaoEnviada: number | null;
   /** Negociação depois da venda `aberta` (não a enviada ao Diretor): o selo da lista (§7.1). Todos os perfis. */
   negociacaoAberta: boolean;
   /**
@@ -438,6 +440,7 @@ export async function listarOrcamentos(
       consultor: usuarios.nome,
       conferidaEm: vendas.conferidaEm,
       versaoAprovada: versoesPrecificacao.numero,
+      versaoEnviada: sql<number | null>`(select max(vp.numero) from versoes_precificacao vp where vp.viagem_id = ${viagens.id} and vp.status = 'aguardando')`,
     })
     .from(viagens)
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
@@ -481,6 +484,7 @@ export async function listarOrcamentos(
       consultor: l.consultor,
       status: l.v.status,
       versaoAprovada: l.versaoAprovada ?? null,
+      versaoEnviada: l.versaoEnviada ?? null,
       negociacaoAberta: comNegociacaoAberta.has(l.v.id),
     };
     if (estrategico) linha.vendaACompletar = l.v.status === "vendida" && l.conferidaEm === null;

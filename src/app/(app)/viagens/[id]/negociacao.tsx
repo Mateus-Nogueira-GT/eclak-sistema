@@ -100,7 +100,7 @@ function PassageirosDaNegociacao({
         dicaRemovido="Removido do cadastro. Desmarque para tirar da negociação."
         erro={a.campos.passageiros ? <span className="mt-1 block text-[12px] text-texto">{a.campos.passageiros}</span> : null}
       />
-      <p className="mt-2 text-[13px] text-cinza">Destino e datas não mudam na negociação. Os passageiros da viagem só mudam quando a negociação é aprovada.</p>
+      <p className="mt-2 text-[13px] text-cinza">Destino e datas não mudam na negociação. Os passageiros da viagem só mudam quando a negociação é aprovada. &quot;Salvar passageiros&quot; só é preciso se você marcou ou desmarcou alguém.</p>
       <Erro texto={a.erro} />
       <Botao className="mt-3" variante="secundario" onClick={() => a.executar(() => definirPassageirosDaNegociacao(viagemId, marcados))} disabled={a.pendente || !mudou}>
         Salvar passageiros
@@ -210,6 +210,10 @@ export function BlocoNegociacao({
           <span>
             <span className="font-semibold">Negociação aberta por {n.abertaPor} em {diaMes(n.abertaEm)}:</span> {n.motivo.replace(/[.\s]+$/, "")}. Altere itens, cotações e passageiros abaixo e envie.
           </span>
+        </p>
+        <p className="mt-2 text-[13px] text-texto">
+          Só vai incluir um item (ex.: um passeio)? O preço total abaixo sobe com ele, mas no envio dá para marcar &quot;Cobrar a diferença à
+          parte&quot;: as parcelas já combinadas não mudam e o item vira uma cobrança nova.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <Botao onClick={() => setEnviando((x) => !x)} aria-expanded={enviando} disabled={passageirosNaoSalvos && !enviando}><Send size={15} /> Enviar negociação</Botao>

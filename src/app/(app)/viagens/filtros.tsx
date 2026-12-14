@@ -2,7 +2,7 @@
 
 import { FiltroData } from "@/components/filtro-data";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 import { Botao, Select } from "@/components/ui";
 import { ROTULOS_STATUS_ORCAMENTO, STATUS_ORCAMENTO } from "@/domain/viagens";
@@ -15,7 +15,7 @@ export function Filtros({ inicial, consultores }: { inicial: Valores; consultore
   const router = useRouter();
   const [v, setV] = useState<Valores>(inicial);
 
-  function aplicar(novo: Valores) {
+  function aplicar(novo: Valores, substituir = false) {
     setV(novo);
     const q = new URLSearchParams();
     if (novo.busca.trim()) q.set("busca", novo.busca.trim());
@@ -25,8 +25,19 @@ export function Filtros({ inicial, consultores }: { inicial: Valores; consultore
     if (novo.ate) q.set("ate", novo.ate);
     if (novo.encerradas) q.set("encerradas", "1");
     const t = q.toString();
-    router.push(t ? `/viagens?${t}` : "/viagens");
+    const url = t ? `/viagens?${t}` : "/viagens";
+    if (substituir) router.replace(url, { scroll: false });
+    else router.push(url);
   }
+
+  // A busca filtra enquanto se digita, depois de uma pausa curta (revisão 14/12/2026; antes, só com Enter).
+  useEffect(() => {
+    if (v.busca.trim() === inicial.busca.trim()) return;
+    const t = setTimeout(() => aplicar(v, true), 450);
+    return () => clearTimeout(t);
+    // Só a busca dispara; os outros filtros já aplicam na hora.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [v.busca]);
 
   const algum = !!(v.busca || v.status || v.consultor || v.de || v.ate || v.encerradas);
 

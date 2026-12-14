@@ -6,7 +6,7 @@ Origem: teste com um consultor leigo (relatório 1/4). Concluiu os dois objetivo
 
 | # | Problema visto | Mudança |
 |---|---|---|
-| C1 | Telas levam 3–6 s sem sinal de carregamento (cliques duplicados) | Indicador de carregamento nas telas do sistema |
+| C1 | Telas levam 3–6 s sem sinal de carregamento (cliques duplicados) | Indicador de carregamento (`loading.tsx`) em Clientes, Viagem, Propostas, Aprovações, Tarefas e Fornecedores. Não na lista de Viagens, cuja busca agora filtra ao digitar (o indicador trocaria o campo e tiraria o foco). Parte da demora vista era o modo de desenvolvimento compilando a tela |
 | C2 | Busca de Viagens só filtra com Enter | Filtra enquanto digita |
 | C3 | Primeiro envio pede "Tipo" (Revisão interna/Negociação), que não serve | No primeiro envio, sem o campo Tipo |
 | C4 | "Taxa de roteiro · Automática" aparece sem explicação | Linha explica: cobrada a partir de N itens terrestres, sem fornecedor |
@@ -14,7 +14,7 @@ Origem: teste com um consultor leigo (relatório 1/4). Concluiu os dois objetivo
 | C6 | "Cobrar à parte" só aparece no envio; preço total sobe e assusta | Bloco da negociação explica, desde o início, que inclusão de item pode ser cobrada à parte no envio |
 | C7 | Datas do hotel digitadas à mão | Item novo de hotelaria já vem com as datas da viagem |
 | C8 | Lista mostra "Versão -" com a V1 enviada | A lista mostra a versão enviada/aprovada |
-| C9 | Coluna "Hotel / Serviço" para passeio | Coluna "Serviço" |
+| C9 | Campo "Hotel / Serviço" para passeio | O campo do item vira "Serviço" quando o tipo não é Hotelaria (a coluna da tabela fica, porque mistura os tipos) |
 
 ## Fora do escopo
 - Renomear "Vendas da viagem" (aparece em scripts, testes e no texto do Próximo passo; fica para quando a equipe escolher o nome).
