@@ -302,7 +302,7 @@ export function FormCotacao({
         <Campo label={`Valor em ${moeda}`}>
           <input inputMode="decimal" placeholder="0,00" className={`${inputCls} ${marca("valor")}`} value={valor} onChange={(e) => { setValor(e.target.value); a.limparCampo("valor"); }} />
           <Erro texto={a.campos.valor} />
-          <span className="mt-1 block text-[12px] text-cinza">Total cobrado pelo fornecedor por este item (todas as diárias e pessoas).</span>
+          <span className="mt-1 block text-[12px] text-cinza">Valor total deste item, como veio na cotação (todas as diárias e pessoas).</span>
         </Campo>
         <Campo label="Fornecedor" className="lg:col-span-2">
           <SeletorComBusca
