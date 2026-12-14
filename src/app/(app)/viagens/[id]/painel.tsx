@@ -89,7 +89,7 @@ export function Painel({
         : null;
 
   const abas: { value: Aba; label: string }[] = [
-    { value: "vendas", label: "Vendas da viagem" },
+    { value: "vendas", label: "Itens" },
     { value: "comparacao", label: "Comparação de fornecedores" },
     ...(est
       ? ([

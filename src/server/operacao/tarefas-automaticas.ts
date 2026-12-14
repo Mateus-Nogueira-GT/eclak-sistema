@@ -1,9 +1,9 @@
 import "server-only";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { TarefaAutomatica } from "@/domain/tarefas";
 import { registrarAuditoria } from "@/server/auditoria";
 import type { Transacao } from "@/server/db/client";
-import { tarefas } from "@/server/db/schema";
+import { tarefas, usuarios } from "@/server/db/schema";
 
 /** Colunas do prazo a partir do `Prazo` do domínio. */
 export function colunasDoPrazo(prazo: TarefaAutomatica["prazo"]) {
@@ -15,7 +15,21 @@ export function colunasDoPrazo(prazo: TarefaAutomatica["prazo"]) {
 }
 
 /**
- * Insere as tarefas automáticas da `lista` na viagem, com o consultor como responsável, `ordem` depois da última e
+ * Responsável das tarefas da operação: o único usuário Operacional ativo; com nenhum ou mais de um, ninguém (a tarefa
+ * aparece em Tarefas › Sem responsável para quem for pegar).
+ */
+async function responsavelDaOperacao(tx: Transacao): Promise<string | null> {
+  const ops = await tx
+    .select({ id: usuarios.id })
+    .from(usuarios)
+    .where(and(eq(usuarios.perfil, "operacional"), eq(usuarios.ativo, true)))
+    .limit(2);
+  return ops.length === 1 ? ops[0].id : null;
+}
+
+/**
+ * Insere as tarefas automáticas da `lista` na viagem, com o responsável de cada uma (consultor da viagem ou
+ * operação, ver `responsavelDaOperacao`), `ordem` depois da última e
  * `ON CONFLICT (viagem_id, chave) DO NOTHING` (o índice único é parcial e inclui as excluídas: a automática excluída
  * não renasce). Audita só as inseridas e devolve quantas foram. Roda dentro da transação de quem chama.
  */
@@ -31,6 +45,7 @@ export async function criarTarefasAutomaticas(
     .select({ n: sql<number>`coalesce(max(${tarefas.ordem}), 0)::int` })
     .from(tarefas)
     .where(eq(tarefas.viagemId, viagem.id));
+  const operacao = lista.some((t) => t.responsavel === "operacao") ? await responsavelDaOperacao(tx) : null;
   const agora = new Date();
   const inseridas = await tx
     .insert(tarefas)
@@ -41,7 +56,7 @@ export async function criarTarefasAutomaticas(
         item: t.item,
         fazer: t.fazer,
         ...colunasDoPrazo(t.prazo),
-        responsavelId: viagem.consultorId,
+        responsavelId: t.responsavel === "consultor" ? viagem.consultorId : operacao,
         ordem: max.n + 1 + i,
         origem,
         chave: t.chave,

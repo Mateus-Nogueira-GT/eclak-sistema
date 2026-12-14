@@ -73,14 +73,22 @@ export type TarefaAutomatica = {
   item: string;
   fazer: string;
   prazo: Prazo | null;
+  /** Quem recebe a tarefa ao nascer (decisão 14/12/2026): o consultor da viagem ou a operação. */
+  responsavel: ResponsavelAutomatica;
 };
 
-const DA_VENDA: { chave: string; categoria: CategoriaTarefa; item: string; dias: number }[] = [
-  { chave: "venda.whatsapp", categoria: "envio", item: "Criar grupo no WhatsApp", dias: 1 },
-  { chave: "venda.fatura", categoria: "conferir", item: "Encaminhar ao financeiro nome e CPF/CNPJ da fatura", dias: 2 },
-  { chave: "venda.comparativo", categoria: "conferir", item: "Fazer comparativo de valores de fornecedores", dias: 7 },
-  { chave: "venda.reservas", categoria: "hoteis_carro_voos", item: "Realizar reserva da hotelaria e do transfer", dias: 7 },
-  { chave: "venda.drive", categoria: "envio", item: "Abrir pasta no Google Drive", dias: 1 },
+/**
+ * "consultor": o consultor da viagem (o que fala com o cliente). "operacao": o Operacional; se houver exatamente um
+ * usuário Operacional ativo, ele; senão a tarefa nasce sem responsável (aparece em Tarefas › Sem responsável).
+ */
+export type ResponsavelAutomatica = "consultor" | "operacao";
+
+const DA_VENDA: { chave: string; categoria: CategoriaTarefa; item: string; dias: number; responsavel: ResponsavelAutomatica }[] = [
+  { chave: "venda.whatsapp", categoria: "envio", item: "Criar grupo no WhatsApp", dias: 1, responsavel: "consultor" },
+  { chave: "venda.fatura", categoria: "conferir", item: "Encaminhar ao financeiro nome e CPF/CNPJ da fatura", dias: 2, responsavel: "consultor" },
+  { chave: "venda.comparativo", categoria: "conferir", item: "Fazer comparativo de valores de fornecedores", dias: 7, responsavel: "operacao" },
+  { chave: "venda.reservas", categoria: "hoteis_carro_voos", item: "Realizar reserva da hotelaria e do transfer", dias: 7, responsavel: "operacao" },
+  { chave: "venda.drive", categoria: "envio", item: "Abrir pasta no Google Drive", dias: 1, responsavel: "operacao" },
 ];
 
 /**
@@ -108,6 +116,7 @@ export function tarefasDaVenda(diaDaVenda: string, inicio: string): TarefaAutoma
       item: t.item,
       fazer: "",
       prazo: { tipo: "data", data: alvo > inicio ? inicio : alvo },
+      responsavel: t.responsavel,
     };
   });
 }
@@ -115,9 +124,9 @@ export function tarefasDaVenda(diaDaVenda: string, inicio: string): TarefaAutoma
 /** As 3 tarefas nascidas da aprovação do roteiro (prazo relativo ao embarque). */
 export function tarefasDoRoteiro(): TarefaAutomatica[] {
   return [
-    { chave: "roteiro.passeios", categoria: "transfers_passeios", item: "Reserva de passeios", fazer: "", prazo: { tipo: "dias_antes", dias: 60 } },
-    { chave: "roteiro.ingressos", categoria: "ingressos", item: "Compra de ingressos", fazer: "", prazo: { tipo: "dias_antes", dias: 60 } },
-    { chave: "roteiro.trem", categoria: "ingressos", item: "Compra de trem", fazer: "", prazo: { tipo: "dias_antes", dias: 90 } },
+    { chave: "roteiro.passeios", categoria: "transfers_passeios", item: "Reserva de passeios", fazer: "", prazo: { tipo: "dias_antes", dias: 60 }, responsavel: "operacao" },
+    { chave: "roteiro.ingressos", categoria: "ingressos", item: "Compra de ingressos", fazer: "", prazo: { tipo: "dias_antes", dias: 60 }, responsavel: "operacao" },
+    { chave: "roteiro.trem", categoria: "ingressos", item: "Compra de trem", fazer: "", prazo: { tipo: "dias_antes", dias: 90 }, responsavel: "operacao" },
   ];
 }
 

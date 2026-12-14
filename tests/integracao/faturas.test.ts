@@ -32,7 +32,8 @@ import {
 } from "@/server/db/schema";
 import { cancelarFatura, corrigirDadosDaFatura, definirProximoNumeroFatura, emitirFatura, reemitirFatura } from "@/server/actions/faturas";
 import { baixarParcela, cancelarParcela, desfazerBaixaParcela } from "@/server/actions/financeiro-viagem";
-import { completarVenda } from "@/server/actions/vendas";
+import { completarVenda, registrarNegociacao } from "@/server/actions/vendas";
+import { desistirNegociacao } from "@/server/actions/negociacoes";
 import { emitirFaturaNa, motivosDasVendas } from "@/server/financeiro/faturas";
 import { aplicarVersaoNaVendaNa } from "@/server/vendas/aplicar-versao";
 import { travarViagem } from "@/server/trava-viagem";
@@ -100,6 +101,22 @@ describe("emitirFatura", () => {
     expect(lista.map((l) => l.numero)).toEqual([1406, 1405]);
     expect(lista.find((l) => l.numero === 1405)).toMatchObject({ cliente: expect.any(String), desatualizada: false, recebido: 0n, total: venda.total });
   }, 120_000);
+
+  it("negociação em andamento trava a fatura até ser desistida (decisão 14/12/2026)", async () => {
+    const x = await vendida();
+    const v = await vendaDe(x);
+    const aberta = await comSessao(x.u.id, () => registrarNegociacao(x.viagemId, "Cliente quer trocar o hotel"));
+    expect(aberta).toEqual({ ok: true });
+    expect(await comSessao(x.fin.id, () => emitirFatura(v))).toEqual({
+      ok: false,
+      erro: "Negociação em andamento: espere a negociação ser aplicada ou desistida",
+    });
+    expect(await contador()).toBe(1405);
+    const [naFila] = await comSessao(x.fin.id, () => vendasParaFaturar());
+    expect(naFila.bloqueios.map((b) => b.motivo)).toEqual(["negociacao_em_andamento"]);
+    expect(await comSessao(x.u.id, () => desistirNegociacao(x.viagemId))).toEqual({ ok: true });
+    expect(await comSessao(x.fin.id, () => emitirFatura(v))).toEqual({ ok: true, numero: 1405 });
+  });
 
   it("emitir duas vezes a mesma venda é recusado com o número já dado", async () => {
     const x = await vendida();

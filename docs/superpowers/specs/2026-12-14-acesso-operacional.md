@@ -14,5 +14,5 @@ Origem: teste com um analista operacional leigo (relatório 3/4). Concluiu rotei
 | O6 | "Tarefas nascem da aprovação do roteiro" deixa a compra de ingressos sem lembrete | Texto no roteiro: lembrar de comprar ingressos/passeios ao montar o dia |
 
 ## Fora do escopo
-- Reatribuir automaticamente as tarefas da venda ao Operacional (regra de responsáveis decidida na etapa 5).
+- ~~Reatribuir as tarefas da operação ao Operacional~~: decidido e feito em 14/12/2026. WhatsApp e fatura seguem com o consultor; comparativo, reservas, pasta do Drive e as 3 do roteiro vão ao único Operacional ativo (com nenhum ou mais de um, nascem sem responsável). As tarefas já criadas não mudam.
 - Contagem de tarefas do aviso × "Minhas tarefas": o aviso conta as da viagem toda; o texto passou a dizer "da viagem (de todos os responsáveis)".

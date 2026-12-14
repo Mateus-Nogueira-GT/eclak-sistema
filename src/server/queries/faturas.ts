@@ -47,11 +47,6 @@ export type VendaParaFaturar = {
   bloqueios: BloqueioFatura[];
   /** Última fatura cancelada da venda (maior número), quando a venda volta à fila depois de um cancelamento. */
   ultimaCancelada: { numero: number; canceladaEm: Date } | null;
-  /**
-   * Negociação da viagem em andamento (aberta ou com o Diretor): não bloqueia, mas a fatura vai precisar ser reemitida
-   * quando ela for aplicada (revisão 14/12/2026).
-   */
-  negociacaoEmAndamento: boolean;
 };
 
 /**
@@ -78,7 +73,6 @@ export async function vendasParaFaturar(): Promise<VendaParaFaturar[]> {
       canceladaNumero: sql<number | null>`(select max(fc.numero) from faturas fc where fc.venda_id = ${vendas.id} and fc.cancelada_em is not null)`,
       canceladaEm: sql`(select fc.cancelada_em from faturas fc where fc.venda_id = ${vendas.id} and fc.cancelada_em is not null
         order by fc.numero desc limit 1)`.mapWith(faturas.canceladaEm),
-      negociacaoEmAndamento: sql<boolean>`exists (select 1 from negociacoes n where n.viagem_id = ${viagens.id} and n.situacao in ('aberta', 'enviada'))`,
     })
     .from(vendas)
     .innerJoin(viagens, eq(viagens.id, vendas.viagemId))

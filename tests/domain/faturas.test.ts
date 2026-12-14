@@ -86,6 +86,7 @@ describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
     faturaNome: "Marcos Souza",
     faturaDocumento: "52998224725",
     negociacaoAConferir: null,
+    negociacaoEmAndamento: false,
   };
 
   it("conferida com nome e documento: pode faturar", () => {
@@ -94,7 +95,7 @@ describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
   });
 
   it("não conferida: venda a completar, sem detalhe", () => {
-    const s = { conferidaEm: null, faturaNome: null, faturaDocumento: null, negociacaoAConferir: null };
+    const s = { conferidaEm: null, faturaNome: null, faturaDocumento: null, negociacaoAConferir: null, negociacaoEmAndamento: false };
     expect(motivosParaNaoFaturar(s)).toEqual([{ motivo: "venda_a_completar", detalhe: null }]);
     expect(podeFaturar(s)).toBe(false);
   });
@@ -107,12 +108,22 @@ describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
   it("rótulo e mensagem do motivo", () => {
     expect(ROTULO_BLOQUEIO_FATURA).toEqual({
       venda_a_completar: "Venda a conferir",
+      negociacao_em_andamento: "Negociação em andamento",
       negociacao_a_conferir: "Negociação a conferir",
     });
     expect(MSG_BLOQUEIO_FATURA).toEqual({
       venda_a_completar: "Venda a conferir: confira vencimentos e dados da fatura antes de emitir",
+      negociacao_em_andamento: "Negociação em andamento",
       negociacao_a_conferir: "Negociação a conferir",
     });
+  });
+
+  it("negociação em andamento trava a fatura (decisão 14/12/2026)", () => {
+    const s = { ...conferida, negociacaoEmAndamento: true };
+    expect(motivosParaNaoFaturar(s)).toEqual([
+      { motivo: "negociacao_em_andamento", detalhe: "espere a negociação ser aplicada ou desistida" },
+    ]);
+    expect(podeFaturar(s)).toBe(false);
   });
 
   describe("negociacao_a_conferir (etapa 4, N15)", () => {
@@ -138,7 +149,7 @@ describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
   });
 
   it("ordem: a venda primeiro, depois a negociação", () => {
-    const s = { conferidaEm: null, faturaNome: null, faturaDocumento: null, negociacaoAConferir: 2 };
+    const s = { conferidaEm: null, faturaNome: null, faturaDocumento: null, negociacaoAConferir: 2, negociacaoEmAndamento: false };
     expect(motivosParaNaoFaturar(s)).toEqual([
       { motivo: "venda_a_completar", detalhe: null },
       { motivo: "negociacao_a_conferir", detalhe: "o financeiro ainda não conferiu a V2" },

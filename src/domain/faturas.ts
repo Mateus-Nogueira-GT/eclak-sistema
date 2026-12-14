@@ -79,10 +79,11 @@ export function situacaoDaParcela(p: { status: StatusParcela; vencimento: string
 // cobrar o rótulo e a mensagem de cada motivo novo.
 
 /**
- * Etapa 4: "negociacao_a_conferir" (V2 aplicada e ainda não conferida). Os documentos de quem viaja (CPF do titular e
+ * Etapa 4: "negociacao_a_conferir" (V2 aplicada e ainda não conferida). Decisão 14/12/2026:
+ * "negociacao_em_andamento" (negociação aberta ou com o Diretor; antes só avisava). Os documentos de quem viaja (CPF do titular e
  * passaportes) deixaram de travar a fatura na revisão de 11/12/2026: viram aviso de embarque.
  */
-export type MotivoBloqueioFatura = "venda_a_completar" | "negociacao_a_conferir";
+export type MotivoBloqueioFatura = "venda_a_completar" | "negociacao_em_andamento" | "negociacao_a_conferir";
 
 /** Um motivo e, quando houver, o que falta. */
 export type BloqueioFatura = { motivo: MotivoBloqueioFatura; detalhe: string | null };
@@ -90,12 +91,14 @@ export type BloqueioFatura = { motivo: MotivoBloqueioFatura; detalhe: string | n
 /** Rótulo do selo na fila. Mapa único: nenhuma outra etapa escreve outro texto para o mesmo motivo. */
 export const ROTULO_BLOQUEIO_FATURA: Record<MotivoBloqueioFatura, string> = {
   venda_a_completar: "Venda a conferir",
+  negociacao_em_andamento: "Negociação em andamento",
   negociacao_a_conferir: "Negociação a conferir",
 };
 
 /** Começo da mensagem da recusa em `emitirFaturaNa` e `reemitirFaturaNa`. */
 export const MSG_BLOQUEIO_FATURA: Record<MotivoBloqueioFatura, string> = {
   venda_a_completar: "Venda a conferir: confira vencimentos e dados da fatura antes de emitir",
+  negociacao_em_andamento: "Negociação em andamento",
   negociacao_a_conferir: "Negociação a conferir",
 };
 
@@ -122,13 +125,21 @@ export type SituacaoParaFaturar = {
   faturaDocumento: string | null;
   /** Etapa 4: o maior `numero` das versões da venda aplicadas e ainda não conferidas; `null` = nenhuma. */
   negociacaoAConferir: number | null;
+  /**
+   * Decisão 14/12/2026: a viagem tem negociação aberta ou com o Diretor. Trava a fatura até a negociação ser aplicada
+   * (e conferida) ou desistida, para não emitir com valores que vão mudar.
+   */
+  negociacaoEmAndamento: boolean;
 };
 
-/** Bloqueios na ordem de exibição (venda, negociação); vazio = pode faturar. */
+/** Bloqueios na ordem de exibição (venda, negociação em andamento, negociação a conferir); vazio = pode faturar. */
 export function motivosParaNaoFaturar(s: SituacaoParaFaturar): BloqueioFatura[] {
   const bloqueios: BloqueioFatura[] = [];
   // O CHECK `vendas_conferida_completa` já garante nome e documento na conferida; a regra confere de novo por defesa.
   if (!s.conferidaEm || !s.faturaNome || !s.faturaDocumento) bloqueios.push({ motivo: "venda_a_completar", detalhe: null });
+  if (s.negociacaoEmAndamento) {
+    bloqueios.push({ motivo: "negociacao_em_andamento", detalhe: "espere a negociação ser aplicada ou desistida" });
+  }
   if (s.negociacaoAConferir !== null) {
     bloqueios.push({ motivo: "negociacao_a_conferir", detalhe: `o financeiro ainda não conferiu a V${s.negociacaoAConferir}` });
   }
@@ -172,6 +183,7 @@ export function retratoMudou(retrato: RetratoComparavel, atual: VendaAtual): boo
 /** Aonde o financeiro vai para resolver cada bloqueio da fila. `Record`: motivo novo exige entrada nova. */
 export const ONDE_RESOLVER_BLOQUEIO: Record<MotivoBloqueioFatura, (v: { viagemId: string; clienteId: string }) => { href: string; rotulo: string }> = {
   venda_a_completar: (v) => ({ href: `/viagens/${v.viagemId}`, rotulo: "Abrir a viagem" }),
+  negociacao_em_andamento: (v) => ({ href: `/viagens/${v.viagemId}`, rotulo: "Abrir a viagem" }),
   negociacao_a_conferir: () => ({ href: "/financeiro/negociacoes", rotulo: "Conferir a negociação" }),
 };
 

@@ -148,7 +148,7 @@ describe("Review Focus 1: aprovação e tarefas do roteiro", () => {
     expect(aprovado.aprovadoEm).not.toBeNull();
     const ts = await doRoteiro(f.viagemId);
     expect(ts.map((t) => t.chave).sort()).toEqual(["roteiro.ingressos", "roteiro.passeios", "roteiro.trem"]);
-    expect(ts.every((t) => t.responsavelId === f.u.id)).toBe(true);
+    expect(ts.every((t) => t.responsavelId === op.id)).toBe(true); // único Operacional ativo
     expect(await comSessao(op.id, () => aprovarRoteiro(id))).toEqual({ ok: false, erro: "Roteiro já aprovado pelo cliente" });
 
     expect(await comSessao(op.id, () => desfazerAprovacao(id))).toEqual({ ok: true });

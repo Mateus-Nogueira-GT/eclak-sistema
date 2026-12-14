@@ -121,7 +121,7 @@ export function Vendas({
       <Card>
         <CardHeader
           eyebrow="Uma linha por item, com as cotações de cada um"
-          title="Vendas da viagem"
+          title="Itens da viagem"
           right={
             <div className="flex flex-wrap items-center gap-3">
               {est && <span className="flex items-center gap-2 text-[12px] text-cinza"><span className="h-3 w-3 rounded-sm bg-verde/15" /> Visão estratégica</span>}

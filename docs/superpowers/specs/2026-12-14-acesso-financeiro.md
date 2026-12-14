@@ -15,4 +15,4 @@ Origem: teste com uma analista financeira leiga (relatório 2/4). Concluiu tudo 
 
 ## Fora do escopo
 - Regra de conta bancária por forma de pagamento (precisa de cadastro novo).
-- Bloquear de vez a fatura com negociação em andamento (a regra de 11/12 só bloqueia a negociação aplicada e não conferida).
+- ~~Bloquear de vez a fatura com negociação em andamento~~: decidido e feito em 14/12/2026 (motivo `negociacao_em_andamento` na regra da fatura; trava emitir e reemitir até a negociação ser aplicada ou desistida; o aviso F1 saiu do botão).

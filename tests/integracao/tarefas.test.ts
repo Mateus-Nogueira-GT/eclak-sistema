@@ -51,13 +51,36 @@ async function linha(uid: string, id: string) {
 }
 
 describe("Review Focus 1: tarefas automáticas da venda", () => {
-  it("fecharVenda cria exatamente 5, do consultor, com prazo venda + N", async () => {
+  it("fecharVenda cria exatamente 5 (WhatsApp e fatura do consultor; sem Operacional, as da operação sem responsável)", async () => {
     const ts = await daViagem(f.viagemId);
     expect(ts).toHaveLength(5);
-    for (const t of ts) expect(t).toMatchObject({ origem: "venda", responsavelId: f.u.id, customerCare: false, fazer: "" });
+    for (const t of ts) expect(t).toMatchObject({ origem: "venda", customerCare: false, fazer: "" });
+    const doConsultor = ts.filter((t) => t.responsavelId === f.u.id).map((t) => t.chave).sort();
+    expect(doConsultor).toEqual(["venda.fatura", "venda.whatsapp"]);
+    expect(ts.filter((t) => t.responsavelId === null).map((t) => t.chave).sort()).toEqual([
+      "venda.comparativo",
+      "venda.drive",
+      "venda.reservas",
+    ]);
     const whatsapp = ts.find((t) => t.chave === "venda.whatsapp")!;
     expect(whatsapp).toMatchObject({ prazoTipo: "data", prazoData: somarDias(hojeEmCuiaba(), 1), categoria: "envio" });
     expect(new Set(ts.map((t) => t.ordem)).size).toBe(5);
+  });
+
+  it("as da operação vão para o único Operacional ativo; com dois, ficam sem responsável", async () => {
+    const op = await criarUsuarioTeste("operacional");
+    await db.delete(tarefas).where(eq(tarefas.viagemId, f.viagemId));
+    expect(await comSessao(f.u.id, () => criarTarefasDaVenda(f.viagemId))).toEqual({ ok: true, criadas: 5 });
+    const ts = await daViagem(f.viagemId);
+    expect(ts.filter((t) => t.responsavelId === op.id).map((t) => t.chave).sort()).toEqual([
+      "venda.comparativo",
+      "venda.drive",
+      "venda.reservas",
+    ]);
+    await criarUsuarioTeste("operacional");
+    await db.delete(tarefas).where(eq(tarefas.viagemId, f.viagemId));
+    await comSessao(f.u.id, () => criarTarefasDaVenda(f.viagemId));
+    expect((await daViagem(f.viagemId)).filter((t) => t.responsavelId === null)).toHaveLength(3);
   });
 
   it("criarTarefasDaVenda é idempotente; a automática excluída não renasce", async () => {
@@ -119,7 +142,7 @@ describe("tarefa manual", () => {
     const r = await comSessao(f.u.id, () => tarefasDaViagem(f.viagemId));
     expect(r!.tarefas.map((t) => t.categoria)).toEqual(["ingressos", "hoteis_carro_voos", "conferir", "conferir", "envio", "envio"]);
     expect(r!.tarefas[0].item).toBe("Geral");
-    const resp = r!.tarefas.find((t) => t.origem === "venda")!.responsavel;
+    const resp = r!.tarefas.find((t) => t.item === "Criar grupo no WhatsApp")!.responsavel;
     expect(resp).toEqual({ tipo: "usuario", id: f.u.id, nome: "Teste consultor" });
   });
 
@@ -220,11 +243,11 @@ describe("lista entre viagens", () => {
     const op = await criarUsuarioTeste("operacional");
     const dela = await criar(f.u.id, { ...trem, responsavel: { tipo: "usuario", id: op.id } });
     const minhas = await comSessao(f.u.id, () => listarTarefas({ visao: "minhas", situacao: "abertas" }));
-    expect(minhas).toHaveLength(5);
+    expect(minhas).toHaveLength(2); // WhatsApp e fatura; as 3 da operação nasceram antes do Operacional existir
     expect(minhas.every((t) => t.responsavel?.tipo === "usuario" && t.responsavel.id === f.u.id)).toBe(true);
     expect(minhas[0].viagem).toMatchObject({ id: f.viagemId, destino: "Itália", inicio: "2027-08-14" });
     expect(minhas[0].viagem.codigo).toMatch(/^ECL-\d{4}-01$/);
-    // ordem por prazo efetivo: +1, +1, +2, +7, +7
+    // ordem por prazo efetivo: +1, +2
     expect(minhas.map((t) => t.prazoEfetivo)).toEqual([...minhas.map((t) => t.prazoEfetivo)].sort());
 
     const delaLista = await comSessao(op.id, () => listarTarefas({ visao: "minhas", situacao: "abertas" }));
@@ -246,8 +269,10 @@ describe("lista entre viagens", () => {
     expect(todas).toHaveLength(7);
     expect(todas.at(-1)!.id).toBe(ninguem); // sem prazo por último
     expect((await comSessao(f.u.id, () => listarTarefas({ visao: "todas", responsavel: "customer_care", situacao: "abertas" }))).map((t) => t.id)).toEqual([cc]);
-    expect((await comSessao(f.u.id, () => listarTarefas({ visao: "todas", responsavel: "ninguem", situacao: "abertas" }))).map((t) => t.id)).toEqual([ninguem]);
-    expect(await comSessao(f.u.id, () => listarTarefas({ visao: "todas", responsavel: f.u.id, situacao: "abertas" }))).toHaveLength(5);
+    const semResponsavel = await comSessao(f.u.id, () => listarTarefas({ visao: "todas", responsavel: "ninguem", situacao: "abertas" }));
+    expect(semResponsavel).toHaveLength(4); // a manual e as 3 da operação (sem Operacional no teste)
+    expect(semResponsavel.at(-1)!.id).toBe(ninguem);
+    expect(await comSessao(f.u.id, () => listarTarefas({ visao: "todas", responsavel: f.u.id, situacao: "abertas" }))).toHaveLength(2);
     await comSessao(f.u.id, () => concluirTarefa(cc));
     const concluidas = await comSessao(f.u.id, () => listarTarefas({ visao: "todas", situacao: "concluidas" }));
     expect(concluidas.map((t) => t.id)).toEqual([cc]);

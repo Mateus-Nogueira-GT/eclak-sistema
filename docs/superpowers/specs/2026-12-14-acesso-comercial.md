@@ -17,5 +17,5 @@ Origem: teste com um consultor leigo (relatório 1/4). Concluiu os dois objetivo
 | C9 | Campo "Hotel / Serviço" para passeio | O campo do item vira "Serviço" quando o tipo não é Hotelaria (a coluna da tabela fica, porque mistura os tipos) |
 
 ## Fora do escopo
-- Renomear "Vendas da viagem" (aparece em scripts, testes e no texto do Próximo passo; fica para quando a equipe escolher o nome).
+- ~~Renomear "Vendas da viagem"~~: decidido e feito em 14/12/2026 (aba "Itens", título "Itens da viagem", textos do Próximo passo e do envio).
 - Pré-cadastro de tipo de cliente (Família/Casal/Individual).

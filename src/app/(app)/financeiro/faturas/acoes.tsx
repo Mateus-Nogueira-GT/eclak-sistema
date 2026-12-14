@@ -22,29 +22,22 @@ function Erro({ erro }: { erro: string | null }) {
 
 /**
  * Emissão em dois passos (revisão 14/12/2026): a numeração não pode ter buracos, então o primeiro clique só pede a
- * confirmação, dizendo se há negociação em andamento (a fatura vai precisar ser reemitida depois). Emitida, diz o número.
+ * confirmação (a negociação em andamento trava a fatura pela regra, não chega aqui). Emitida, diz o número.
  */
 export function BotaoEmitir({
   vendaId,
   cliente,
   total,
-  negociacaoEmAndamento = false,
 }: {
   vendaId: string;
   cliente: string;
   total: bigint;
-  negociacaoEmAndamento?: boolean;
 }) {
   const acao = useAcao();
   const router = useRouter();
   const [confirmando, setConfirmando] = useState(false);
   return (
     <span className="inline-flex max-w-[320px] flex-col items-end gap-1.5 text-right">
-      {negociacaoEmAndamento && (
-        <span className="text-[12px] text-texto">
-          <b>Negociação em andamento</b> nesta viagem: se for aplicada, a fatura vai precisar ser reemitida.
-        </span>
-      )}
       {confirmando ? (
         <>
           <span className="text-[12.5px] text-texto">

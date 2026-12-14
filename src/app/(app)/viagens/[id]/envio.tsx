@@ -46,7 +46,7 @@ export function Envio({
   depoisDaVenda?: boolean;
   /** Outro motivo que impede o envio (na negociação: passageiros marcados e ainda não salvos). */
   bloqueioExtra?: string | null;
-  /** Leva à aba "Vendas da viagem" (para cotar os itens), fechando o painel. */
+  /** Leva à aba "Itens" (para cotar os itens), fechando o painel. */
   irParaItens?: () => void;
 }) {
   const est = estrategicoOk(ficha);
@@ -166,7 +166,7 @@ export function Envio({
         <div role="status" className="mx-6 mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13.5px] text-texto">
           <span>{bloqueio}</span>
           {bloqueioItens && irParaItens && (
-            <button type="button" onClick={irParaItens} className="cursor-pointer font-semibold text-verde underline">Ir para Vendas da viagem</button>
+            <button type="button" onClick={irParaItens} className="cursor-pointer font-semibold text-verde underline">Ir para Itens</button>
           )}
         </div>
       )}

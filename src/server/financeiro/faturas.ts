@@ -108,6 +108,7 @@ export async function motivosDasVendas(leitor: Leitor, vendaIds: string[]): Prom
       conferidaEm: vendas.conferidaEm,
       faturaNome: vendas.faturaNome,
       faturaDocumento: vendas.faturaDocumento,
+      negociacaoEmAndamento: sql<boolean>`exists (select 1 from negociacoes n where n.viagem_id = ${vendas.viagemId} and n.situacao in ('aberta', 'enviada'))`,
     })
     .from(vendas)
     .where(inArray(vendas.id, vendaIds));
