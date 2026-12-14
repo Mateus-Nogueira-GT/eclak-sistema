@@ -238,6 +238,7 @@ export default async function Pagina({ params, searchParams }: { params: Promise
         fornecedores={fornecedores}
         extras={extras}
         podeFecharVenda={podeAcessar(usuario.perfil, "/propostas")}
+        podeAprovar={usuario.perfil === "diretor"}
       />
     </div>
   );

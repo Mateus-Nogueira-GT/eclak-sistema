@@ -9,13 +9,13 @@ import { SoGestao, Semaforo } from "@/components/kit";
 import { Botao, Card, Eyebrow, Tabs } from "@/components/ui";
 import { formatarReais } from "@/domain/dinheiro";
 import { FORMA_REFERENCIA } from "@/domain/precificacao";
-import type { StatusOrcamento } from "@/domain/viagens";
 import type { FichaPrecificacao } from "@/server/queries/viagens";
 import { dataBr, doisDigitos, legendaDaVersao, pct1, taxaPorDia } from "../formatos";
 import { FormularioOrcamento, type PessoaOpcao } from "../formulario";
 import { Avista, Comparacao, PorProduto, Simulador } from "./analises";
 import { Envio } from "./envio";
 import { RegistrarNegociacao } from "./negociacao";
+import { ProximoPasso } from "./proximo-passo";
 import type { FornecedorOpcao } from "./formularios";
 import { estrategicoOk, Vendas } from "./vendas";
 import { Versoes } from "./versoes";
@@ -30,14 +30,6 @@ export type Extras = {
 };
 type Aba = "vendas" | "comparacao" | "simulador" | "avista" | "produto";
 
-const PROXIMO_PASSO: Record<StatusOrcamento, string> = {
-  em_edicao: "Confira as cotações e envie para aprovação. Responsável: Consultor.",
-  aguardando_aprovacao: "Pedido enviado. O Diretor aprova ou devolve com comentário. Responsável: Diretor.",
-  aprovado: "Proposta liberada. Gere o PDF e envie ao cliente. Responsável: Consultor.",
-  devolvido: "Devolvido pelo Diretor. Veja o comentário em Versões, ajuste e envie de novo. Responsável: Consultor.",
-  vendida: "Venda fechada. Acompanhe recebimentos e pagamentos a fornecedores. Responsável: Financeiro.",
-};
-
 export function Painel({
   ficha,
   pessoas,
@@ -45,6 +37,7 @@ export function Painel({
   fornecedores,
   extras,
   podeFecharVenda,
+  podeAprovar = false,
   modo = "orcamento",
 }: {
   ficha: FichaPrecificacao;
@@ -53,6 +46,8 @@ export function Painel({
   fornecedores: FornecedorOpcao[];
   extras: Extras | null;
   podeFecharVenda: boolean;
+  /** Diretor: o próximo passo leva direto ao pedido em Aprovações. */
+  podeAprovar?: boolean;
   /**
    * `negociacao`: o editor de itens e cotações da viagem vendida com a negociação aberta (spec §7.1), abaixo do
    * bloco "Negociação": sem o bilhete, sem "Alterar viagem", sem o envio comum, o PDF e o próximo passo. Os
@@ -133,7 +128,7 @@ export function Painel({
           <>
             <StatusOrcamentoBadge status={ficha.status} />
             <Botao variante="secundario" onClick={() => setVersoes((x) => !x)} aria-expanded={versoes}><History size={15} /> Versões</Botao>
-            <Botao variante="secundario" onClick={() => setEditando((x) => !x)} disabled={aguardando} title={aguardando ? "Aguardando aprovação. Peça ao Diretor para devolver antes de alterar." : undefined}>
+            <Botao variante="secundario" onClick={() => setEditando((x) => !x)} disabled={aguardando} title={aguardando ? "Aguardando aprovação: a viagem só pode ser alterada depois que o Diretor decidir." : undefined}>
               <Pencil size={15} /> Alterar viagem
             </Botao>
           </>
@@ -160,11 +155,13 @@ export function Painel({
           {removidos.map((r) => r.nome).join(", ")} {removidos.length === 1 ? "saiu" : "saíram"} do cadastro do cliente. Abra &quot;Alterar viagem&quot; para tirar {removidos.length === 1 ? "essa pessoa" : "essas pessoas"} do orçamento.
         </p>
       )}
-      {aguardando && (
-        <p role="status" className="mb-5 rounded-[5px] border border-linha bg-fundo px-4 py-3 text-[14px] text-texto">
-          Orçamento aguardando aprovação. Peça ao Diretor para devolver antes de alterar.
-        </p>
-      )}
+      <ProximoPasso
+        status={ficha.status}
+        temCotados={temCotados}
+        podeAprovar={podeAprovar}
+        versaoAguardandoId={ficha.versoes.find((v) => v.status === "aguardando")?.id ?? null}
+        podeFecharVenda={podeFecharVenda}
+      />
       {aviso && (
         <p role="status" className="mb-5 rounded-[5px] border border-linha bg-fundo px-4 py-3 text-[14px] font-semibold text-texto">{aviso}</p>
       )}
@@ -242,14 +239,6 @@ export function Painel({
           )}
         </Card>
       </div>
-
-      {!gestao && !negociacao && (
-        <div className="mt-5 rounded-[5px] border border-linha bg-fundo px-4 py-3">
-          <Eyebrow>Próximo passo</Eyebrow>
-          <p className="mt-1 text-[15px] text-texto">{PROXIMO_PASSO[ficha.status]}</p>
-          <p className="mt-1 text-[13px] text-cinza">O preço é calculado pelo sistema e conferido pelo Diretor.</p>
-        </div>
-      )}
 
       <div className="mb-6 mt-3">
         <Botao variante="fantasma" onClick={() => setDetalhe((x) => !x)} aria-expanded={detalhe}>
