@@ -8,6 +8,6 @@ Spec: `docs/superpowers/specs/2026-12-14-acesso-diretor.md`.
 4. D4: ordem dos avisos de Gestão com a aprovação primeiro.
 5. D5: rolar até a mensagem de decisão.
 6. D6: usuários sem senha definida aparecem "Convite pendente".
-7. D7: link "Relatórios" no menu Gestão.
+7. D7: link "Relatórios" na Visão geral (não no menu).
 8. D8: linhas de ajuda na Visão geral e no DRE.
 9. Verificar: `npm test`, integração dos arquivos tocados, navegador como Diretor.

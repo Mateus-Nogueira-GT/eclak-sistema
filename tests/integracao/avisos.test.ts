@@ -190,7 +190,7 @@ describe("avisos novos da central", () => {
       chave: `tarefa_vencida:${x.viagemId}`,
       tipo: "tarefa_vencida",
       titulo: "Tarefas vencidas na ECL-0001-01",
-      detalhe: `Família Souza (Itália): 2 tarefas vencidas, a mais antiga de ${br(somarDias(HOJE, -3))}`,
+      detalhe: `Família Souza (Itália): 2 tarefas vencidas da viagem (de todos os responsáveis), a mais antiga de ${br(somarDias(HOJE, -3))}`,
       passo: "Abrir as tarefas da viagem",
       setor: "Operacional",
       href: `/viagens/${x.viagemId}/tarefas`,
@@ -198,7 +198,7 @@ describe("avisos novos da central", () => {
     });
     ok(await comSessao(x.u.id, () => concluirTarefa(t1)));
     [a] = await doTipo(us.operacional.id, "tarefa_vencida");
-    expect(a.detalhe).toBe(`Família Souza (Itália): 1 tarefa vencida, a mais antiga de ${br(somarDias(HOJE, -1))}`);
+    expect(a.detalhe).toBe(`Família Souza (Itália): 1 tarefa vencida da viagem (de todos os responsáveis), a mais antiga de ${br(somarDias(HOJE, -1))}`);
     ok(await comSessao(x.u.id, () => concluirTarefa(t2)));
     expect(await doTipo(us.operacional.id, "tarefa_vencida")).toEqual([]);
   }, 60_000);

@@ -15,4 +15,4 @@ Origem: teste com um analista operacional leigo (relatório 3/4). Concluiu rotei
 
 ## Fora do escopo
 - Reatribuir automaticamente as tarefas da venda ao Operacional (regra de responsáveis decidida na etapa 5).
-- Contagem de tarefas do aviso × "Minhas tarefas" (o aviso conta todas as da viagem; "Minhas" só as do usuário): só explicar no texto.
+- Contagem de tarefas do aviso × "Minhas tarefas": o aviso conta as da viagem toda; o texto passou a dizer "da viagem (de todos os responsáveis)".

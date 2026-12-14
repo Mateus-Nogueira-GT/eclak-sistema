@@ -49,7 +49,8 @@ async function tarefasVencidas(hoje: string): Promise<AvisoCentral[]> {
       "tarefa_vencida",
       l.viagemId,
       `Tarefas vencidas na ${formatarCodigoViagem(l.clienteCodigo, l.seq)}`,
-      `${l.cliente} (${l.destino}): ${plural(l.quantidade, "tarefa vencida", "tarefas vencidas")}, a mais antiga de ${dataBr(l.maisAntiga)}`,
+      // "da viagem": conta as de todos os responsáveis; "Minhas tarefas" mostra só as suas (revisão 14/12/2026).
+      `${l.cliente} (${l.destino}): ${plural(l.quantidade, "tarefa vencida", "tarefas vencidas")} da viagem (de todos os responsáveis), a mais antiga de ${dataBr(l.maisAntiga)}`,
       `/viagens/${l.viagemId}/tarefas`,
     ),
   );
