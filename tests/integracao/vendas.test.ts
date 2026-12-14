@@ -33,6 +33,7 @@ import { obterCliente } from "@/server/queries/clientes";
 import { obterPedido, obterPrecificacao } from "@/server/queries/viagens";
 import { textoAprovadaSemDiretor } from "@/app/(app)/aprovacoes/situacao";
 import { listarPropostas } from "@/server/queries/vendas";
+import { avisosDeNegociacoes } from "@/server/avisos/negociacoes";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { contaBancaria, fornecedorPadrao } from "../helpers/venda";
 
@@ -608,6 +609,16 @@ describe("pedirNovaForma: aprovação automática pela margem mínima (etapa 4)"
     expect(f.ok).toBe(true);
     const [venda] = await db.select().from(vendas).where(eq(vendas.viagemId, viagemId));
     expect(venda).toMatchObject({ versaoId: r.id, forma: PIX });
+  });
+
+  it("aviso ao financeiro da nova forma diz o que mudou (14/12/2026)", async () => {
+    const { u, d, viagemId } = await aprovada(BOLETO4, { custoFixoMensal: "0" });
+    await minima(d.id, "0.000");
+    const r = await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: PIX, motivo: MOTIVO_FORMA }));
+    if (!r.ok) throw new Error(r.erro);
+    const fin = await criarUsuarioTeste("fin_operacional");
+    const [aviso] = await comSessao(fin.id, () => avisosDeNegociacoes());
+    expect(aviso.detalhe).toMatch(/^Aprovada sem o Diretor · antes da venda · só a forma de pagamento mudou: Boleto em 4x → Pix, total de R\$ /);
   });
 
   it("sem motivo (ou curto): erro no campo motivo, nada gravado", async () => {

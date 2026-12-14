@@ -11,7 +11,7 @@ import { db } from "@/server/db/client";
 import { clientes, vendas, viagens } from "@/server/db/schema";
 
 /**
- * Avisos "Venda a completar" (etapa 2 dos ajustes, spec §6.6): um por venda ainda não conferida pelo financeiro, da
+ * Avisos "Venda a conferir" (etapa 2 dos ajustes, spec §6.6): um por venda ainda não conferida pelo financeiro, da
  * mais antiga para a mais nova. Só o setor Financeiro (leva o total da venda). Não é dispensável: some sozinho quando
  * a venda é conferida, e enquanto isso a fatura fica bloqueada — dispensar só esconderia o problema.
  */
@@ -37,7 +37,7 @@ export async function avisosDeVendas(): Promise<AvisoCentral<"venda_a_completar"
   return linhas.map((l) => ({
     chave: `${tipo}:${l.vendaId}`,
     tipo,
-    titulo: `Venda a completar: ${formatarCodigoViagem(l.codigoCliente, l.seq)}`,
+    titulo: `Venda a conferir: ${formatarCodigoViagem(l.codigoCliente, l.seq)}`,
     detalhe: `${l.cliente} · aceite em ${dataBr(l.aceiteEm)} · ${rotuloForma(l.forma as FormaPagamento)} · ${formatarReais(l.total)}`,
     passo: PASSO_AVISO_CENTRAL[tipo],
     setor: SETOR_DO_TIPO[tipo],

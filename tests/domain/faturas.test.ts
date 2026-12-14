@@ -106,11 +106,11 @@ describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
 
   it("rótulo e mensagem do motivo", () => {
     expect(ROTULO_BLOQUEIO_FATURA).toEqual({
-      venda_a_completar: "Venda a completar",
+      venda_a_completar: "Venda a conferir",
       negociacao_a_conferir: "Negociação a conferir",
     });
     expect(MSG_BLOQUEIO_FATURA).toEqual({
-      venda_a_completar: "Venda a completar: confira vencimentos e dados da fatura antes de emitir",
+      venda_a_completar: "Venda a conferir: confira vencimentos e dados da fatura antes de emitir",
       negociacao_a_conferir: "Negociação a conferir",
     });
   });
@@ -131,9 +131,9 @@ describe("motivosParaNaoFaturar (etapa 2 dos ajustes, §6.8)", () => {
   });
 
   it("mensagemDoBloqueio: o começo e, com detalhe, o detalhe depois de dois-pontos", () => {
-    expect(mensagemDoBloqueio({ motivo: "venda_a_completar", detalhe: null })).toBe("Venda a completar: confira vencimentos e dados da fatura antes de emitir");
+    expect(mensagemDoBloqueio({ motivo: "venda_a_completar", detalhe: null })).toBe("Venda a conferir: confira vencimentos e dados da fatura antes de emitir");
     expect(mensagemDoBloqueio({ motivo: "venda_a_completar", detalhe: "falta o documento" })).toBe(
-      "Venda a completar: confira vencimentos e dados da fatura antes de emitir: falta o documento",
+      "Venda a conferir: confira vencimentos e dados da fatura antes de emitir: falta o documento",
     );
   });
 

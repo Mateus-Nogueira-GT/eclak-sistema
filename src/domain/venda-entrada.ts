@@ -149,7 +149,7 @@ export const MSG_NEGOCIACAO_EM_ANDAMENTO = "Há uma negociação em andamento ne
 /** C8: a conciliação espera o financeiro conferir a negociação pós-venda aplicada. */
 export const MSG_NEGOCIACAO_A_CONFERIR = "Há uma negociação a conferir nesta viagem";
 /** Conferência da negociação com a venda ainda a completar: os vencimentos são conferidos lá (§6.9). */
-export const MSG_VENCIMENTOS_NA_VENDA_A_COMPLETAR = "Venda a completar: confira os vencimentos em Venda a completar";
+export const MSG_VENCIMENTOS_NA_VENDA_A_COMPLETAR = "Venda a conferir: confira os vencimentos em Venda a conferir";
 export const MSG_NOTA_CONFERENCIA = "A nota tem no máximo 500 caracteres";
 export const MSG_NEGOCIACAO_NAO_ENCONTRADA = "Negociação não encontrada";
 export const MSG_NEGOCIACAO_CONFERIDA = "Esta negociação já foi conferida";

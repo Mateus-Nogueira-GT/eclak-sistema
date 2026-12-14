@@ -225,7 +225,7 @@ export type DetalheConferencia = {
   aplicacao: ResumoAplicacao | null;
   pendencias: PendenciaConferencia[];
   notaConferencia: string | null;
-  /** Depois da venda: a venda (a completar manda para "Venda a completar") e as parcelas em aberto para os vencimentos. */
+  /** Depois da venda: a venda (a completar manda para "Venda a conferir") e as parcelas em aberto para os vencimentos. */
   venda: {
     aCompletar: boolean;
     aceiteEm: string;

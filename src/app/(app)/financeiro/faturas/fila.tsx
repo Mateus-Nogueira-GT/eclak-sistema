@@ -57,7 +57,7 @@ export function FilaParaFaturar({ vendas }: { vendas: VendaParaFaturar[] }) {
                 </span>
               ) : (
                 <span key="e" className="flex justify-end">
-                  <BotaoEmitir vendaId={v.vendaId} />
+                  <BotaoEmitir vendaId={v.vendaId} cliente={v.faturaNome ?? v.cliente} total={v.total} negociacaoEmAndamento={v.negociacaoEmAndamento} />
                 </span>
               ),
             ])}
