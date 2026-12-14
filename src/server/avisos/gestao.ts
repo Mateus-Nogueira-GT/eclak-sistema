@@ -32,8 +32,8 @@ async function pedidosAguardando(): Promise<number> {
 
 /**
  * Avisos do setor Gestão (spec 5b §8.3), com os textos da Visão geral: caixa negativo nas próximas semanas (uma linha,
- * não dispensável), margem real abaixo da referência (uma por viagem, a menor margem primeiro, sem corte) e, só para o
- * Diretor, pedidos aguardando aprovação. `dados` é o que a Visão geral já leu; sem ele, lê.
+ * não dispensável), margem real abaixo da referência (uma por viagem, a menor margem primeiro, sem corte); só para o
+ * Diretor, os pedidos aguardando aprovação vêm antes de tudo. `dados` é o que a Visão geral já leu; sem ele, lê.
  */
 export async function avisosDeGestao(dados?: DadosGestao): Promise<AvisoCentral<TipoAvisoPainel>[]> {
   const usuario = await exigirPerfil("diretor", "fin_estrategico");
@@ -48,6 +48,10 @@ export async function avisosDeGestao(dados?: DadosGestao): Promise<AvisoCentral<
   ]);
 
   const avisos: AvisoCentral<TipoAvisoPainel>[] = [];
+  // Pedidos aguardando aprovação primeiro: é a decisão que só o Diretor toma (revisão 14/12/2026).
+  if (aguardando > 0) {
+    avisos.push(avisoAgregado("aprovacao", plural(aguardando, "pedido aguardando aprovação", "pedidos aguardando aprovação"), "Decidir em Aprovações", "/aprovacoes"));
+  }
   // Caixa: uma linha só, com quantas semanas ficam negativas, a primeira e a de menor saldo.
   const negativas = d.fluxo.semanas.filter((s) => s.saldoFinal < 0n);
   if (negativas.length > 0) {
@@ -85,8 +89,5 @@ export async function avisosDeGestao(dados?: DadosGestao): Promise<AvisoCentral<
     });
   }
 
-  if (aguardando > 0) {
-    avisos.push(avisoAgregado("aprovacao", plural(aguardando, "pedido aguardando aprovação", "pedidos aguardando aprovação"), "Decidir em Aprovações", "/aprovacoes"));
-  }
   return avisos;
 }

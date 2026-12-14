@@ -30,7 +30,8 @@ import { alterarOrcamento, criarOrcamento, escolherCotacao, salvarCotacao, salva
 import { completarVenda, fecharVenda, pedirNovaForma, registrarNegociacao, type FechamentoEntrada } from "@/server/actions/vendas";
 import { baixarRepasse } from "@/server/actions/financeiro";
 import { obterCliente } from "@/server/queries/clientes";
-import { obterPrecificacao } from "@/server/queries/viagens";
+import { obterPedido, obterPrecificacao } from "@/server/queries/viagens";
+import { textoAprovadaSemDiretor } from "@/app/(app)/aprovacoes/situacao";
 import { listarPropostas } from "@/server/queries/vendas";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { contaBancaria, fornecedorPadrao } from "../helpers/venda";
@@ -597,6 +598,7 @@ describe("pedirNovaForma: aprovação automática pela margem mínima (etapa 4)"
     });
     expect(v2.decididoEm).toBeInstanceOf(Date);
     expect((v2.resultado as ResultadoVersao).origem).toBe("nova_forma");
+    expect((await comSessao(d.id, () => obterPedido(r.id)))!.motivoAutomatica).toBe("minima");
     expect(await viagem(viagemId)).toMatchObject({ status: "aprovado", versaoAprovadaId: r.id });
     const audV = await db.select().from(auditoria).where(eq(auditoria.registroId, viagemId)).orderBy(asc(auditoria.id));
     expect(audV.at(-1)).toMatchObject({ antes: { versaoAprovadaId: versaoId }, depois: { versaoAprovadaId: r.id } });
@@ -625,6 +627,12 @@ describe("pedirNovaForma: aprovação automática pela margem mínima (etapa 4)"
     expect(r).toMatchObject({ ok: true, numero: 2, situacao: "aprovada" });
     const [v1, v2] = await versoesDa(viagemId);
     expect(BigInt((v2.resultado as ResultadoVersao).final)).toBeGreaterThanOrEqual(BigInt((v1.resultado as ResultadoVersao).final));
+    // O motivo mostrado ao Diretor é o real: não a mínima (99%), e sim "não piora a margem".
+    const pedido = (await comSessao(d.id, () => obterPedido(v2.id)))!;
+    expect(pedido.motivoAutomatica).toBe("nao_piora");
+    expect(textoAprovadaSemDiretor(pedido.margemMinimaPct, pedido.motivoAutomatica)).toBe(
+      "Aprovada sem o Diretor (a nova forma de pagamento não piora a margem da versão aprovada)",
+    );
     expect((await comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, forma: PIX }))).ok).toBe(true);
   });
 

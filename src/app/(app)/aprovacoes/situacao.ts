@@ -31,8 +31,12 @@ export function pctMinima(p: string): string {
   return `${inteiro},${d}%`;
 }
 
-/** Decididos (§7.3): a negociação aprovada sem o Diretor, com a Margem mínima gravada na versão. */
-export function textoAprovadaSemDiretor(margemMinimaPct: string | null): string {
+/**
+ * Decididos (§7.3): a negociação aprovada sem o Diretor, com o motivo. `minima`: margem final igual ou acima da Margem
+ * mínima gravada na versão; `nao_piora`: nova forma de pagamento que não piora a margem da versão aprovada (14/12/2026).
+ */
+export function textoAprovadaSemDiretor(margemMinimaPct: string | null, motivo: "minima" | "nao_piora" | null = "minima"): string {
+  if (motivo === "nao_piora") return "Aprovada sem o Diretor (a nova forma de pagamento não piora a margem da versão aprovada)";
   return margemMinimaPct === null
     ? "Aprovada sem o Diretor"
     : `Aprovada sem o Diretor (margem final igual ou acima da mínima de ${pctMinima(margemMinimaPct)})`;

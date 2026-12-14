@@ -147,13 +147,13 @@ describe("ordenarAvisos", () => {
     responsavel: RESPONSAVEL_AVISO[tipo],
     agregado: false,
   });
-  it("ordena por tipo, estável dentro do tipo", () => {
+  it("ordena por tipo (aprovação primeiro, 14/12/2026), estável dentro do tipo", () => {
     const r = ordenarAvisos([av("aprovacao", "1"), av("pagar", "2"), av("caixa", "3"), av("margem", "4"), av("caixa", "5"), av("comissao", "6"), av("parcela", "7")]);
-    expect(r.map((a) => a.titulo)).toEqual(["3", "5", "4", "7", "6", "2", "1"]);
+    expect(r.map((a) => a.titulo)).toEqual(["1", "3", "5", "4", "7", "6", "2"]);
   });
-  it("conciliação fica entre pagar e aprovação, com o Financeiro como responsável", () => {
+  it("conciliação fica depois de pagar, com o Financeiro como responsável", () => {
     const r = ordenarAvisos([av("aprovacao", "1"), av("conciliacao", "2"), av("pagar", "3"), av("caixa", "4")]);
-    expect(r.map((a) => a.titulo)).toEqual(["4", "3", "2", "1"]);
+    expect(r.map((a) => a.titulo)).toEqual(["1", "4", "3", "2"]);
     expect(RESPONSAVEL_AVISO.conciliacao).toBe("Financeiro");
   });
   it("responsável por tipo", () => {

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Check, RotateCcw, Undo2 } from "lucide-react";
 import { Badge, Botao, Card, CardHeader, Campo, Eyebrow, Select, cx, inputCls } from "@/components/ui";
 import { Grade } from "@/components/kit";
@@ -95,6 +95,11 @@ export function Painel({ pedido: p, nomes }: { pedido: Pedido; nomes: Record<str
   const [comentario, setComentario] = useState("");
   const [localErro, setLocalErro] = useState<string | null>(null);
   const [feito, setFeito] = useState<string | null>(null);
+  // Decidido: o painel encolhe e a mensagem ficaria fora da tela; rola até ela (revisão 14/12/2026).
+  const refFeito = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (feito) refFeito.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [feito]);
 
   // Entradas inválidas voltam ao valor da proposta e travam a aprovação com ajuste.
   const precoLido = lerValor(preco);
@@ -270,6 +275,13 @@ export function Painel({ pedido: p, nomes }: { pedido: Pedido; nomes: Record<str
             {p.depoisDaVenda && <Badge tom="cinza">Depois da venda</Badge>}
           </p>
           {p.motivo && <p className="mt-2 max-w-[72ch] text-[14px] text-texto"><b className="font-semibold">Motivo:</b> {p.motivo}</p>}
+          {p.anterior && (
+            <p className="num mt-2 max-w-[80ch] rounded-[5px] bg-fundo px-3 py-2 text-[13.5px] text-texto">
+              <b className="font-semibold">Antes (V{p.anterior.numero}):</b> {p.anterior.formaRotulo}, pacote {formatarReais(p.anterior.preco)}, margem {pctBr(p.anterior.margemFinalPct)}
+              {" → "}
+              <b className="font-semibold">Agora (V{p.numero}):</b> {p.formaRotulo}, pacote {formatarReais(p.preco)}, margem {pctBr(original.finalPct)}
+            </p>
+          )}
         </div>
         <Link href={`/viagens/${p.viagemId}`} className="inline-flex items-center gap-1.5 whitespace-nowrap text-[14px] font-semibold text-verde underline decoration-verde/30 underline-offset-[3px]">
           Abrir a precificação <ArrowRight size={15} />
@@ -301,6 +313,10 @@ export function Painel({ pedido: p, nomes }: { pedido: Pedido; nomes: Record<str
             </p>
           )}
           <p className="mt-2 text-[12.5px] text-cinza">A referência é só um indicador visual. Nenhuma decisão é bloqueada pelo sistema.</p>
+          <p className="mt-1 text-[12.5px] text-cinza">
+            As margens dos Parâmetros: <b>alvo</b> é a que o preço calculado busca (antes do custo fixo); <b>referência</b> é a régua
+            desta tela, já com o custo fixo; <b>mínima</b> é o limite para uma negociação com o cliente ser aprovada sem você.
+          </p>
         </div>
 
         <div>
@@ -439,13 +455,13 @@ export function Painel({ pedido: p, nomes }: { pedido: Pedido; nomes: Record<str
 
       <Card className="p-6">
         {feito ? (
-          <p role="status" className="flex items-start gap-2 text-[15px] font-semibold text-texto">
+          <p ref={refFeito} role="status" className="flex items-start gap-2 text-[15px] font-semibold text-texto">
             <Check size={18} className="mt-0.5 shrink-0 text-agua" />
             {feito}
           </p>
         ) : !aguardando ? (
           <p className="text-[14px] text-texto">
-            {p.aprovadaAutomaticamente ? textoAprovadaSemDiretor(p.margemMinimaPct) : `${rotuloSituacao(p)}${p.decididoPor ? ` por ${p.decididoPor}` : ""}`}
+            {p.aprovadaAutomaticamente ? textoAprovadaSemDiretor(p.margemMinimaPct, p.motivoAutomatica) : `${rotuloSituacao(p)}${p.decididoPor ? ` por ${p.decididoPor}` : ""}`}
             {p.decididoEm ? ` em ${dataHora(p.decididoEm)}` : ""}.
             {p.comentario ? ` Comentário: ${p.comentario}.` : ""}
           </p>

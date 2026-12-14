@@ -83,7 +83,7 @@ function Item({ p, ativo }: { p: PedidoLista; ativo: boolean }) {
             <Badge tom="terracota">Negociação com o cliente</Badge>
           </span>
         )}
-        {p.aprovadaAutomaticamente && <span className="mt-1 block text-[12.5px] text-texto">{textoAprovadaSemDiretor(p.margemMinimaPct)}</span>}
+        {p.aprovadaAutomaticamente && <span className="mt-1 block text-[12.5px] text-texto">{textoAprovadaSemDiretor(p.margemMinimaPct, p.motivoAutomatica)}</span>}
       </Link>
     </li>
   );

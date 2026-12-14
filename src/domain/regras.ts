@@ -162,8 +162,8 @@ const c = (
 /** Campos de Regras na ordem da tela; também dá os rótulos do histórico. */
 export const CAMPOS: CampoRegra[] = [
   c("impostoSobreMargemPct", "Imposto sobre a margem", "pct", "regras", "Todas as margens", "Incide só sobre a margem (preço menos custo)."),
-  c("margemAlvoPct", "Margem líquida alvo da viagem", "pct", "regras", "Simulador, compensação", "Ponto de equilíbrio do terrestre com o custo fixo atual."),
-  c("margemReferenciaPct", "Margem de referência", "pct", "regras", "Aprovações", "Só indicador visual: mostra se a viagem está acima ou abaixo. Não bloqueia nada."),
+  c("margemAlvoPct", "Margem líquida alvo da viagem", "pct", "regras", "Simulador, compensação", "É a margem que o preço calculado pelo sistema busca, antes do custo fixo. Ponto de equilíbrio do terrestre com o custo fixo atual."),
+  c("margemReferenciaPct", "Margem de referência", "pct", "regras", "Aprovações", "Régua de Aprovações, sobre a margem já com o custo fixo. Só indicador visual: mostra se a viagem está acima ou abaixo. Não bloqueia nada."),
   c("margemMinimaPct", "Margem mínima", "pct", "regras", "Negociação", "Negociação com o cliente com margem final (depois do rateio do custo fixo, a mesma de Aprovações) igual ou acima desta é aprovada sem o Diretor. Abaixo, vai para Aprovações."),
   c("ganhoMinimoHotelPct", "Ganho mínimo por hotel", "pct", "regras", "Vendas", "Comissão mais over, medido sobre o preço do item."),
   c("limiteDiariaSemReajuste", "Limite de diária sem reajuste", "reais", "regras", "Vendas", "Acima disso, o hotel fica na tarifa do fornecedor."),

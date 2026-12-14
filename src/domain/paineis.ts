@@ -192,7 +192,8 @@ export type Aviso = {
   agregado: boolean;
 };
 
-const ORDEM_AVISO: Aviso["tipo"][] = ["caixa", "margem", "parcela", "comissao", "pagar", "conciliacao", "aprovacao"];
+// Aprovação primeiro: é a decisão que só o Diretor toma e ficava escondida no "e mais" (revisão 14/12/2026).
+const ORDEM_AVISO: Aviso["tipo"][] = ["aprovacao", "caixa", "margem", "parcela", "comissao", "pagar", "conciliacao"];
 
 export const RESPONSAVEL_AVISO: Record<Aviso["tipo"], Aviso["responsavel"]> = {
   caixa: "Gestão",
@@ -216,7 +217,7 @@ export function avisoDoPainel(a: AvisoCentral<TipoAvisoPainel>): Aviso {
   };
 }
 
-/** Caixa, margem, parcela, comissão, pagar, conciliação, aprovação; estável dentro do tipo. */
+/** Aprovação, caixa, margem, parcela, comissão, pagar, conciliação; estável dentro do tipo. */
 export function ordenarAvisos(avisos: Aviso[]): Aviso[] {
   return [...avisos].sort((a, b) => ORDEM_AVISO.indexOf(a.tipo) - ORDEM_AVISO.indexOf(b.tipo));
 }

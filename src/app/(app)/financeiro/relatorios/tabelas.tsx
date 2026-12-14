@@ -47,7 +47,7 @@ export function TabelaRelatorio({ carregado, intervalo, links }: { carregado: Re
       const { linhas, semMargem } = carregado.dados;
       return (
         <>
-          <p className="px-6 pt-1 text-[13px] text-cinza">Receita de viagens pela margem real (preço do pacote ± recebimentos); pode diferir do valor vendido.</p>
+          <p className="px-6 pt-1 text-[13px] text-cinza">Receita de viagens pela margem real (preço do pacote ± recebimentos), por competência. Difere do Vendido da Visão geral (preço das vendas fechadas) e do Resultado de caixa (só o que entrou menos o que saiu).</p>
           <Grade
             className="mt-3"
             right={[1]}
