@@ -6,13 +6,14 @@ ALTER TABLE "faturas" ADD CONSTRAINT "faturas_versao_id_versoes_precificacao_id_
 CREATE INDEX "faturas_venda_idx" ON "faturas" USING btree ("venda_id");--> statement-breakpoint
 CREATE INDEX "faturas_parcelas_ids_idx" ON "faturas" USING gin ("parcelas_ids") WHERE "faturas"."cancelada_em" IS NULL;--> statement-breakpoint
 -- Decisão 14/12/2026 (spec 2026-12-14-fatura-imutavel): o que cada fatura ATIVA de antes cobre. Itens não aéreos do
--- snapshot da versão vigente da venda e parcelas não canceladas da venda; a versão fica em `versao_id` (base dos
--- preços da complementar). Idempotente: só as ativas ainda sem versão. As canceladas ficam com as listas vazias.
+-- snapshot da versão vigente da venda e as parcelas da venda (também as canceladas, que o retrato mostra: desfeito o
+-- cancelamento, a parcela não vira complementar); a versão fica em `versao_id` (base dos preços da complementar).
+-- Idempotente: só as ativas ainda sem versão. As canceladas ficam com as listas vazias.
 -- backfill:inicio
 UPDATE "faturas" f SET
   "versao_id" = ve.versao_id,
   "parcelas_ids" = coalesce(
-    (SELECT array_agg(p.id ORDER BY p.numero) FROM parcelas_receber p WHERE p.venda_id = f.venda_id AND p.status <> 'cancelada'),
+    (SELECT array_agg(p.id ORDER BY p.numero) FROM parcelas_receber p WHERE p.venda_id = f.venda_id),
     '{}'::uuid[]
   ),
   "itens_ids" = coalesce(
@@ -132,7 +133,7 @@ SELECT
   p.viagem_id,
   vi.codigo,
   -- A fatura ativa que cobre a parcela (`parcelas_ids`); a parcela ainda não faturada fica sem número.
-  (SELECT fa.numero FROM faturas fa WHERE fa.cancelada_em IS NULL AND p.id = ANY (fa.parcelas_ids) ORDER BY fa.numero LIMIT 1),
+  (SELECT fa.numero FROM faturas fa WHERE fa.cancelada_em IS NULL AND fa.parcelas_ids @> ARRAY[p.id] ORDER BY fa.numero LIMIT 1),
   true,
   CASE WHEN p.status = 'recebida' THEN coalesce(p.taxa_efetiva, p.taxa_prevista) ELSE p.taxa_prevista END,
   p.meio::text,

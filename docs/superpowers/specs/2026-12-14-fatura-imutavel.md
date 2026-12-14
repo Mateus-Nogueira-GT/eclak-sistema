@@ -114,7 +114,10 @@ Onde a spec deixava aberto ou o código pedia uma escolha, ficou o mais conserva
 2. **Taxa de serviço = o cobrado − Σ vendido.** "O cobrado" é Σ das parcelas cobertas + Σ das canceladas que o retrato
    mostra (`canceladas`). Assim a parcela cancelada antes da primeira fatura continua aparecendo como "Parcelas
    canceladas", o total fecha com o valor da venda e a taxa de serviço nunca fica negativa por causa dela. Na
-   complementar só entram em `canceladas` as parcelas à parte canceladas antes da emissão. A comissão de um item vendido
+   complementar só entram em `canceladas` as parcelas à parte canceladas antes da emissão. As canceladas que o retrato
+   mostra também entram em `parcelas_ids` (fora de `parcelas` do retrato): desfeito o cancelamento, a parcela volta
+   para a mesma fatura e não vira uma complementar sem itens. Pelo mesmo motivo, a migração preenche `parcelas_ids`
+   das ativas de antes com todas as parcelas da venda, também as canceladas. A comissão de um item vendido
    abaixo do custo pode ser negativa: não é cortada, para o invariante `total = repasse + comissão + taxas` fechar.
 3. **Recebimento parcial depois da fatura:** o saldo nasce numa parcela nova; ela entra em `parcelas_ids` da fatura
    ativa da parcela de origem (auditado), sem mudar o retrato. Sem isso o saldo apareceria como pendente de uma
@@ -135,3 +138,12 @@ Onde a spec deixava aberto ou o código pedia uma escolha, ficou o mais conserva
 8. **Arquivo e detalhe:** o recebido e o cronograma mostram só as parcelas da fatura (e as canceladas que o retrato
    mostra); as canceladas antes de 14/12/2026 (lista vazia) mostram todas as da venda, como antes. As faturas com
    versão 2+ continuam com as versões e o sufixo `_V<n>` no nome do arquivo.
+9. **Principal cancelada com complementar ativa:** a próxima emissão volta a ser a principal (forma da venda, sem
+   `complementarDe`, todas as canceladas); os itens dela levam o preço de antes, porque a `base` vem das faturas ativas
+   (a complementar). "Complementar" = o retrato tem `complementarDe`.
+10. **Correção fora do escopo, no mesmo núcleo:** o motivo `negociacao_em_andamento` (commit `f72e905`) comparava
+    `n.viagem_id` com `"viagem_id"` sem a tabela (o Drizzle não qualifica a coluna no select de uma tabela só): qualquer
+    negociação aberta travava a fatura de todas as vendas. Agora compara com `"vendas"."viagem_id"`, com teste.
+11. **Faturas de antes "desatualizadas" na migração:** a 0076 grava nelas o que a venda tem hoje (itens da versão
+    vigente, todas as parcelas), mesmo que o retrato mostre menos. Antes de rodar a 0076 em produção, contar as faturas
+    ativas cujo retrato difere da venda (as que hoje aparecem no filtro "Desatualizadas") e decidir se reemitir antes.

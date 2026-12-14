@@ -289,7 +289,7 @@ export function baixarParcelaNa(tx: Transacao, usuarioId: string, parcelaId: str
       const cobrem = await t
         .select({ id: faturas.id, parcelasIds: faturas.parcelasIds })
         .from(faturas)
-        .where(and(isNull(faturas.canceladaEm), sql`${p.id}::uuid = any(${faturas.parcelasIds})`))
+        .where(and(isNull(faturas.canceladaEm), sql`${faturas.parcelasIds} @> array[${p.id}::uuid]`))
         .for("update");
       for (const f of cobrem) {
         const depois = { parcelasIds: [...f.parcelasIds, nova.id] };

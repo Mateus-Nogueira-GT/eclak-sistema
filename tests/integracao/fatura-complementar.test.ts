@@ -9,7 +9,7 @@ import type { FormaPagamento } from "@/domain/precificacao";
 import { db, sql as pg } from "@/server/db/client";
 import { faturas, faturasVersoes, lancamentosFinanceiros, parcelasReceber, vendas, versoesPrecificacao, type DadosFatura } from "@/server/db/schema";
 import { aprovar, enviarParaAprovacao } from "@/server/actions/aprovacoes";
-import { corrigirDadosDaFatura, emitirFatura } from "@/server/actions/faturas";
+import { cancelarFatura, corrigirDadosDaFatura, emitirFatura } from "@/server/actions/faturas";
 import { registrarNegociacao } from "@/server/actions/vendas";
 import { vendasParaFaturar } from "@/server/queries/faturas";
 import { detalheDaConferencia } from "@/server/queries/negociacoes";
@@ -133,6 +133,27 @@ describe("fatura complementar", () => {
     expect(new Map(depois.map((l) => [l.id, l.faturaNumero]))).toEqual(new Map([...x.parcelas.map((p) => [p.id, 1407] as const), [novas[0].id, 1408]]));
   }, 180_000);
 
+  it("cancelada a primeira com a complementar ativa: a nova emissão é a principal de novo (forma da venda, sem complementarDe, os itens antigos pelo preço de antes)", async () => {
+    const x = await vendida();
+    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: true, numero: 1405 });
+    const ver1 = await versao((await vendaDe(x.vendaId)).versaoId);
+    const primeira = await faturaN(1405);
+    expect(await incluirPasseio(x, { forma: PIX, vencimento: VENC })).toMatchObject({ ok: true });
+    await conferir((await vendaDe(x.vendaId)).versaoId);
+    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: true, numero: 1406 });
+    expect(await comSessao(x.fin.id, () => cancelarFatura(primeira.f.id, "Emitida por engano"))).toEqual({ ok: true, numero: 1405 });
+
+    const [linha] = await comSessao(x.fin.id, () => vendasParaFaturar());
+    expect(linha).toMatchObject({ complementarDe: null, forma: "Boleto em 2x" });
+    expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: true, numero: 1407 });
+    const nova = await faturaN(1407);
+    expect(nova.dados.complementarDe).toBeUndefined();
+    expect(nova.dados.forma).toBe(primeira.dados.forma);
+    expect(nova.f).toMatchObject({ itensIds: primeira.f.itensIds, parcelasIds: primeira.f.parcelasIds });
+    expect(nova.dados.itens!.reduce((t, i) => t + BigInt(i.vendido), 0n)).toBe(ver1.preco);
+    expect(nova.dados.total).toBe(primeira.dados.total);
+  }, 180_000);
+
   it("R14 no fluxo real: depois da fatura, incluir item sem cobrar à parte ou trocar a forma é recusado no envio; nada muda", async () => {
     const x = await vendida();
     expect(await comSessao(x.fin.id, () => emitirFatura(x.vendaId))).toEqual({ ok: true, numero: 1405 });
@@ -186,7 +207,7 @@ describe("migração 0076: o que as faturas de antes cobrem", () => {
     return f.id;
   }
 
-  it("preenche a ativa (itens não aéreos da versão da venda, parcelas não canceladas, versão); a cancelada fica vazia; idempotente", async () => {
+  it("preenche a ativa (itens não aéreos da versão da venda, parcelas da venda, versão); a cancelada fica vazia; idempotente", async () => {
     expect(backfill).toContain("UPDATE");
     const x = await vendida();
     const cancelada = await faturaAntiga(x, 1400, true);

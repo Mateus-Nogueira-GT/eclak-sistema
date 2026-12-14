@@ -89,7 +89,7 @@ export async function vendasParaFaturar(): Promise<VendaParaFaturar[]> {
   const bloqueios = await motivosDasVendas(db, pendentes.map((l) => l.vendaId));
   const fila = pendentes.map(({ seq, codigoCliente, forma, canceladaNumero, canceladaEm, ...l }) => {
     const a = aFaturar.get(l.vendaId)!;
-    const complementarDe = a.ativas[0]?.numero ?? null;
+    const complementarDe = a.complementarDe;
     return {
       ...l,
       codigoViagem: formatarCodigoViagem(codigoCliente, seq),
@@ -142,7 +142,7 @@ const ultimaVersao = sql`${faturasVersoes.versao} = (select max(v2.versao) from 
  * A parcela `p` é da fatura: está no que ela cobre (`parcelas_ids`). As canceladas antes de 14/12/2026 ficaram com a
  * lista vazia: valem todas as parcelas da venda, como antes.
  */
-const daFatura = (p: SQL) => sql`(cardinality(${faturas.parcelasIds}) = 0 or ${p} = any(${faturas.parcelasIds}))`;
+const daFatura = (p: SQL) => sql`(cardinality(${faturas.parcelasIds}) = 0 or ${faturas.parcelasIds} @> array[${p}])`;
 
 const escaparLike = (t: string) => t.replace(/[\\%_]/g, (c) => `\\${c}`);
 const cancelador = alias(usuarios, "cancelador");

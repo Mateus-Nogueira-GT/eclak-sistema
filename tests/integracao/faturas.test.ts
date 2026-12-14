@@ -34,7 +34,7 @@ import {
   type DadosFatura,
 } from "@/server/db/schema";
 import { cancelarFatura, corrigirDadosDaFatura, corrigirDadosDaVenda, definirProximoNumeroFatura, emitirFatura } from "@/server/actions/faturas";
-import { baixarParcela, cancelarParcela } from "@/server/actions/financeiro-viagem";
+import { baixarParcela, cancelarParcela, desfazerBaixaParcela } from "@/server/actions/financeiro-viagem";
 import { completarVenda, registrarNegociacao } from "@/server/actions/vendas";
 import { desistirNegociacao } from "@/server/actions/negociacoes";
 import { emitirFaturaNa, motivosDasVendas } from "@/server/financeiro/faturas";
@@ -132,9 +132,12 @@ describe("emitirFatura", () => {
     expect(await contador()).toBe(1405);
     const [naFila] = await comSessao(x.fin.id, () => vendasParaFaturar());
     expect(naFila.bloqueios.map((b) => b.motivo)).toEqual(["negociacao_em_andamento"]);
+    // A negociação de uma viagem não trava a fatura de outra.
+    const y = await vendida();
+    expect(await comSessao(y.fin.id, () => emitirFatura(y.vendaId))).toEqual({ ok: true, numero: 1405 });
     expect(await comSessao(x.u.id, () => desistirNegociacao(x.viagemId))).toEqual({ ok: true });
-    expect(await comSessao(x.fin.id, () => emitirFatura(v))).toEqual({ ok: true, numero: 1405 });
-  });
+    expect(await comSessao(x.fin.id, () => emitirFatura(v))).toEqual({ ok: true, numero: 1406 });
+  }, 60_000);
 
   it("emitir duas vezes a mesma venda é recusado com o número já dado", async () => {
     const x = await vendida();
@@ -362,8 +365,12 @@ describe("parcelas depois da emissão (decisão 14/12/2026: a fatura não muda)"
     const c = f!.dados.composicao!;
     expect(BigInt(c.repasse) + BigInt(c.comissao) + BigInt(c.taxas)).toBe(venda.total);
     expect(l.total).toBe(x.parcelas[1].valor);
+    // A cancelada que o retrato mostra também é da fatura: desfeito o cancelamento, não vira complementar.
     const [fl] = await db.select().from(faturas).where(eq(faturas.id, l.id));
-    expect(fl.parcelasIds).toEqual([x.parcelas[1].id]);
+    expect([...fl.parcelasIds].sort()).toEqual([x.parcelas[0].id, x.parcelas[1].id].sort());
+    expect(await comSessao(x.fin.id, () => desfazerBaixaParcela(x.parcelas[0].id))).toEqual({ ok: true });
+    expect(await comSessao(x.fin.id, () => vendasParaFaturar())).toEqual([]);
+    expect(await comSessao(x.fin.id, () => emitirFatura(v))).toEqual({ ok: false, erro: "Esta venda já tem a fatura 1405" });
   }, 60_000);
 
   it("recebimento parcial depois da fatura: o saldo entra na mesma fatura (não vira complementar) e leva o número na lista", async () => {

@@ -46,12 +46,18 @@ export const FATURA_NAO_ENCONTRADA = falha("Fatura não encontrada");
 
 type Leitor = Transacao | typeof db;
 
-/** Fatura ativa da venda e o que ela cobre. */
-export type FaturaAtiva = { id: string; numero: number; itensIds: string[]; parcelasIds: string[]; versaoId: string | null };
+/** Fatura ativa da venda, o que ela cobre e se é complementar (o retrato tem `complementarDe`). */
+export type FaturaAtiva = { id: string; numero: number; itensIds: string[]; parcelasIds: string[]; versaoId: string | null; complementar: boolean };
 
 /** O que a venda tem a faturar (R1): as faturas ativas (menor número primeiro) e o que nenhuma delas cobre. */
 export type AFaturar = {
   ativas: FaturaAtiva[];
+  /**
+   * Número da fatura principal ativa (a primeira ativa que não é complementar): com ela, a próxima fatura é a
+   * complementar dela; sem ela (nenhuma ativa, ou a principal cancelada e só complementares ativas), a próxima é a
+   * principal, com a forma da venda.
+   */
+  complementarDe: number | null;
   itens: string[];
   parcelas: string[];
   /** Σ das parcelas pendentes (centavos): o que a próxima fatura cobra. */
@@ -83,7 +89,16 @@ export async function aFaturarDasVendas(leitor: Leitor, vendaIds: string[]): Pro
   const ids = vs.map((v) => v.id);
   const [ativas, parcelas] = await Promise.all([
     leitor
-      .select({ id: faturas.id, numero: faturas.numero, vendaId: faturas.vendaId, itensIds: faturas.itensIds, parcelasIds: faturas.parcelasIds, versaoId: faturas.versaoId })
+      .select({
+        id: faturas.id,
+        numero: faturas.numero,
+        vendaId: faturas.vendaId,
+        itensIds: faturas.itensIds,
+        parcelasIds: faturas.parcelasIds,
+        versaoId: faturas.versaoId,
+        // `"faturas"."id"` à mão: no select de uma tabela só o Drizzle não qualifica a coluna (seria `fv.id`).
+        complementar: sql<boolean>`(select (fv.dados ->> 'complementarDe') is not null from faturas_versoes fv where fv.fatura_id = "faturas"."id" order by fv.versao desc limit 1)`,
+      })
       .from(faturas)
       .where(and(inArray(faturas.vendaId, ids), isNull(faturas.canceladaEm)))
       .orderBy(asc(faturas.numero)),
@@ -101,13 +116,16 @@ export async function aFaturarDasVendas(leitor: Leitor, vendaIds: string[]): Pro
       .orderBy(asc(parcelasReceber.numero)),
   ]);
   for (const v of vs) {
-    const daVenda = ativas.filter((f) => f.vendaId === v.id).map((f) => ({ id: f.id, numero: f.numero, itensIds: f.itensIds, parcelasIds: f.parcelasIds, versaoId: f.versaoId }));
+    const daVenda = ativas
+      .filter((f) => f.vendaId === v.id)
+      .map((f) => ({ id: f.id, numero: f.numero, itensIds: f.itensIds, parcelasIds: f.parcelasIds, versaoId: f.versaoId, complementar: f.complementar === true }));
     const ps = parcelas.filter((p) => p.vendaId === v.id);
     const pendente = pendenteDeFaturar({ itens: v.itens, parcelas: ps, ativas: daVenda });
     const pendentes = new Set(pendente.parcelas);
     const ab = ps.filter((p) => pendentes.has(p.id));
     mapa.set(v.id, {
       ativas: daVenda,
+      complementarDe: daVenda.find((f) => !f.complementar)?.numero ?? null,
       ...pendente,
       valor: ab.reduce((t, p) => t + p.valor, 0n),
       meios: ab.map((p) => p.meio),
@@ -145,7 +163,9 @@ export async function motivosDasVendas(leitor: Leitor, vendaIds: string[]): Prom
       conferidaEm: vendas.conferidaEm,
       faturaNome: vendas.faturaNome,
       faturaDocumento: vendas.faturaDocumento,
-      negociacaoEmAndamento: sql<boolean>`exists (select 1 from negociacoes n where n.viagem_id = ${vendas.viagemId} and n.situacao in ('aberta', 'enviada'))`,
+      // Coluna qualificada à mão: no select de uma tabela só o Drizzle escreve `"viagem_id"` sem a tabela, e dentro da
+      // subconsulta isso seria `n.viagem_id` (qualquer negociação travaria todas as vendas).
+      negociacaoEmAndamento: sql<boolean>`exists (select 1 from negociacoes n where n.viagem_id = "vendas"."viagem_id" and n.situacao in ('aberta', 'enviada'))`,
     })
     .from(vendas)
     .where(inArray(vendas.id, vendaIds));
@@ -209,7 +229,7 @@ async function vendidosFaturados(tx: Transacao, ativas: FaturaAtiva[]): Promise<
  * venda. Complementar: só o pendente, a forma das parcelas dela e o número da primeira fatura ativa. As canceladas
  * que nenhuma fatura ativa mostrou entram em `canceladas` (na complementar, só as à parte), para o retrato fechar.
  */
-async function retratoDaEmissao(tx: Transacao, vendaId: string, af: AFaturar): Promise<{ dados: DadosFatura; versaoId: string }> {
+async function retratoDaEmissao(tx: Transacao, vendaId: string, af: AFaturar): Promise<{ dados: DadosFatura; versaoId: string; canceladasIds: string[] }> {
   const [v] = await tx
     .select({
       nome: vendas.faturaNome,
@@ -232,8 +252,10 @@ async function retratoDaEmissao(tx: Transacao, vendaId: string, af: AFaturar): P
     .where(eq(vendas.id, vendaId));
   // Só depois de `motivosDasVendas` liberar: a venda conferida sempre tem nome e documento (CHECK no banco).
   if (v.nome === null || v.documento === null) throw new Error("Venda sem nome ou documento da fatura");
-  const primeira = af.ativas.length === 0;
-  const base = primeira ? null : await vendidosFaturados(tx, af.ativas);
+  // Principal (sem complementar ativa dela): forma da venda e todas as canceladas. A `base` vem de qualquer fatura
+  // ativa (a complementar que ficou quando a principal foi cancelada também tem itens com preço congelado).
+  const primeira = af.complementarDe === null;
+  const base = af.ativas.length === 0 ? null : await vendidosFaturados(tx, af.ativas);
   const itens = itensDaFatura({ snapshot: v.snapshot as Snapshot, preco: v.preco, regras: await lerRegrasDaVersao(v.regrasVersaoId, tx), ids: af.itens, base });
 
   const todas = await tx.select().from(parcelasReceber).where(eq(parcelasReceber.vendaId, vendaId)).orderBy(asc(parcelasReceber.numero));
@@ -268,9 +290,9 @@ async function retratoDaEmissao(tx: Transacao, vendaId: string, af: AFaturar): P
       comissao: composicao.comissao.toString(),
       taxas: composicao.taxas.toString(),
     },
-    ...(primeira ? {} : { complementarDe: af.ativas[0].numero }),
+    ...(af.complementarDe === null ? {} : { complementarDe: af.complementarDe }),
   };
-  return { dados, versaoId: v.versaoId };
+  return { dados, versaoId: v.versaoId, canceladasIds: canceladas.map((p) => p.id) };
 }
 
 /**
@@ -311,9 +333,11 @@ export async function emitirFaturaNa(tx: Transacao, usuarioId: string, vendaId: 
   // A regra da fatura antes do contador: venda bloqueada não consome número.
   const recusa = await recusaDaRegra(tx, vendaId);
   if (recusa) return recusa;
-  const { dados, versaoId } = await retratoDaEmissao(tx, vendaId, af);
-  const f = await gravarFatura(tx, usuarioId, { vendaId, itensIds: af.itens, parcelasIds: af.parcelas, versaoId }, dados);
-  return { ok: true, numero: f.numero, viagemId: venda.viagemId, complementar: af.ativas.length > 0 };
+  const { dados, versaoId, canceladasIds } = await retratoDaEmissao(tx, vendaId, af);
+  // As canceladas que o retrato mostra também são da fatura: desfeito o cancelamento, a parcela não vira complementar.
+  const parcelasIds = [...af.parcelas, ...canceladasIds];
+  const f = await gravarFatura(tx, usuarioId, { vendaId, itensIds: af.itens, parcelasIds, versaoId }, dados);
+  return { ok: true, numero: f.numero, viagemId: venda.viagemId, complementar: af.complementarDe !== null };
 }
 
 export type Cancelada = { ok: true; numero: number; viagemId: string };
