@@ -15,7 +15,7 @@ import type { AnexoItem } from "@/server/queries/anexos";
 import type { GrupoCategorias, LinhaLancamento, TotaisLancamentos } from "@/server/queries/financeiro";
 import { MSG_FALHA } from "../../viagens/[id]/acao";
 import { dataBr, reaisParaCampo } from "../../viagens/formatos";
-import { CampoConta, Dialogo, DialogoBaixa, DialogoBaixaFatura, contaPadrao, type CompraEstrangeira, type ContaOpcao } from "./baixa";
+import { CampoConta, Dialogo, DialogoBaixa, DialogoBaixaFatura, type CompraEstrangeira, type ContaOpcao } from "./baixa";
 import { FormularioLancamento, type CartaoOpcao, type LancamentoForm, type Opcao } from "./formulario";
 
 type Aba = FiltroLancamentos["lado"];
@@ -111,7 +111,8 @@ export function ListaLancamentos(p: Props) {
   const [marcadas, setMarcadas] = useState<Map<Chave, LinhaLancamento>>(new Map());
   const [dataLote, setDataLote] = useState(hoje);
   const ativas = p.contas.filter((c) => c.ativa);
-  const [contaLote, setContaLote] = useState(contaPadrao(ativas));
+  // A lista renderiza no servidor: aqui só a conta única (a última usada, do navegador, causaria divergência na hidratação).
+  const [contaLote, setContaLote] = useState(ativas.length === 1 ? ativas[0].id : "");
   const [aviso, setAviso] = useState<string | null>(null);
   const [recusadas, setRecusadas] = useState<Map<Chave, string>>(new Map());
   const [contaInvalida, setContaInvalida] = useState(false);
@@ -424,7 +425,7 @@ export function ListaLancamentos(p: Props) {
                       </span>
                       {l.vendaACompletar && (
                         <span className="mt-1 block">
-                          <Badge tom="ouro">Venda a completar</Badge>
+                          <Badge tom="ouro">Venda a conferir</Badge>
                         </span>
                       )}
                       {recusa && <span className="mt-1 block text-[12.5px] font-semibold text-texto">Fora do lote: {recusa}</span>}

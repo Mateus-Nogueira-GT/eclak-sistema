@@ -89,13 +89,13 @@ export type BloqueioFatura = { motivo: MotivoBloqueioFatura; detalhe: string | n
 
 /** Rótulo do selo na fila. Mapa único: nenhuma outra etapa escreve outro texto para o mesmo motivo. */
 export const ROTULO_BLOQUEIO_FATURA: Record<MotivoBloqueioFatura, string> = {
-  venda_a_completar: "Venda a completar",
+  venda_a_completar: "Venda a conferir",
   negociacao_a_conferir: "Negociação a conferir",
 };
 
 /** Começo da mensagem da recusa em `emitirFaturaNa` e `reemitirFaturaNa`. */
 export const MSG_BLOQUEIO_FATURA: Record<MotivoBloqueioFatura, string> = {
-  venda_a_completar: "Venda a completar: confira vencimentos e dados da fatura antes de emitir",
+  venda_a_completar: "Venda a conferir: confira vencimentos e dados da fatura antes de emitir",
   negociacao_a_conferir: "Negociação a conferir",
 };
 
@@ -143,7 +143,7 @@ export const MSG_FATURA_DESATUALIZADA = "Fatura desatualizada: os dados da venda
 export const MSG_FATURA_JA_CANCELADA = "Fatura já cancelada";
 export const MSG_FATURA_CANCELADA_REEMITIR = "Fatura cancelada não pode ser reemitida";
 export const MSG_MOTIVO_CANCELAMENTO = "Escreva o motivo do cancelamento (de 5 a 500 caracteres)";
-export const MSG_CORRIGIR_A_COMPLETAR = "Venda a completar: corrija na conferência";
+export const MSG_CORRIGIR_A_COMPLETAR = "Venda a conferir: corrija na conferência";
 export const MSG_NADA_MUDOU = "Nada mudou";
 export const msgConferenciaComFatura = (numero: number) =>
   `Fatura ${numero} emitida: a conferência não pode ser desfeita. Para corrigir nome ou documento, use Corrigir dados da fatura`;

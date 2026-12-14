@@ -129,3 +129,12 @@ describe("tarefaSchema", () => {
     expect(msgs({ ...base, dia: "2027-02-30" }).some(([p]) => p === "dia")).toBe(true);
   });
 });
+
+describe("orientação das tarefas automáticas (14/12/2026)", () => {
+  it("toda tarefa automática da venda e do roteiro tem o que fazer", async () => {
+    const { ORIENTACAO_TAREFA, tarefasDaVenda, tarefasDoRoteiro } = await import("@/domain/tarefas");
+    for (const t of [...tarefasDaVenda("2027-01-01", "2027-03-01"), ...tarefasDoRoteiro()]) {
+      expect(ORIENTACAO_TAREFA[t.chave], t.chave).toMatch(/Conclua/);
+    }
+  });
+});

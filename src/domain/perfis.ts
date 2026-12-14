@@ -37,7 +37,8 @@ const AVISOS = "/avisos";
 export const ROTAS_POR_PERFIL: Record<Perfil, string[]> = {
   diretor: ["/visao-geral", "/clientes", "/viagens", "/fornecedores", "/propostas", "/aprovacoes", "/admin/usuarios", "/admin/parametros", "/admin/integracoes", "/financeiro", ...OPERACAO, AVISOS],
   consultor: ["/viagens", "/clientes", "/fornecedores", "/propostas", ...OPERACAO, AVISOS],
-  operacional: ["/viagens", "/clientes", "/fornecedores", "/propostas", ...OPERACAO, AVISOS],
+  // Primeira tela do Operacional: as tarefas (Operação), não as viagens do Comercial (revisão 14/12/2026).
+  operacional: [...OPERACAO, "/viagens", "/clientes", "/fornecedores", "/propostas", AVISOS],
   fin_operacional: ["/financeiro/lancamentos", "/clientes", "/viagens", "/fornecedores", "/propostas", "/financeiro", ...OPERACAO, AVISOS],
   fin_estrategico: ["/visao-geral", "/clientes", "/viagens", "/fornecedores", "/propostas", "/financeiro", ...OPERACAO, AVISOS],
 };

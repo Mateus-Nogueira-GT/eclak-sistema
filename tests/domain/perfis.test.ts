@@ -89,6 +89,8 @@ describe("perfis", () => {
   it("visão geral: primeira tela do Diretor e do Financeiro estratégico; relatórios nos três do financeiro", () => {
     expect(ROTAS_POR_PERFIL.diretor[0]).toBe("/visao-geral");
     expect(ROTAS_POR_PERFIL.fin_estrategico[0]).toBe("/visao-geral");
+    // Operacional começa em Operação > Tarefas (14/12/2026).
+    expect(ROTAS_POR_PERFIL.operacional[0]).toBe("/tarefas");
     for (const p of ["diretor", "fin_estrategico"] as const) expect(podeAcessar(p, "/visao-geral")).toBe(true);
     for (const p of ["fin_operacional", "consultor", "operacional"] as const) expect(podeAcessar(p, "/visao-geral")).toBe(false);
     expect(podeAcessar("fin_operacional", "/financeiro/relatorios")).toBe(true);
@@ -96,7 +98,7 @@ describe("perfis", () => {
   });
   it("tela inicial por perfil", () => {
     expect(ROTAS_POR_PERFIL.consultor[0]).toBe("/viagens");
-    expect(ROTAS_POR_PERFIL.operacional[0]).toBe("/viagens");
+    expect(ROTAS_POR_PERFIL.operacional[0]).toBe("/tarefas");
     expect(ROTAS_POR_PERFIL.fin_operacional[0]).toBe("/financeiro/lancamentos");
     expect(ROTAS_POR_PERFIL.diretor[0]).toBe("/visao-geral");
     expect(ROTAS_POR_PERFIL.fin_estrategico[0]).toBe("/visao-geral");

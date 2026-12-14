@@ -30,8 +30,10 @@ import { alterarOrcamento, criarOrcamento, escolherCotacao, salvarCotacao, salva
 import { completarVenda, fecharVenda, pedirNovaForma, registrarNegociacao, type FechamentoEntrada } from "@/server/actions/vendas";
 import { baixarRepasse } from "@/server/actions/financeiro";
 import { obterCliente } from "@/server/queries/clientes";
-import { obterPrecificacao } from "@/server/queries/viagens";
+import { obterPedido, obterPrecificacao } from "@/server/queries/viagens";
+import { textoAprovadaSemDiretor } from "@/app/(app)/aprovacoes/situacao";
 import { listarPropostas } from "@/server/queries/vendas";
+import { avisosDeNegociacoes } from "@/server/avisos/negociacoes";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { contaBancaria, fornecedorPadrao } from "../helpers/venda";
 
@@ -597,6 +599,7 @@ describe("pedirNovaForma: aprovação automática pela margem mínima (etapa 4)"
     });
     expect(v2.decididoEm).toBeInstanceOf(Date);
     expect((v2.resultado as ResultadoVersao).origem).toBe("nova_forma");
+    expect((await comSessao(d.id, () => obterPedido(r.id)))!.motivoAutomatica).toBe("minima");
     expect(await viagem(viagemId)).toMatchObject({ status: "aprovado", versaoAprovadaId: r.id });
     const audV = await db.select().from(auditoria).where(eq(auditoria.registroId, viagemId)).orderBy(asc(auditoria.id));
     expect(audV.at(-1)).toMatchObject({ antes: { versaoAprovadaId: versaoId }, depois: { versaoAprovadaId: r.id } });
@@ -606,6 +609,16 @@ describe("pedirNovaForma: aprovação automática pela margem mínima (etapa 4)"
     expect(f.ok).toBe(true);
     const [venda] = await db.select().from(vendas).where(eq(vendas.viagemId, viagemId));
     expect(venda).toMatchObject({ versaoId: r.id, forma: PIX });
+  });
+
+  it("aviso ao financeiro da nova forma diz o que mudou (14/12/2026)", async () => {
+    const { u, d, viagemId } = await aprovada(BOLETO4, { custoFixoMensal: "0" });
+    await minima(d.id, "0.000");
+    const r = await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: PIX, motivo: MOTIVO_FORMA }));
+    if (!r.ok) throw new Error(r.erro);
+    const fin = await criarUsuarioTeste("fin_operacional");
+    const [aviso] = await comSessao(fin.id, () => avisosDeNegociacoes());
+    expect(aviso.detalhe).toMatch(/^Aprovada sem o Diretor · antes da venda · só a forma de pagamento mudou: Boleto em 4x → Pix, total de R\$ /);
   });
 
   it("sem motivo (ou curto): erro no campo motivo, nada gravado", async () => {
@@ -625,6 +638,12 @@ describe("pedirNovaForma: aprovação automática pela margem mínima (etapa 4)"
     expect(r).toMatchObject({ ok: true, numero: 2, situacao: "aprovada" });
     const [v1, v2] = await versoesDa(viagemId);
     expect(BigInt((v2.resultado as ResultadoVersao).final)).toBeGreaterThanOrEqual(BigInt((v1.resultado as ResultadoVersao).final));
+    // O motivo mostrado ao Diretor é o real: não a mínima (99%), e sim "não piora a margem".
+    const pedido = (await comSessao(d.id, () => obterPedido(v2.id)))!;
+    expect(pedido.motivoAutomatica).toBe("nao_piora");
+    expect(textoAprovadaSemDiretor(pedido.margemMinimaPct, pedido.motivoAutomatica)).toBe(
+      "Aprovada sem o Diretor (a nova forma de pagamento não piora a margem da versão aprovada)",
+    );
     expect((await comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, forma: PIX }))).ok).toBe(true);
   });
 

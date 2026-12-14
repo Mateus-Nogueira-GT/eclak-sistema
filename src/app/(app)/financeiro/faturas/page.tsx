@@ -68,6 +68,8 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<P
   const sp = await searchParams;
   const pedida = primeiro(sp.aba);
   const aba: Aba = pedida === "fila" || pedida === "arquivo" ? pedida : primeiro(sp.id) ? "arquivo" : "fila";
+  // Aviso da emissão que acabou de acontecer (só número: a URL não carrega outro texto).
+  const emitida = /^\d{1,9}$/.test(primeiro(sp.emitida) ?? "") ? primeiro(sp.emitida) : null;
   const [vendas, contador, arquivo] = await Promise.all([vendasParaFaturar(), proximoNumeroFatura(), aba === "arquivo" ? carregarArquivo(sp) : null]);
 
   return (
@@ -95,6 +97,12 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<P
         ))}
       </nav>
 
+      {emitida && (
+        <p role="status" className="mb-5 rounded-[5px] border border-linha bg-fundo px-4 py-3 text-[14px] font-semibold text-texto">
+          Fatura {emitida} emitida.{" "}
+          <Link href={`/financeiro/faturas?aba=arquivo&busca=${emitida}`} className="text-verde underline">Ver no Arquivo</Link>
+        </p>
+      )}
       {arquivo ? <Arquivo {...arquivo} /> : <FilaParaFaturar vendas={vendas} />}
     </div>
   );

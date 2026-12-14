@@ -107,8 +107,11 @@ async function adicionarItem(tipo, servico, cidade, data1, data2) {
   await page.getByLabel("Cidade", { exact: true }).pressSequentially(cidade);
   const painel = page.locator("div", { has: page.getByText("Novo item", { exact: true }) }).last();
   const datas = painel.locator('input[type="date"]');
-  if (data1) await datas.nth(0).pressSequentially(data1);
-  if (data2) await datas.nth(1).pressSequentially(data2);
+  // "ddmmaaaa" → "aaaa-mm-dd": fill substitui a data que o hotel novo já traz (as datas da viagem).
+  const iso = (d) => `${d.slice(4)}-${d.slice(2, 4)}-${d.slice(0, 2)}`;
+  if (data1) await datas.nth(0).fill(iso(data1));
+  if (data2) await datas.nth(1).fill(iso(data2));
+  else if (data1) await datas.nth(1).fill("");
   await page.getByRole("button", { name: "Adicionar item" }).last().click();
   await esperar();
   await semErro(`item ${servico}`);

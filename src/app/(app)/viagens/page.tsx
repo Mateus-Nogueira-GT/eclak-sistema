@@ -69,7 +69,8 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
         }
       />
       <div className="mb-4">
-        <Filtros key={JSON.stringify(valoresFiltro)} inicial={valoresFiltro} consultores={consultores} />
+        {/* A busca filtra ao digitar: ela fica fora da chave, senão o campo é recriado e perde o foco (14/12/2026). */}
+        <Filtros key={JSON.stringify({ ...valoresFiltro, busca: undefined })} inicial={valoresFiltro} consultores={consultores} />
       </div>
       {lista.length === 0 && blocos.length === 0 && (
         <Card>
@@ -121,7 +122,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
                             {o.negociacaoAberta && <Badge tom="terracota">Negociação aberta</Badge>}
                           </span>
                         </Td>
-                        <Td className="num text-cinza">{o.versaoAprovada ? `Versão ${o.versaoAprovada}` : "-"}</Td>
+                        <Td className="num text-cinza">{o.versaoEnviada ? `V${o.versaoEnviada} enviada` : o.versaoAprovada ? `Versão ${o.versaoAprovada}` : "-"}</Td>
                         {estrategico && (
                           <Td className="num text-right">
                             {o.estrategico === undefined ? "" : "erro" in o.estrategico ? <span className="text-[12.5px] text-cinza">{o.estrategico.erro}</span> : o.estrategico.preco === null ? <span className="text-cinza">-</span> : formatarReais(o.estrategico.preco)}

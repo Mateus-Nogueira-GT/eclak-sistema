@@ -506,7 +506,7 @@ describe("venda a completar (etapa 2 dos ajustes, §6.6)", () => {
     const esperado: AvisoCentral = {
       chave: `venda_a_completar:${x.vendaId}`,
       tipo: "venda_a_completar",
-      titulo: "Venda a completar: ECL-0001-01",
+      titulo: "Venda a conferir: ECL-0001-01",
       detalhe: `${v.grupo} · aceite em 20/11/2026 · Boleto em 2x · ${formatarReais(v.total)}`,
       passo: "Conferir vencimentos e dados da fatura",
       setor: "Financeiro",

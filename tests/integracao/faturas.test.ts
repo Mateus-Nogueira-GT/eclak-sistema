@@ -49,7 +49,7 @@ import { negociada } from "../helpers/negociacao";
 import { contaBancaria, vendida, type Fixture } from "../helpers/venda";
 
 const SEM_PERMISSAO = { ok: false, erro: "Sem permissão" };
-const MSG_A_COMPLETAR = "Venda a completar: confira vencimentos e dados da fatura antes de emitir";
+const MSG_A_COMPLETAR = "Venda a conferir: confira vencimentos e dados da fatura antes de emitir";
 const A_COMPLETAR = [{ motivo: "venda_a_completar", detalhe: null }];
 
 const contador = async () => (await db.select().from(faturasContador))[0].proximo;

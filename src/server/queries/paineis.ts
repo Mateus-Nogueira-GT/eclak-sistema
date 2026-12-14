@@ -161,7 +161,11 @@ export async function obterVisaoGeral(periodo: PeriodoPainel): Promise<VisaoGera
     avisos.push({
       tipo: "margem",
       titulo: `e mais ${plural(margem.length - MAX_AVISOS_MARGEM, "viagem", "viagens")} abaixo da margem de referência`,
-      detalhe: `Margem real abaixo de ${formatarPercentual(referencia)}; veja a margem por viagem nos relatórios`,
+      // As viagens que não couberam na tela, pelo código (o relatório de margens filtra por mês e pode não mostrar todas).
+      detalhe: `Margem real abaixo de ${formatarPercentual(referencia)}: ${margem
+        .slice(MAX_AVISOS_MARGEM)
+        .map((a) => a.titulo.replace(" abaixo da margem de referência", ""))
+        .join(", ")}`,
       href: "/financeiro/relatorios?rel=margens",
       responsavel: RESPONSAVEL_AVISO.margem,
       agregado: true,

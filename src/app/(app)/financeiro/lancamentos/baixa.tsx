@@ -50,13 +50,36 @@ export function ErroAcao({ acao }: { acao: ReturnType<typeof useAcao> }) {
 
 export const marca = (acao: ReturnType<typeof useAcao>, k: string) => (acao.campos[k] ? "!border-ouro bg-ouro/15" : "");
 
-/** A única conta ativa já vem escolhida; com mais de uma, a escolha é obrigatória. */
-export const contaPadrao = (contas: ContaOpcao[]) => (contas.length === 1 ? contas[0].id : "");
+const CHAVE_ULTIMA_CONTA = "eclak:ultima-conta-bancaria";
+
+/** Guarda no navegador a última conta escolhida numa baixa (revisão 14/12/2026). */
+export function lembrarConta(id: string) {
+  try {
+    if (id) window.localStorage.setItem(CHAVE_ULTIMA_CONTA, id);
+  } catch {
+    // Navegador sem armazenamento: só não sugere.
+  }
+}
+
+/**
+ * A única conta ativa já vem escolhida; com mais de uma, a última usada numa baixa neste navegador (se ainda estiver
+ * ativa); sem ela, a escolha é obrigatória.
+ */
+export function contaPadrao(contas: { id: string }[]): string {
+  if (contas.length === 1) return contas[0].id;
+  try {
+    const ultima = typeof window === "undefined" ? null : window.localStorage.getItem(CHAVE_ULTIMA_CONTA);
+    if (ultima && contas.some((c) => c.id === ultima)) return ultima;
+  } catch {
+    // Sem armazenamento: sem sugestão.
+  }
+  return "";
+}
 
 export function CampoConta({ contas, valor, onChange, invalido, rotulo = "Conta bancária" }: { contas: ContaOpcao[]; valor: string; onChange: (v: string) => void; invalido?: boolean; rotulo?: string }) {
   return (
     <Campo label={rotulo}>
-      <Select value={valor} onChange={onChange} className={`w-full ${invalido ? "!border-ouro bg-ouro/15" : ""}`}>
+      <Select value={valor} onChange={(v) => { lembrarConta(v); onChange(v); }} className={`w-full ${invalido ? "!border-ouro bg-ouro/15" : ""}`}>
         <option value="">{contas.length === 0 ? "Nenhuma conta ativa" : "Escolha a conta"}</option>
         {contas.map((c) => (
           <option key={c.id} value={c.id}>{c.nome}</option>

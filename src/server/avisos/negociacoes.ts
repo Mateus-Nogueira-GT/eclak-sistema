@@ -1,7 +1,9 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { PASSO_AVISO_CENTRAL, perfisDoSetor, SETOR_DO_TIPO, type AvisoCentral } from "@/domain/avisos";
+import { rotuloForma, type ResultadoVersao } from "@/domain/aprovacoes";
 import { formatarReais } from "@/domain/dinheiro";
+import type { FormaPagamento } from "@/domain/precificacao";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { exigirPerfil } from "@/server/auth";
 import { db } from "@/server/db/client";
@@ -56,7 +58,13 @@ export async function avisosDeNegociacoes(): Promise<AvisoCentral<"negociacao_a_
       const antes = anterior ? await precoAoCliente(anterior) : null;
       const quem = ver.aprovadaAutomaticamente ? "Aprovada sem o Diretor" : "Aprovada pelo Diretor";
       const quando = ver.vendaId ? "depois da venda" : "antes da venda";
-      const total = antes === null ? `total de ${formatarReais(depois)}` : `total de ${formatarReais(antes)} para ${formatarReais(depois)}`;
+      // Nova forma de pagamento (mesmo preço): diz o que mudou em vez de "de R$ X para R$ X" (revisão 14/12/2026).
+      const soForma = (ver.resultado as ResultadoVersao | null)?.origem === "nova_forma" && anterior !== null;
+      const total = soForma
+        ? `só a forma de pagamento mudou: ${rotuloForma(anterior.forma as FormaPagamento)} → ${rotuloForma(ver.forma as FormaPagamento)}, total de ${formatarReais(depois)}`
+        : antes === null
+          ? `total de ${formatarReais(depois)}`
+          : `total de ${formatarReais(antes)} para ${formatarReais(depois)}`;
       return {
         chave: `${tipo}:${ver.id}`,
         tipo,

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { FileText, RefreshCw } from "lucide-react";
 import { Botao, Campo, cx, inputCls } from "@/components/ui";
+import { formatarReais } from "@/domain/dinheiro";
 import { MSG_NADA_MUDOU } from "@/domain/faturas";
 import { formatarDocumento } from "@/domain/venda";
 import { cancelarFatura, corrigirDadosDaFatura, emitirFatura, reemitirFatura } from "@/server/actions/faturas";
@@ -19,13 +20,65 @@ function Erro({ erro }: { erro: string | null }) {
   );
 }
 
-export function BotaoEmitir({ vendaId }: { vendaId: string }) {
+/**
+ * Emissão em dois passos (revisão 14/12/2026): a numeração não pode ter buracos, então o primeiro clique só pede a
+ * confirmação, dizendo se há negociação em andamento (a fatura vai precisar ser reemitida depois). Emitida, diz o número.
+ */
+export function BotaoEmitir({
+  vendaId,
+  cliente,
+  total,
+  negociacaoEmAndamento = false,
+}: {
+  vendaId: string;
+  cliente: string;
+  total: bigint;
+  negociacaoEmAndamento?: boolean;
+}) {
   const acao = useAcao();
+  const router = useRouter();
+  const [confirmando, setConfirmando] = useState(false);
   return (
-    <span className="inline-flex flex-col items-end">
-      <Botao className="!px-3 !py-1.5 !text-[13px]" disabled={acao.pendente} onClick={() => acao.executar(() => emitirFatura(vendaId))}>
-        <FileText size={14} /> Emitir fatura
-      </Botao>
+    <span className="inline-flex max-w-[320px] flex-col items-end gap-1.5 text-right">
+      {negociacaoEmAndamento && (
+        <span className="text-[12px] text-texto">
+          <b>Negociação em andamento</b> nesta viagem: se for aplicada, a fatura vai precisar ser reemitida.
+        </span>
+      )}
+      {confirmando ? (
+        <>
+          <span className="text-[12.5px] text-texto">
+            Emitir a fatura para {cliente}, {formatarReais(total)}? O número não pode ser desfeito.
+          </span>
+          <span className="flex gap-1.5">
+            <Botao variante="secundario" className="!px-3 !py-1.5 !text-[13px]" disabled={acao.pendente} onClick={() => setConfirmando(false)}>
+              Voltar
+            </Botao>
+            <Botao
+              className="!px-3 !py-1.5 !text-[13px]"
+              disabled={acao.pendente}
+              onClick={() => {
+                let numero: number | null = null;
+                acao.executar(
+                  async () => {
+                    const r = await emitirFatura(vendaId);
+                    if (r.ok) numero = r.numero;
+                    return r;
+                  },
+                  // A linha sai da fila: o aviso "Fatura N emitida" fica no topo da página.
+                  () => router.replace(`/financeiro/faturas?aba=fila${numero !== null ? `&emitida=${numero}` : ""}`, { scroll: false }),
+                );
+              }}
+            >
+              <FileText size={14} /> Confirmar emissão
+            </Botao>
+          </span>
+        </>
+      ) : (
+        <Botao className="!px-3 !py-1.5 !text-[13px]" disabled={acao.pendente} onClick={() => setConfirmando(true)}>
+          <FileText size={14} /> Emitir fatura
+        </Botao>
+      )}
       <Erro erro={acao.erro} />
     </span>
   );

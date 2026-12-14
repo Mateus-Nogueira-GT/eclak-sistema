@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
   custosDoSnapshot,
@@ -25,7 +25,7 @@ import {
   type Rateio,
   type TipoItem,
 } from "@/domain/precificacao";
-import { soInclusaoDeItens, type TipoVersao } from "@/domain/negociacao";
+import { dentroDaMargemMinima, soInclusaoDeItens, type TipoVersao } from "@/domain/negociacao";
 import { lerItens } from "@/server/viagens/itens";
 import { veCamadaEstrategica } from "@/domain/perfis";
 import type { Regras } from "@/domain/regras";
@@ -229,6 +229,8 @@ export type OrcamentoLista = {
   status: StatusOrcamento;
   /** Número da versão aprovada. */
   versaoAprovada: number | null;
+  /** Versão enviada e aguardando o Diretor (a lista mostra "V1 enviada" em vez de "-"; revisão 14/12/2026). */
+  versaoEnviada: number | null;
   /** Negociação depois da venda `aberta` (não a enviada ao Diretor): o selo da lista (§7.1). Todos os perfis. */
   negociacaoAberta: boolean;
   /**
@@ -438,6 +440,7 @@ export async function listarOrcamentos(
       consultor: usuarios.nome,
       conferidaEm: vendas.conferidaEm,
       versaoAprovada: versoesPrecificacao.numero,
+      versaoEnviada: sql<number | null>`(select max(vp.numero) from versoes_precificacao vp where vp.viagem_id = ${viagens.id} and vp.status = 'aguardando')`,
     })
     .from(viagens)
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
@@ -481,6 +484,7 @@ export async function listarOrcamentos(
       consultor: l.consultor,
       status: l.v.status,
       versaoAprovada: l.versaoAprovada ?? null,
+      versaoEnviada: l.versaoEnviada ?? null,
       negociacaoAberta: comNegociacaoAberta.has(l.v.id),
     };
     if (estrategico) linha.vendaACompletar = l.v.status === "vendida" && l.conferidaEm === null;
@@ -830,7 +834,20 @@ export type PedidoLista = {
   motivo: string | null;
   /** Margem mínima gravada no envio ("15.000"); nula nas versões anteriores à etapa 4. Só o Diretor (lista dele). */
   margemMinimaPct: string | null;
+  /**
+   * Por que foi aprovada sem o Diretor: `minima` (margem final igual ou acima da mínima) ou `nao_piora` (nova forma
+   * de pagamento que não piora a margem da versão aprovada, revisão 14/12/2026). `null` se não foi automática.
+   */
+  motivoAutomatica: "minima" | "nao_piora" | null;
 };
+
+/** Motivo da aprovação sem o Diretor, pela regra exata (sem arredondar). */
+function motivoAutomatica(ver: { aprovadaAutomaticamente: boolean; margemMinimaPct: string | null; preco: bigint; resultado: unknown }): PedidoLista["motivoAutomatica"] {
+  if (!ver.aprovadaAutomaticamente) return null;
+  const res = ver.resultado as ResultadoVersao;
+  if (ver.margemMinimaPct === null || dentroDaMargemMinima(BigInt(res.final), ver.preco, ver.margemMinimaPct)) return "minima";
+  return res.origem === "nova_forma" ? "nao_piora" : "minima";
+}
 
 const DIAS_DECIDIDOS = 30;
 
@@ -885,6 +902,7 @@ export async function listarPedidosAprovacao(): Promise<{ aguardando: PedidoList
       tipo: l.ver.tipo,
       motivo: l.ver.motivo,
       margemMinimaPct: l.ver.margemMinimaPct,
+      motivoAutomatica: motivoAutomatica(l.ver),
     }),
   );
   const t = (d: Date | null) => d?.getTime() ?? 0;
@@ -921,6 +939,8 @@ export type Pedido = Omit<PedidoLista, "forma" | "margemFinalPct"> & {
    * detalhadas (o "Aprovar" fica desabilitado com elas). `null` nas demais.
    */
   previa: PreviaNegociacao | null;
+  /** Negociação: a versão aprovada anterior (forma e margem final), para o "Antes → Agora". `null` sem anterior. */
+  anterior: { numero: number; formaRotulo: string; margemFinalPct: string; preco: bigint } | null;
 };
 
 /** Pedido de aprovação com o snapshot e as margens nos três rateios. Só o Diretor. `null` se não existe. */
@@ -968,6 +988,25 @@ export async function obterPedido(versaoId: string): Promise<Pedido | null> {
       console.error("Erro ao montar a prévia do pedido", { code: x?.cause?.code ?? x?.code });
     }
   }
+  // A versão aprovada antes desta (a substituída por ajuste do Diretor fica `devolvida` e não conta).
+  const [ant] =
+    l.ver.tipo === "negociacao_cliente"
+      ? await db
+          .select()
+          .from(versoesPrecificacao)
+          .where(
+            and(
+              eq(versoesPrecificacao.viagemId, l.v.id),
+              lt(versoesPrecificacao.numero, l.ver.numero),
+              inArray(versoesPrecificacao.status, ["aprovada", "aprovada_com_ajuste"]),
+            ),
+          )
+          .orderBy(desc(versoesPrecificacao.numero))
+          .limit(1)
+      : [];
+  const anterior = ant
+    ? { numero: ant.numero, formaRotulo: rotuloForma(ant.forma as FormaPagamento), margemFinalPct: (ant.resultado as ResultadoVersao).finalPct, preco: ant.preco }
+    : null;
   return {
     versaoId: l.ver.id,
     viagemId: l.v.id,
@@ -995,8 +1034,10 @@ export async function obterPedido(versaoId: string): Promise<Pedido | null> {
     tipo: l.ver.tipo,
     motivo: l.ver.motivo,
     margemMinimaPct: l.ver.margemMinimaPct,
+    motivoAutomatica: motivoAutomatica(l.ver),
     depoisDaVenda: l.ver.vendaId !== null,
     previa,
+    anterior,
     snapshot,
     resultado: l.ver.resultado as ResultadoVersao,
     custo,

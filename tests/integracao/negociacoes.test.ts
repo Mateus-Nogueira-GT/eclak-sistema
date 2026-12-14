@@ -890,7 +890,7 @@ describe("conferência da negociação pelo financeiro (§6.9)", () => {
     expect(vendaAntes).toMatchObject({ usuarioId: f.fin.id, antes: { primeiroVencimento: p1.vencimento }, depois: { primeiroVencimento: "2027-01-15" } });
   }, 90_000);
 
-  it("venda a completar: vencimentos vão para Venda a completar; sem eles, a conferência só registra", async () => {
+  it("venda a completar: vencimentos vão para Venda a conferir; sem eles, a conferência só registra", async () => {
     const f = await vendidaAutomatica({ aCompletar: true });
     const id = await negociarEAplicar(f, -20000n);
     const ps = await abertas(f.vendaId);

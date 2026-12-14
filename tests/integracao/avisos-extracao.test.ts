@@ -110,7 +110,7 @@ function esperado(s: Awaited<ReturnType<typeof cenario>>, semanas: { rotulo: str
     {
       tipo: "margem",
       titulo: "e mais 2 viagens abaixo da margem de referência",
-      detalhe: "Margem real abaixo de 99%; veja a margem por viagem nos relatórios",
+      detalhe: "Margem real abaixo de 99%: ECL-0004-01, ECL-0005-01",
       href: "/financeiro/relatorios?rel=margens",
       responsavel: "Gestão",
       agregado: true,
@@ -140,7 +140,7 @@ function esperado(s: Awaited<ReturnType<typeof cenario>>, semanas: { rotulo: str
       agregado: true,
     },
   ];
-  const ocultos = [
+  const resto = [
     {
       tipo: "conciliacao",
       titulo: "1 transação do extrato sem par no sistema",
@@ -149,9 +149,14 @@ function esperado(s: Awaited<ReturnType<typeof cenario>>, semanas: { rotulo: str
       responsavel: "Financeiro",
       agregado: true,
     },
-    ...(diretor ? [{ tipo: "aprovacao", titulo: "1 pedido aguardando aprovação", detalhe: "Decidir em Aprovações", href: "/aprovacoes", responsavel: "Gestão", agregado: true }] : []),
   ];
-  return { avisos, avisosOcultos: ocultos };
+  // Aprovação primeiro (revisão 14/12/2026); 8 avisos na tela, o resto em "e mais".
+  const todos = [
+    ...(diretor ? [{ tipo: "aprovacao", titulo: "1 pedido aguardando aprovação", detalhe: "Decidir em Aprovações", href: "/aprovacoes", responsavel: "Gestão", agregado: true }] : []),
+    ...avisos,
+    ...resto,
+  ];
+  return { avisos: todos.slice(0, 8), avisosOcultos: todos.slice(8) };
 }
 
 describe("extração dos sete avisos", () => {
@@ -195,15 +200,16 @@ describe("extração dos sete avisos", () => {
       await expect(comSessao(u.id, () => avisosDeGestao())).rejects.toBeInstanceOf(ErroAcesso);
     }
     const r = await comSessao(s.d.id, () => avisosDeGestao());
-    expect(r.map((a) => a.tipo)).toEqual(["caixa", "margem", "margem", "margem", "margem", "margem", "aprovacao"]);
-    expect(r[0]).toMatchObject({ chave: "caixa", setor: "Gestão", dispensavel: false, href: "/financeiro/caixa", passo: "Rever o fluxo de caixa" });
+    // Aprovação primeiro (revisão 14/12/2026).
+    expect(r.map((a) => a.tipo)).toEqual(["aprovacao", "caixa", "margem", "margem", "margem", "margem", "margem"]);
+    expect(r[1]).toMatchObject({ chave: "caixa", setor: "Gestão", dispensavel: false, href: "/financeiro/caixa", passo: "Rever o fluxo de caixa" });
     const margem = r.filter((a) => a.tipo === "margem");
     // A de maior perda primeiro, depois as outras pelo código, como na Visão geral.
     expect(margem.map((a) => a.chave)).toEqual(s.vs.map((v) => `margem:${v.viagemId}`));
     expect(margem.map((a) => a.href)).toEqual(s.vs.map((v) => `/viagens/${v.viagemId}`));
     expect(margem.map((a) => a.titulo)).toEqual([1, 2, 3, 4, 5].map((n) => `ECL-000${n}-01 abaixo da margem de referência`));
     expect(margem.every((a) => a.setor === "Gestão" && a.dispensavel && a.passo === "Rever os custos lançados na viagem")).toBe(true);
-    expect(r.at(-1)).toEqual({
+    expect(r[0]).toEqual({
       chave: "aprovacao",
       tipo: "aprovacao",
       titulo: "1 pedido aguardando aprovação",

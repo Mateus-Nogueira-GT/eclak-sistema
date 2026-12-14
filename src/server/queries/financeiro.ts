@@ -108,7 +108,7 @@ export type LinhaLancamento = {
   valorOriginal: bigint | null;
   /** Anexos não removidos da linha. */
   anexos: number;
-  /** Parcela de venda ainda não conferida pelo financeiro (selo "Venda a completar"); `false` nas outras origens. */
+  /** Parcela de venda ainda não conferida pelo financeiro (selo "Venda a conferir"); `false` nas outras origens. */
   vendaACompletar: boolean;
 };
 

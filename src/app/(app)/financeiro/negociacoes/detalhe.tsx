@@ -128,7 +128,7 @@ function FormConferir({ d }: { d: DetalheConferencia }) {
   const [nota, setNota] = useState("");
   const [datas, setDatas] = useState<Record<string, string>>({});
   const venda = d.venda;
-  // Vencimentos só na venda já conferida com parcelas em aberto; a completar, os vencimentos são de "Venda a completar".
+  // Vencimentos só na venda já conferida com parcelas em aberto; a completar, os vencimentos são de "Venda a conferir".
   const comVencimentos = venda !== null && !venda.aCompletar && venda.parcelasEmAberto.length > 0;
   const parcelas = comVencimentos
     ? venda.parcelasEmAberto.map((p) => ({
@@ -167,7 +167,7 @@ function FormConferir({ d }: { d: DetalheConferencia }) {
         {venda?.aCompletar && (
           <p className="rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13.5px] text-texto">
             A venda ainda está a completar: os vencimentos e os dados da fatura ficam em{" "}
-            <Link href={`/viagens/${d.linha.viagemId}`} className={link}>Venda a completar</Link>. Aqui a conferência só registra.
+            <Link href={`/viagens/${d.linha.viagemId}`} className={link}>Venda a conferir</Link>. Aqui a conferência só registra.
           </p>
         )}
         {comVencimentos && venda && (

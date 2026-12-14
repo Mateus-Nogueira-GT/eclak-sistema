@@ -194,9 +194,9 @@ describe("obterVisaoGeral", () => {
     const r = await comSessao(x.d.id, () => obterVisaoGeral("30d"));
     const tipos = r.avisos.map((a) => a.tipo);
     expect(tipos).toEqual(expect.arrayContaining(["margem", "parcela", "aprovacao"]));
-    // Ordem: margem antes de parcela, aprovação por último.
+    // Ordem: aprovação primeiro (14/12/2026), margem antes de parcela.
     expect(tipos.indexOf("margem")).toBeLessThan(tipos.indexOf("parcela"));
-    expect(tipos.at(-1)).toBe("aprovacao");
+    expect(tipos[0]).toBe("aprovacao");
 
     expect(r.viagensAbaixoReferencia).toBe(1);
     expect(r.viagensAbaixoReferencia).toBe(r.avisos.filter((a) => a.tipo === "margem").length);
@@ -269,10 +269,10 @@ describe("obterVisaoGeral", () => {
     expect(margem.slice(0, 3).every((x) => x.href.startsWith("/viagens/") && !x.agregado)).toBe(true);
     expect(margem[3]).toMatchObject({ titulo: "e mais 2 viagens abaixo da margem de referência", href: "/financeiro/relatorios?rel=margens", agregado: true, responsavel: "Gestão" });
 
-    // Caixa, 4 de margem, parcela, comissão e contas a pagar: 8 na tela; a aprovação fica no excesso.
-    expect(r.avisos.map((x) => x.tipo)).toEqual(["caixa", "margem", "margem", "margem", "margem", "parcela", "comissao", "pagar"]);
+    // Aprovação primeiro (14/12/2026), caixa, 4 de margem, parcela e comissão: 8 na tela; contas a pagar no excesso.
+    expect(r.avisos.map((x) => x.tipo)).toEqual(["aprovacao", "caixa", "margem", "margem", "margem", "margem", "parcela", "comissao"]);
     expect(r.avisos.filter((x) => x.tipo !== "caixa" && x.tipo !== "margem").every((x) => x.agregado)).toBe(true);
-    expect(r.avisosOcultos.map((x) => [x.tipo, x.titulo, x.href])).toEqual([["aprovacao", "1 pedido aguardando aprovação", "/aprovacoes"]]);
+    expect(r.avisosOcultos.map((x) => x.tipo)).toEqual(["pagar"]);
   }, 30_000); // cinco viagens vendidas no fixture
 });
 

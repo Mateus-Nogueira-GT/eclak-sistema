@@ -55,21 +55,25 @@ export function FormItem({
   aereo,
   onFechar,
   aoCriar,
+  periodo,
 }: {
   viagemId: string;
   item?: ItemFicha;
   aereo: boolean;
   onFechar: () => void;
   aoCriar?: (id: string) => void;
+  /** Datas da viagem: o hotel novo já nasce com elas (revisão 14/12/2026). */
+  periodo?: { inicio: string; fim: string };
 }) {
   const a = useAcao();
   const aparecer = useAparecer<HTMLDivElement>();
+  const padrao = !item && !aereo && periodo ? periodo : null;
   const [tipo, setTipo] = useState<string>(item?.tipo ?? (aereo ? "Aéreo" : "Hotelaria"));
   const [servico, setServico] = useState(item?.servico ?? "");
   const [cidade, setCidade] = useState(item?.cidade ?? "");
-  const [checkin, setCheckin] = useState(item?.checkin ?? "");
-  const [checkout, setCheckout] = useState(item?.checkout ?? "");
-  const [diarias, setDiarias] = useState(item?.diarias != null ? String(item.diarias) : "");
+  const [checkin, setCheckin] = useState(item?.checkin ?? padrao?.inicio ?? "");
+  const [checkout, setCheckout] = useState(item?.checkout ?? padrao?.fim ?? "");
+  const [diarias, setDiarias] = useState(item?.diarias != null ? String(item.diarias) : padrao ? String(diasEntre(padrao.inicio, padrao.fim)) : "");
   const [diariasMexidas, setDiariasMexidas] = useState(item?.diarias != null);
 
   function datas(ci: string, co: string) {
@@ -107,13 +111,25 @@ export function FormItem({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
         {!aereo && (
           <Campo label="Tipo">
-            <Select value={tipo} onChange={setTipo} className="w-full">
+            <Select
+              value={tipo}
+              onChange={(t) => {
+                setTipo(t);
+                // Item novo que deixa de ser hotel: as datas da viagem, sugeridas para o hotel, saem.
+                if (padrao && t !== "Hotelaria" && checkin === padrao.inicio && checkout === padrao.fim) {
+                  setCheckin("");
+                  setCheckout("");
+                  if (!diariasMexidas) setDiarias("");
+                }
+              }}
+              className="w-full"
+            >
               {tipos.map((t) => <option key={t} value={t}>{t}</option>)}
             </Select>
             <Erro texto={a.campos.tipo} />
           </Campo>
         )}
-        <Campo label={aereo ? "Trecho ou descrição" : "Hotel / serviço"} className={aereo ? "lg:col-span-3" : "lg:col-span-2"}>
+        <Campo label={aereo ? "Trecho ou descrição" : tipo === "Hotelaria" ? "Hotel / serviço" : "Serviço"} className={aereo ? "lg:col-span-3" : "lg:col-span-2"}>
           <input className={`${inputCls} ${marca("servico")}`} value={servico} onChange={(e) => { setServico(e.target.value); a.limparCampo("servico"); }} />
           <Erro texto={a.campos.servico} />
         </Campo>
@@ -286,6 +302,7 @@ export function FormCotacao({
         <Campo label={`Valor em ${moeda}`}>
           <input inputMode="decimal" placeholder="0,00" className={`${inputCls} ${marca("valor")}`} value={valor} onChange={(e) => { setValor(e.target.value); a.limparCampo("valor"); }} />
           <Erro texto={a.campos.valor} />
+          <span className="mt-1 block text-[12px] text-cinza">Valor total deste item, como veio na cotação (todas as diárias e pessoas).</span>
         </Campo>
         <Campo label="Fornecedor" className="lg:col-span-2">
           <SeletorComBusca

@@ -5,6 +5,7 @@ import { hojeEmCuiaba } from "@/domain/clientes";
 import { chavePasta } from "@/domain/drive";
 import { linkHttps } from "@/domain/integracoes";
 import {
+  ORIENTACAO_TAREFA,
   ordenarTarefas,
   prazoEfetivo,
   rotuloPrazo,
@@ -195,6 +196,8 @@ export type TarefaLinha = {
   dia: string | null;
   item: string;
   fazer: string;
+  /** Tarefa automática: a orientação padrão (`ORIENTACAO_TAREFA`), mostrada quando "O que fazer" está vazio. */
+  orientacao: string | null;
   prazo: Prazo | null;
   prazoEfetivo: string | null;
   rotuloPrazo: string;
@@ -220,6 +223,7 @@ const colunasTarefa = {
   dia: tarefas.dia,
   item: tarefas.item,
   fazer: tarefas.fazer,
+  chave: tarefas.chave,
   prazoTipo: tarefas.prazoTipo,
   prazoData: tarefas.prazoData,
   prazoDias: tarefas.prazoDias,
@@ -240,6 +244,7 @@ type LinhaDb = {
   dia: string | null;
   item: string;
   fazer: string;
+  chave: string | null;
   prazoTipo: "data" | "dias_antes" | null;
   prazoData: string | null;
   prazoDias: number | null;
@@ -269,6 +274,7 @@ function tarefaLinha(l: LinhaDb, inicio: string, hoje: string): TarefaLinha {
     dia: l.dia,
     item: l.item,
     fazer: l.fazer,
+    orientacao: l.chave ? (ORIENTACAO_TAREFA[l.chave] ?? null) : null,
     prazo,
     prazoEfetivo: efetivo,
     rotuloPrazo: rotuloPrazo(prazo, inicio),

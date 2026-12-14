@@ -16,7 +16,7 @@ export type ParcelaVencimento = {
 };
 
 /**
- * Vencimentos das parcelas na conferência (etapa 2, "Venda a completar"; etapa 4, conferência da negociação): uma
+ * Vencimentos das parcelas na conferência (etapa 2, "Venda a conferir"; etapa 4, conferência da negociação): uma
  * linha por parcela, com a data editável só nas em aberto, a partir do aceite. `datas`: id → vencimento digitado.
  */
 export function VencimentosDasParcelas({

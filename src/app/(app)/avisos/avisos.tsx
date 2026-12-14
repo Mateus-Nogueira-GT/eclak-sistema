@@ -39,7 +39,7 @@ const ROTULO_TIPO: Record<TipoAviso, string> = {
   reembolso_cliente: "Reembolso ao cliente",
   pre_cadastro: "Pré-cadastro",
   passaporte_embarque: "Passaporte para o embarque",
-  venda_a_completar: "Venda a completar",
+  venda_a_completar: "Venda a conferir",
   negociacao_a_conferir: "Negociação a conferir",
 };
 

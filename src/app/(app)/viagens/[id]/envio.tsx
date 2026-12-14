@@ -55,6 +55,7 @@ export function Envio({
   const rotuloVigente = ficha.formaVigente;
   const vigente = rotuloVigente ? formaDoRotulo(rotuloVigente) : null;
   const [tipo, setTipo] = useState<TipoVersao>(depoisDaVenda ? "negociacao_cliente" : ficha.tipoSugerido);
+  const primeiroEnvio = !depoisDaVenda && ficha.versoes.length === 0 && ficha.tipoSugerido === "revisao_interna";
   const [motivo, setMotivo] = useState(ficha.motivoSugerido ?? "");
   const [valorNegociado, setValorNegociado] = useState("");
   const [forma, setForma] = useState(vigente && (depoisDaVenda || ficha.tipoSugerido === "negociacao_cliente") ? MANTER : String(FORMA_REFERENCIA));
@@ -173,13 +174,16 @@ export function Envio({
         <Campo label="Tipo" className="lg:col-span-2">
           {depoisDaVenda ? (
             <p className="py-2 text-[14px] font-semibold text-texto">Negociação com o cliente</p>
+          ) : primeiroEnvio ? (
+            // Primeiro envio (revisão 14/12/2026): o tipo não se aplica; vai como revisão interna.
+            <p className="py-2 text-[14px] font-semibold text-texto">Primeiro envio ao Diretor</p>
           ) : (
             <Select value={tipo} onChange={(v) => { setTipo(v as TipoVersao); a.limparCampo("tipo"); }} className="w-full">
               {TIPOS.map((t) => <option key={t.valor} value={t.valor}>{t.rotulo}</option>)}
             </Select>
           )}
           {msgCampo("tipo")}
-          {!depoisDaVenda && (
+          {!depoisDaVenda && !primeiroEnvio && (
             <span className="mt-1 block text-[12.5px] text-cinza">
               Revisão interna: ajuste feito pela equipe, antes de o cliente ver. Negociação com o cliente: o cliente pediu mudança na proposta.
             </span>

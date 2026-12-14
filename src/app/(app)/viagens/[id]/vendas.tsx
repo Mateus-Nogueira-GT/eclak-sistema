@@ -135,7 +135,7 @@ export function Vendas({
           </p>
         )}
         {editavel && form?.tipo === "item" && !form.item && !novoAereo && (
-          <div className="mx-6 mt-4"><FormItem viagemId={ficha.id} aereo={false} onFechar={fechar} aoCriar={aoCriar} /></div>
+          <div className="mx-6 mt-4"><FormItem viagemId={ficha.id} aereo={false} onFechar={fechar} aoCriar={aoCriar} periodo={{ inicio: ficha.inicio, fim: ficha.fim }} /></div>
         )}
         <TabelaItens ficha={ficha} itens={ficha.itens} aereo={false} fornecedores={fornecedores} est={est} porItem={porItem} editavel={editavel} form={form} setForm={setForm} fechar={fechar} acima={acima} />
         {avisos.length > 0 && (
@@ -245,7 +245,11 @@ function TabelaItens({
                   <td className={`${td} font-semibold`}>
                     {i.servico}
                     {i.cotacoes.length === 0 && !i.automatico && <span className="ml-2 text-[12px] font-normal text-cinza">Sem cotação</span>}
-                    {i.automatico && <span className="ml-2 text-[12px] font-normal text-cinza">Automática</span>}
+                    {i.automatico && (
+                      <span className="ml-2 text-[12px] font-normal text-cinza" title="Cobrada pela ECLAK quando a viagem tem vários itens terrestres (Parâmetros). Não tem fornecedor nem margem.">
+                        Automática: taxa da ECLAK pelo roteiro, sem fornecedor
+                      </span>
+                    )}
                   </td>
                   <td className={`${td} num`}>{dataBr(i.checkin)}</td>
                   <td className={`${td} num`}>{dataBr(i.checkout)}</td>

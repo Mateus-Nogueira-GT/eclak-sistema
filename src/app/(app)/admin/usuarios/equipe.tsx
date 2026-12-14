@@ -197,7 +197,7 @@ export function Equipe({ usuarios }: { usuarios: Linha[] }) {
                   <b key="n" className="font-semibold">{u.nome}</b>,
                   <span key="e" className="text-cinza">{u.email}</span>,
                   PERFIS[u.perfil].nome,
-                  <Badge key="s" tom={u.ativo ? "agua" : "ouro"}>{u.ativo ? "Ativo" : "Inativo"}</Badge>,
+                  <Badge key="s" tom={!u.ativo ? "ouro" : u.convitePendente ? "cinza" : "agua"}>{!u.ativo ? "Inativo" : u.convitePendente ? "Convite pendente" : "Ativo"}</Badge>,
                   <span key="c" className="text-cinza">{u.cadastro}</span>,
                   <span key="b" className="flex gap-1">
                     <Botao variante="fantasma" onClick={() => editar(u)} className="!px-2 !py-1 !text-[13px]">Editar</Botao>

@@ -1,5 +1,7 @@
 "use client";
 
+// Conta padrão: a única ativa ou a última usada numa baixa neste navegador (revisão 14/12/2026).
+import { contaPadrao, lembrarConta } from "../../financeiro/lancamentos/baixa";
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight, Plus, Trash2 } from "lucide-react";
@@ -154,13 +156,11 @@ const marca = (acao: ReturnType<typeof useAcao>, k: string) => (acao.campos[k] ?
 // Formulários (painéis em linha)
 // ---------------------------------------------------------------------------
 
-/** Conta bancária escolhida por padrão: a única ativa, se só houver uma; senão nenhuma (escolha obrigatória). */
-const contaPadrao = (contas: ContaBancariaOpcao[]) => (contas.length === 1 ? contas[0].id : "");
 
 function CampoContaBancaria({ contas, valor, onChange, acao }: { contas: ContaBancariaOpcao[]; valor: string; onChange: (v: string) => void; acao: ReturnType<typeof useAcao> }) {
   return (
     <Campo label="Conta bancária">
-      <Select value={valor} onChange={onChange} className={`w-full ${marca(acao, "contaBancariaId")}`}>
+      <Select value={valor} onChange={(v) => { lembrarConta(v); onChange(v); }} className={`w-full ${marca(acao, "contaBancariaId")}`}>
         <option value="">{contas.length === 0 ? "Nenhuma conta ativa" : "Escolha a conta"}</option>
         {contas.map((c) => (
           <option key={c.id} value={c.id}>{c.nome}</option>
@@ -210,6 +210,7 @@ function FormBaixaParcela({ parcela, hoje, contas, onFechar }: { parcela: Parcel
       </Campo>
       <Campo label="Taxa efetiva (opcional)">
         <input className={`${inputCls} num ${marca(acao, "taxaEfetiva")}`} inputMode="decimal" placeholder="Deixe vazio para usar a prevista" value={taxa} onChange={(e) => setTaxa(e.target.value)} />
+        <span className="mt-1 block text-[12px] text-cinza">A taxa que a maquininha ou o banco cobrou de fato neste recebimento. Vazio = a prevista.</span>
       </Campo>
       <CampoContaBancaria contas={contas} valor={conta} onChange={setConta} acao={acao} />
       {menor && recebido !== null && (
@@ -326,6 +327,12 @@ function Conferencia({ v }: { v: ViagemVendida }) {
           <Badge tom="agua">{venda.conferidaPor ? `Conferida por ${venda.conferidaPor} em ${dataCurta(venda.conferidaEm)}` : "Conferida no registro (antes da conferência pelo financeiro)"}</Badge>
           {!venda.faturaEmitida && !v.conciliadaEm && <AcaoDireta mini rotulo="Desfazer conferência" executar={() => desfazerConferencia(venda.id)} />}
           {!corrigindo && <Botao variante="secundario" onClick={() => setCorrigindo(true)}>Corrigir dados da fatura</Botao>}
+          {/* Próximo passo depois de conferir (revisão 14/12/2026). */}
+          {!venda.faturaEmitida && (
+            <Link href="/financeiro/faturas?aba=fila" className="font-semibold text-verde underline decoration-verde/30 underline-offset-[3px] hover:decoration-verde">
+              Próximo passo: emitir a fatura
+            </Link>
+          )}
         </div>
         {corrigindo && (
           <div className="mt-3 rounded-[5px] border border-linha bg-fundo p-4">
@@ -347,7 +354,7 @@ function FormConferencia({ v }: { v: ViagemVendida }) {
   const [datas, setDatas] = useState<Record<string, string>>({});
   return (
     <Card className="mb-6 border-ouro">
-      <CardHeader title="Venda a completar" />
+      <CardHeader title="Venda a conferir" />
       <form className="space-y-4 px-6 pb-6 pt-3" onSubmit={(e) => {
         e.preventDefault();
         acao.executar(() => completarVenda(venda.id, {

@@ -162,7 +162,7 @@ export type ConferenciaEntrada = { nota?: string | null; parcelas?: { id: string
  * marca esta versão e as negociações anteriores da viagem ainda a conferir com o mesmo `conferida_por`/`conferida_em`;
  * a nota (até 500) fica nesta. `parcelas`, se vierem, ajustam o vencimento das parcelas em aberto da venda conferida
  * com as regras da etapa 2 (N14: a partir do aceite, em ordem, o conjunto exato das abertas; valor e meio não mudam).
- * Com a venda a completar, os vencimentos são de "Venda a completar" e a conferência só registra. Toda recusa vem
+ * Com a venda a completar, os vencimentos são de "Venda a conferir" e a conferência só registra. Toda recusa vem
  * antes da primeira escrita. Tudo auditado.
  */
 export async function conferirNegociacao(versaoId: string, dados: ConferenciaEntrada): Promise<{ ok: true } | Falha> {

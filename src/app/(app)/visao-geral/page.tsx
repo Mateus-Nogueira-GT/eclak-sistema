@@ -113,6 +113,11 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
               </div>
             ))}
           </dl>
+          <p className="mt-3 text-[12.5px] leading-relaxed text-cinza">
+            Vendido é o preço das vendas fechadas no período; Resultado de caixa é só o que entrou menos o que saiu. O DRE, em{" "}
+            <Link href="/financeiro/relatorios" className="font-semibold text-verde underline decoration-verde/30 underline-offset-[3px]">Relatórios</Link>, olha
+            a competência: a receita das viagens pela margem real e as despesas da empresa. Por isso os três números são diferentes.
+          </p>
           <Reserva reserva={v.reserva} />
         </aside>
       </div>
