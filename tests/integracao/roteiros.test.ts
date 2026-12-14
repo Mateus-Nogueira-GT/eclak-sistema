@@ -51,6 +51,19 @@ function comTitulo(c: ConteudoRoteiro, titulo: string): ConteudoRoteiro {
 const dadosDe = (r: Awaited<ReturnType<typeof tela>>, conteudo = r.conteudo) => ({ idioma: r.idioma, fuso: r.fuso, abertura: r.abertura, conteudo });
 
 describe("criar", () => {
+  it("Somente roteiros pode listar, criar e editar o roteiro de uma viagem vendida", async () => {
+    const r = await criarUsuarioTeste("roteiros");
+    const id = await criar(r.id);
+    const roteiro = await tela(r.id);
+    const conteudo = comTitulo(roteiro.conteudo, "Chegada");
+    const atualizado = await comSessao(r.id, () => salvarRoteiro(id, dadosDe(roteiro, conteudo), roteiro.atualizadoEm));
+    expect(atualizado.ok).toBe(true);
+    expect(await comSessao(r.id, listarRoteiros)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ viagemId: f.viagemId, situacao: "rascunho" })]),
+    );
+    expect((await tela(r.id)).conteudo.dias[0].titulo).toBe("Chegada");
+  });
+
   it("operacional cria com 19 dias, hotéis e voos dos itens; de novo → já tem roteiro", async () => {
     const id = await criar();
     const r = await tela();

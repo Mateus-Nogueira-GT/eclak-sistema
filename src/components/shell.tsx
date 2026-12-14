@@ -120,7 +120,7 @@ export function Shell({
               })}
             </nav>
             <div className="ml-auto flex items-center gap-3">
-              <ContadorAvisos />
+              {podeAcessar(perfil, "/avisos") && <ContadorAvisos />}
               <span className="flex h-8 w-8 items-center justify-center rounded-full bg-verde text-[13px] font-bold text-white">{nome[0]}</span>
               <span className="hidden text-left leading-tight md:block">
                 <span className="block text-[13.5px] font-bold text-texto">{nome}</span>

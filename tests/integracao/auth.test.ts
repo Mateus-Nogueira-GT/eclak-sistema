@@ -28,9 +28,26 @@ describe("autorização no servidor", () => {
     await expect(exigirPerfil()).rejects.toBeInstanceOf(ErroAcesso);
   });
 
-  it("sem argumentos só exige login", async () => {
+  it("sem argumentos permite perfis gerais", async () => {
     const c = await criarUsuarioTeste("consultor");
     expect((await comSessao(c.id, () => exigirPerfil())).perfil).toBe("consultor");
+  });
+
+  it("Somente roteiros exige autorização explícita nas leituras e nas ações", async () => {
+    const { comPerfil } = await import("@/server/acesso");
+    const { listarRoteiros } = await import("@/server/queries/operacao");
+    const { listarClientes } = await import("@/server/queries/clientes");
+    const r = await criarUsuarioTeste("roteiros");
+    await comSessao(r.id, async () => {
+      await expect(listarRoteiros()).resolves.toEqual([]);
+      await expect(exigirPerfil()).rejects.toBeInstanceOf(ErroAcesso);
+      await expect(exigirPerfil("operacional")).rejects.toBeInstanceOf(ErroAcesso);
+      await expect(listarClientes()).rejects.toBeInstanceOf(ErroAcesso);
+      const operacao = vi.fn();
+      await expect(comPerfil([], operacao)).resolves.toEqual({ ok: false, erro: "Sem permissão" });
+      expect(operacao).not.toHaveBeenCalled();
+      await expect(comPerfil(["roteiros"], async (u) => u.perfil)).resolves.toBe("roteiros");
+    });
   });
 
   it("usuário desativado com sessão aberta perde acesso na hora", async () => {

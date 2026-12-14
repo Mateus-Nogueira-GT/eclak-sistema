@@ -13,7 +13,7 @@ export default async function LayoutApp({ children }: { children: ReactNode }) {
       perfil={u.perfil}
       nome={u.nome}
       perfilNome={PERFIS[u.perfil].nome}
-      iaLigada={estadoIntegracao("ia").configurada}
+      iaLigada={u.perfil !== "roteiros" && estadoIntegracao("ia").configurada}
       driveLigado={estadoIntegracao("drive").configurada}
     >
       {children}

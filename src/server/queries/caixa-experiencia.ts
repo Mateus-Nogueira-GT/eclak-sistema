@@ -3,7 +3,7 @@ import { and, asc, eq, gte, inArray, isNull, lte, ne } from "drizzle-orm";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import type { SituacaoCaixa } from "@/domain/estoque";
 import { CENTROS, centroDaFilial, type Centro } from "@/domain/financeiro";
-import { PERFIS_FINANCEIRO, PERFIS_VALORES, veCamadaEstrategica } from "@/domain/perfis";
+import { PERFIS_FINANCEIRO, PERFIS_GERAIS, veCamadaEstrategica } from "@/domain/perfis";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { ehUuid } from "@/server/acesso";
 import { exigirPerfil } from "@/server/auth";
@@ -28,7 +28,7 @@ export type CaixaDaViagem = {
 export type ProdutoParaCaixa = { id: string; nome: string; disponivel: number; custoMedio?: bigint };
 export type CaixaProxima = { viagemId: string; codigo: string; cliente: string; embarque: string; filial: Centro; situacao: "sem_caixa" | SituacaoCaixa };
 
-const TODOS = [...PERFIS_VALORES];
+const TODOS = [...PERFIS_GERAIS];
 const DIAS_PROXIMAS = 60;
 
 function somarDias(data: string, n: number): string {

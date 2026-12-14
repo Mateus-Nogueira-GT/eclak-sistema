@@ -15,7 +15,7 @@ import {
 } from "@/domain/chat-acoes";
 import { protegerTexto } from "@/domain/ia-privacidade";
 import { linkHttps } from "@/domain/integracoes";
-import { PERFIS_VALORES, type Perfil } from "@/domain/perfis";
+import { PERFIS_GERAIS, type Perfil } from "@/domain/perfis";
 import { ehUuid } from "@/server/acesso";
 import { db } from "@/server/db/client";
 import { chatAcoes, chatAnexos, type ChatAcao } from "@/server/db/schema";
@@ -31,7 +31,7 @@ import type { ContextoFerramenta } from "./ferramentas";
 // `proporAcao` valida a entrada, confere o alcance (R-A2), lê os nomes reais, protege texto livre (R-A3) e grava
 // uma linha `pendente` em `chat_acoes`. A execução só acontece em `confirmarAcaoChat` (Task 8).
 
-export const PERFIS_ACAO_CHAT: readonly Perfil[] = [...PERFIS_VALORES];
+export const PERFIS_ACAO_CHAT: readonly Perfil[] = [...PERFIS_GERAIS];
 
 export const MSG_PROPOSTA_REGISTRADA = "Proposta registrada. Nada foi executado: a pessoa precisa confirmar na tela.";
 

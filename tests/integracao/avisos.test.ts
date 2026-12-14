@@ -45,7 +45,8 @@ const id = (r: { ok: boolean; id?: string; erro?: string }) => {
   return r.id;
 };
 
-type Usuarios = Record<Perfil, { id: string }>;
+type PerfilComAvisos = Exclude<Perfil, "roteiros">;
+type Usuarios = Record<PerfilComAvisos, { id: string }>;
 
 /** Os cinco perfis: consultor, diretor e financeiro operacional da fixture; financeiro estratégico e operacional novos. */
 async function usuariosDa(x: Fixture): Promise<Usuarios> {
@@ -266,7 +267,7 @@ describe("avisos novos da central", () => {
     const [v] = await db.select({ clienteId: viagens.clienteId }).from(viagens).where(eq(viagens.id, x.viagemId));
     const tipos = (uid: string) => comSessao(uid, async () => (await avisosDaCentral({})).abertos.filter((a) => a.tipo === "pre_cadastro" || (a.tipo as string) === "dados_para_faturar"));
     // Cliente completo e revisado: nenhum.
-    for (const perfil of Object.keys(us) as Perfil[]) expect(await tipos(us[perfil].id)).toEqual([]);
+    for (const perfil of Object.keys(us) as PerfilComAvisos[]) expect(await tipos(us[perfil].id)).toEqual([]);
 
     await db.update(clientes).set({ preCadastro: true }).where(eq(clientes.id, v.clienteId));
     await db.update(pessoas).set({ passaporte: null, validadePassaporte: null }).where(eq(pessoas.clienteId, v.clienteId));
@@ -452,7 +453,7 @@ describe("avisos novos da central", () => {
     await comSessao(x.fin.id, () => registrarReembolso(reembolso(x)));
 
     const setores: Record<Perfil, string[]> = {} as Record<Perfil, string[]>;
-    for (const perfil of Object.keys(us) as Perfil[]) {
+    for (const perfil of Object.keys(us) as PerfilComAvisos[]) {
       const lista = await abertos(us[perfil].id);
       for (const a of lista) expect(SETORES_DO_PERFIL[perfil]).toContain(a.setor);
       setores[perfil] = [...new Set(lista.map((a) => a.setor))].sort();

@@ -14,6 +14,7 @@ export const SETORES_DO_PERFIL: Record<Perfil, Setor[]> = {
   fin_operacional: ["Financeiro", "Geral"],
   consultor: ["Comercial", "Operacional", "Geral"],
   operacional: ["Comercial", "Operacional", "Geral"],
+  roteiros: [],
 };
 
 export function recebe(perfil: Perfil, setor: Setor): boolean {

@@ -56,12 +56,13 @@ export const usuarioAtual: () => Promise<UsuarioAtual | null> = memo(resolverUsu
 
 function conferirPerfil(u: UsuarioAtual | null, perfis: Perfil[]): UsuarioAtual {
   if (!u) throw new ErroAcesso();
-  if (perfis.length > 0 && !perfis.includes(u.perfil)) throw new ErroAcesso();
+  const permitido = perfis.length ? perfis.includes(u.perfil) : u.perfil !== "roteiros";
+  if (!permitido) throw new ErroAcesso();
   return u;
 }
 
 /**
- * Telas e queries: usuário logado (e com um dos `perfis`, se dados). Usa o memo por requisição de `usuarioAtual`,
+ * Telas e queries: usuário logado (sem lista, exige um perfil geral). Usa o memo por requisição de `usuarioAtual`,
  * então várias queries da mesma renderização não validam o token de novo; fora da renderização relê sempre.
  */
 export async function exigirPerfil(...perfis: Perfil[]): Promise<UsuarioAtual> {

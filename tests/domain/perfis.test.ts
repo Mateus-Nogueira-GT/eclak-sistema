@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { FILIAIS, PERFIS, PERFIS_FINANCEIRO, PERFIS_VALORES, PERFIS_VENDA, podeAcessar, ROTAS_POR_PERFIL, veCamadaEstrategica } from "@/domain/perfis";
+import { FILIAIS, PERFIS, PERFIS_FINANCEIRO, PERFIS_GERAIS, PERFIS_VALORES, PERFIS_VENDA, podeAcessar, ROTAS_POR_PERFIL, veCamadaEstrategica } from "@/domain/perfis";
 
 describe("perfis", () => {
   it("nomes e listas", () => {
     expect(PERFIS.fin_operacional.nome).toBe("Financeiro operacional");
-    expect(PERFIS_VALORES).toHaveLength(5);
+    expect(PERFIS_VALORES).toHaveLength(6);
     expect(FILIAIS).toEqual(["Rondonópolis", "RS"]);
     expect(Object.keys(ROTAS_POR_PERFIL).sort()).toEqual([...PERFIS_VALORES].sort());
   });
@@ -17,13 +17,13 @@ describe("perfis", () => {
     expect(podeAcessar("diretor", "/admin/parametros/x")).toBe(true);
   });
   it("clientes: todos os perfis acessam", () => {
-    for (const p of PERFIS_VALORES) {
+    for (const p of PERFIS_GERAIS) {
       expect(podeAcessar(p, "/clientes")).toBe(true);
       expect(podeAcessar(p, "/clientes/novo")).toBe(true);
     }
   });
   it("viagens: todos os perfis acessam", () => {
-    for (const p of PERFIS_VALORES) {
+    for (const p of PERFIS_GERAIS) {
       expect(podeAcessar(p, "/viagens")).toBe(true);
       expect(podeAcessar(p, "/viagens/novo")).toBe(true);
       expect(podeAcessar(p, "/viagens/abc/proposta")).toBe(true);
@@ -45,18 +45,35 @@ describe("perfis", () => {
       expect(podeAcessar(p, "/aprovacoes")).toBe(false);
     }
   });
-  it.each(PERFIS_VALORES)("propostas substitui vendas para %s", (perfil) => {
+  it.each(PERFIS_GERAIS)("propostas substitui vendas para %s", (perfil) => {
     expect(podeAcessar(perfil, "/propostas")).toBe(true);
     expect(podeAcessar(perfil, "/vendas")).toBe(false);
     expect(podeAcessar(perfil, "/vendas/x")).toBe(false);
   });
   it("PERFIS_VENDA: os cinco perfis registram o aceite", () => {
-    expect([...PERFIS_VENDA].sort()).toEqual([...PERFIS_VALORES].sort());
+    expect([...PERFIS_VENDA].sort()).toEqual([...PERFIS_GERAIS].sort());
   });
   it.each(["consultor", "operacional"] as const)("%s não acessa nenhuma rota do financeiro", (perfil) => {
     for (const rota of ["/financeiro", "/financeiro/faturas", "/financeiro/negociacoes", "/financeiro/lancamentos", "/financeiro/relatorios", "/vendas"]) {
       expect(podeAcessar(perfil, rota)).toBe(false);
     }
+  });
+  it("Somente roteiros abre a lista, o editor e a impressão", () => {
+    const viagem = "/viagens/5124d20b-9c7b-4c5e-a313-60c2d82a8b42";
+    expect(ROTAS_POR_PERFIL.roteiros).toEqual(["/roteiros"]);
+    for (const rota of ["/roteiros", `${viagem}/roteiro`, `${viagem}/roteiro/imprimir`]) {
+      expect(podeAcessar("roteiros", rota)).toBe(true);
+    }
+    for (const rota of [
+      "/viagens", viagem, `${viagem}/tarefas`, `${viagem}/dailies`, `${viagem}/proposta`,
+      `${viagem}/roteiro/qualquer-outra-rota`, "/roteiros/qualquer-outra-rota",
+      "/viagens/novo/roteiro", "/clientes", "/fornecedores", "/propostas", "/tarefas",
+      "/dailies", "/avisos", "/financeiro", "/admin/usuarios",
+    ]) {
+      expect(podeAcessar("roteiros", rota)).toBe(false);
+    }
+    expect(veCamadaEstrategica("roteiros")).toBe(false);
+    expect(PERFIS_VENDA).not.toContain("roteiros");
   });
   it("veCamadaEstrategica", () => {
     for (const p of ["diretor", "fin_operacional", "fin_estrategico"] as const)
@@ -73,14 +90,14 @@ describe("perfis", () => {
     expect(PERFIS_FINANCEIRO).toEqual(["diretor", "fin_operacional", "fin_estrategico"]);
   });
   it("tarefas, roteiros e dailies: todos os perfis acessam", () => {
-    for (const p of PERFIS_VALORES) {
+    for (const p of PERFIS_GERAIS) {
       expect(podeAcessar(p, "/tarefas")).toBe(true);
       expect(podeAcessar(p, "/roteiros")).toBe(true);
       expect(podeAcessar(p, "/dailies/x")).toBe(true);
     }
   });
   it("avisos: todos os perfis acessam, sem mudar a primeira tela", () => {
-    for (const p of PERFIS_VALORES) {
+    for (const p of PERFIS_GERAIS) {
       expect(podeAcessar(p, "/avisos")).toBe(true);
       expect(podeAcessar(p, "/avisosX")).toBe(false);
       expect(ROTAS_POR_PERFIL[p][0]).not.toBe("/avisos");

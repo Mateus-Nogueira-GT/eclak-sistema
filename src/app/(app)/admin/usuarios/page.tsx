@@ -6,10 +6,10 @@ import { listarUsuarios } from "@/server/queries/usuarios";
 import { Equipe } from "./equipe";
 
 // Decisão da gestão de 13/11/2026; precificação (custos, margens e compensação) revista em 18/11/2026.
-const D = [1, 0, 0, 0, 0];
-const T = [1, 1, 1, 1, 1];
-const F = [1, 0, 0, 1, 1];
-const DE = [1, 0, 0, 0, 1];
+const D = [1, 0, 0, 0, 0, 0];
+const T = [1, 1, 1, 1, 1, 0];
+const F = [1, 0, 0, 1, 1, 0];
+const DE = [1, 0, 0, 0, 1, 0];
 const matriz: [string, number[]][] = [
   ["Visão geral", DE],
   ["Precificação (dados da cotação)", T],
@@ -17,6 +17,7 @@ const matriz: [string, number[]][] = [
   ["Aprovar precificação", D],
   ["Clientes", T],
   ["Viagens", T],
+  ["Roteiros", [1, 1, 1, 1, 1, 1]],
   ["Fornecedores", T],
   ["Fluxo de caixa", F],
   ["Custos operacionais", F],

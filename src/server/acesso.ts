@@ -6,7 +6,7 @@ import { comUsuarioValidado, ErroAcesso, exigirPerfilSemMemo, type UsuarioAtual 
 export type SemPermissao = { ok: false; erro: "Sem permissão" };
 
 /**
- * Roda `fn` com o usuário logado se ele tiver um dos `perfis` (vazio = qualquer usuário ativo).
+ * Roda `fn` com o usuário logado se ele tiver um dos `perfis` (vazio = qualquer perfil geral ativo).
  * Sem acesso, devolve `{ ok: false, erro: "Sem permissão" }` em vez de lançar.
  */
 export async function comPerfil<T>(

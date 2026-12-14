@@ -526,6 +526,13 @@
       "when": 1797075711367,
       "tag": "0074_filial_unica",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1797241073131,
+      "tag": "0075_acesso_exclusivo_roteiros",
+      "breakpoints": true
     }
   ]
 }
