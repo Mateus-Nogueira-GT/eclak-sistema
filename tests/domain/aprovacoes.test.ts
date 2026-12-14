@@ -70,6 +70,7 @@ describe("forma de pagamento da versão", () => {
       motivo: null,
       valorNegociado: null,
       aParte: null,
+      confirmaMargemNegativa: null,
     });
     // Cobrança à parte: Pix, boleto ou cartão com vencimento; nunca no cartão do fornecedor.
     expect(e.parse({ forma: { tipo: "pix", parcelas: 1 }, alteracao: "", aParte: { forma: { tipo: "boleto", parcelas: 2 }, vencimento: "2027-01-05" } }).aParte).toEqual({

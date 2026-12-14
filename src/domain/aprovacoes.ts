@@ -466,8 +466,20 @@ export function envioSchema(parcelamentoMaximo: number) {
       })
       .nullish()
       .transform((v) => v ?? null),
+    /**
+     * Revisão 14/12/2026. A tela manda `false` no primeiro envio (com margem final negativa, volta pedindo
+     * confirmação) e `true` em "Enviar mesmo assim". Ausente (chamadas internas): sem a pergunta.
+     */
+    confirmaMargemNegativa: z.boolean().nullish().transform((v) => v ?? null),
   });
 }
+
+/**
+ * Envio com margem final negativa (o preço não cobre o custo fixo da agência): pede a confirmação de quem envia.
+ * Sem valores, porque consultor e operacional não veem a margem.
+ */
+export const MSG_MARGEM_NEGATIVA =
+  "Com este preço, a viagem não cobre o custo fixo da agência (margem negativa). Isso é comum em viagens curtas ou de valor baixo. Você pode enviar mesmo assim: o Diretor decide.";
 
 /** Ajuste do Diretor: preço, forma, rateio e valores por item (só no snapshot da nova versão). */
 export function ajusteSchema(parcelamentoMaximo: number) {

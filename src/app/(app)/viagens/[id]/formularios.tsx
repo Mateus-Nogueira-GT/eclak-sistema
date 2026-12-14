@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Botao, Campo, Select, inputCls } from "@/components/ui";
 import { SeletorComBusca, type OpcaoSeletor } from "@/components/seletor-com-busca";
 import { MOEDAS, type Moeda } from "@/domain/cambio";
@@ -34,6 +34,15 @@ function Aviso({ texto }: { texto: string | null }) {
   ) : null;
 }
 
+/** Formulário que acabou de abrir: rola a página o mínimo para ele aparecer inteiro (abria abaixo da dobra). */
+function useAparecer<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    ref.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, []);
+  return ref;
+}
+
 const diasEntre = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
 
 /**
@@ -54,6 +63,7 @@ export function FormItem({
   aoCriar?: (id: string) => void;
 }) {
   const a = useAcao();
+  const aparecer = useAparecer<HTMLDivElement>();
   const [tipo, setTipo] = useState<string>(item?.tipo ?? (aereo ? "Aéreo" : "Hotelaria"));
   const [servico, setServico] = useState(item?.servico ?? "");
   const [cidade, setCidade] = useState(item?.cidade ?? "");
@@ -92,7 +102,7 @@ export function FormItem({
   const marca = (k: string) => (a.campos[k] ? "!border-ouro bg-ouro/15" : "");
   const tipos = TIPOS_ITEM_ENTRADA.filter((t) => (aereo ? t === "Aéreo" : t !== "Aéreo"));
   return (
-    <div className="rounded-[6px] border border-linha bg-fundo/60 p-4">
+    <div ref={aparecer} className="scroll-mb-24 rounded-[6px] border border-linha bg-fundo/60 p-4">
       <p className="mb-3 text-[14px] font-bold text-texto">{item ? "Editar item" : aereo ? "Novo item de aéreo" : "Novo item"}</p>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
         {!aereo && (
@@ -159,6 +169,7 @@ export function FormCotacao({
   onFechar: () => void;
 }) {
   const a = useAcao();
+  const aparecer = useAparecer<HTMLDivElement>();
   const [moeda, setMoeda] = useState<Moeda>(cotacao?.moeda ?? "BRL");
   const [valor, setValor] = useState(cotacao ? reaisParaCampo(cotacao.valorOriginal) : "");
   const [fornecedorId, setFornecedorId] = useState(cotacao?.fornecedor?.id ?? "");
@@ -261,7 +272,7 @@ export function FormCotacao({
 
   const marca = (k: string) => (a.campos[k] ? "!border-ouro bg-ouro/15" : "");
   return (
-    <div className="rounded-[6px] border border-linha bg-white p-4">
+    <div ref={aparecer} className="scroll-mb-24 rounded-[6px] border border-linha bg-white p-4">
       <p className="mb-3 text-[14px] font-bold text-texto">
         {cotacao ? "Editar cotação" : "Nova cotação"} · {item.servico}
       </p>
@@ -297,6 +308,7 @@ export function FormCotacao({
         <Campo label="Comissão (%)">
           <input inputMode="decimal" placeholder="0" className={`${inputCls} ${marca("comissao")}`} value={comissao} onChange={(e) => { setComissao(e.target.value); setComissaoDoPadrao(false); a.limparCampo("comissao"); }} />
           <Erro texto={a.campos.comissao} />
+          {comissaoDoPadrao && <span className="mt-1 block text-[12px] text-cinza">Comissão padrão do fornecedor: o custo fica o valor menos a comissão. Pode mudar.</span>}
         </Campo>
         <Campo label="Desconto à vista (%)">
           <input inputMode="decimal" placeholder="Sem desconto" className={`${inputCls} ${marca("descontoAVista")}`} value={desconto} onChange={(e) => { setDesconto(e.target.value); a.limparCampo("descontoAVista"); }} />

@@ -167,25 +167,44 @@ export function Painel({
       )}
       </>)}
 
-      <div className={`grid gap-5 ${gestao ? "grid-cols-1 lg:grid-cols-3" : "grid-cols-1 lg:grid-cols-2"}`}>
+      <div className={`grid gap-5 ${gestao ? "grid-cols-1 lg:grid-cols-[2fr_1fr]" : "grid-cols-1"}`}>
+        {/* Um preço só ao cliente (revisão 14/12/2026): o pacote e a taxa de serviço aparecem como partes dele. */}
         <Card className="p-6">
-          <Eyebrow>Preço do pacote</Eyebrow>
+          <Eyebrow>Preço ao cliente</Eyebrow>
           {ficha.referencia ? (
             <>
-              <p className="num mt-1.5 text-[26px] font-bold text-verde">{formatarReais(precoPacote ?? BigInt(ficha.referencia.precoPacote))}</p>
+              <p className="num mt-1.5 text-[32px] font-bold tracking-tight text-terracota">{formatarReais(BigInt(ficha.referencia.precoCliente))}</p>
               <p className="mt-1 text-[13px] leading-relaxed text-cinza">
+                {formatarReais(BigInt(ficha.referencia.porPessoa))} por pessoa · para {doisDigitos(ficha.passageiros.length)} {ficha.passageiros.length === 1 ? "pessoa" : "pessoas"}.{" "}
                 {ficha.referencia.origem === "versao"
-                  ? legendaDaVersao(ficha.status, ficha.referencia.numeroVersao)
-                  : negociacao
-                    ? "Estimativa nos itens atuais. Em 2x a 6x. Não inclui aéreo."
-                    : "Em 2x a 6x. Não inclui aéreo."}
+                  ? `${legendaDaVersao(ficha.status, ficha.referencia.numeroVersao)}. Forma da proposta: ${ficha.referencia.forma}.`
+                  : `Cálculo atual, em ${ficha.referencia.forma}. Não inclui aéreo.`}
               </p>
+              <dl className="num mt-3 space-y-1 border-t border-linha pt-3 text-[13.5px] text-texto">
+                <div className="flex justify-between gap-3">
+                  <dt className="text-cinza">Pacote (hotéis, passeios e demais itens)</dt>
+                  <dd>{formatarReais(!negociacao && precoPacote !== null ? precoPacote : BigInt(ficha.referencia.precoPacote))}</dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-cinza">Taxa de serviço da ECLAK ({ficha.dias} {ficha.dias === 1 ? "dia" : "dias"})</dt>
+                  <dd>{formatarReais(BigInt(ficha.referencia.taxaServico))}</dd>
+                </div>
+              </dl>
+              {ficha.referencia.opcoes.length > 0 && (
+                <ul className="num mt-3 space-y-1 border-t border-linha pt-3 text-[13px] text-texto">
+                  <li className="text-cinza">Em outras formas de pagamento:</li>
+                  {ficha.referencia.opcoes.map((o) => (
+                    <li key={o.rotulo} className="flex justify-between gap-3"><span className="text-cinza">{o.rotulo}</span><span>{formatarReais(BigInt(o.precoCliente))}</span></li>
+                  ))}
+                </ul>
+              )}
+              <p className="mt-3 text-[12.5px] text-cinza">Orçamento sem caráter de reserva; os valores podem variar conforme as datas.</p>
             </>
           ) : (
             <>
               <p className="mt-1.5 text-[20px] font-bold text-cinza">{erroRef ? "Indisponível" : "A definir"}</p>
               <p className="mt-1 text-[13px] leading-relaxed text-cinza">
-                {erroRef ? "Não foi possível calcular o valor com os Parâmetros vigentes. Fale com o Diretor." : "Cote ao menos um item para ver o valor."}
+                {erroRef ? "Não foi possível calcular o valor com os Parâmetros vigentes. Fale com o Diretor." : "Cote ao menos um item para ver o valor. Não inclui aéreo."}
               </p>
             </>
           )}
@@ -208,36 +227,6 @@ export function Painel({
             ) : <p className="mt-1.5 text-[20px] font-bold text-cinza">A definir</p>}
           </Card>
         )}
-
-        <Card className="p-6">
-          <Eyebrow>Preço de apresentação</Eyebrow>
-          {ficha.referencia ? (
-            <>
-              <p className="num mt-1.5 text-[32px] font-bold tracking-tight text-terracota">{formatarReais(BigInt(ficha.referencia.precoCliente))}</p>
-              <p className="mt-1 text-[13px] leading-relaxed text-cinza">
-                {formatarReais(BigInt(ficha.referencia.porPessoa))} por pessoa · para {doisDigitos(ficha.passageiros.length)} {ficha.passageiros.length === 1 ? "pessoa" : "pessoas"}. Orçamento sem caráter de reserva; os valores podem variar conforme as datas.
-              </p>
-              {ficha.referencia.opcoes.length > 0 ? (
-                <ul className="num mt-3 space-y-1 border-t border-linha pt-3 text-[13px] text-texto">
-                  {ficha.referencia.opcoes.map((o) => (
-                    <li key={o.rotulo} className="flex justify-between gap-3"><span className="text-cinza">{o.rotulo}</span><span>{formatarReais(BigInt(o.precoCliente))}</span></li>
-                  ))}
-                </ul>
-              ) : ficha.referencia.origem === "versao" ? (
-                <p className="mt-3 border-t border-linha pt-3 text-[13px] text-texto">Forma da proposta: {ficha.referencia.forma}</p>
-              ) : null}
-            </>
-          ) : (
-            <>
-              <p className="mt-1.5 text-[20px] font-bold text-cinza">{erroRef ? "Indisponível" : "A definir"}</p>
-              <p className="mt-1 text-[13px] leading-relaxed text-cinza">
-                {erroRef
-                  ? "Não foi possível calcular o valor com os Parâmetros vigentes. Fale com o Diretor."
-                  : "Cote ao menos um item para ver o valor. Orçamento sem caráter de reserva; os valores podem variar conforme as datas. Não inclui aéreo."}
-              </p>
-            </>
-          )}
-        </Card>
       </div>
 
       <div className="mb-6 mt-3">
@@ -295,7 +284,17 @@ export function Painel({
         <Tabs value={aba} onChange={(x) => { setAba(x); setEnviando(false); }} options={abas} />
         {!negociacao && <div className="flex flex-wrap gap-2">
           {!aguardando && (
-            <Botao onClick={() => setEnviando((x) => !x)} aria-expanded={enviando}><Send size={15} /> Enviar para aprovação</Botao>
+            <Botao
+              variante={ficha.status === "aprovado" ? "secundario" : undefined}
+              title={ficha.status === "aprovado" ? "Já aprovado. Use só se mudar algo e precisar de uma nova versão." : undefined}
+              onClick={() => {
+                const abrir = !enviando;
+                setEnviando(abrir);
+                // O painel abre abaixo das abas, muitas vezes fora da tela: rola até ele.
+                if (abrir) setTimeout(() => document.getElementById("envio")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+              }}
+              aria-expanded={enviando}
+            ><Send size={15} /> {ficha.status === "aprovado" ? "Enviar nova versão" : "Enviar para aprovação"}</Botao>
           )}
           {ficha.status === "aprovado" && podeFecharVenda && (
             <Link href={`/propostas?viagem=${ficha.id}`} className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[5px] border border-[#C9CDD1] bg-white px-3.5 py-2 text-[14px] font-semibold text-texto hover:border-verde hover:text-verde">
@@ -308,10 +307,10 @@ export function Painel({
       </div>
 
       {enviando && !aguardando && !negociacao && (
-        <Envio key={ficha.atualizadoEm} ficha={ficha} onFechar={() => setEnviando(false)}
+        <div id="envio" className="scroll-mt-28"><Envio key={ficha.atualizadoEm} ficha={ficha} onFechar={() => setEnviando(false)}
           onEnviado={setAviso}
           irParaItens={() => { setEnviando(false); setAba("vendas"); }}
-        />
+        /></div>
       )}
 
       {aba === "vendas" && <Vendas ficha={ficha} fornecedores={fornecedores} limiteDiaria={extras?.limiteDiaria ?? null} editavel={editavel} />}

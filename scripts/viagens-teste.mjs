@@ -160,12 +160,21 @@ async function enviarEAprovar(formaRotulo, parcelasBoleto) {
   }
   await page.getByRole("button", { name: "Enviar para aprovação" }).last().click();
   await esperar(2500);
+  // Margem negativa: o sistema pede confirmação antes de ir ao Diretor.
+  const mesmoAssim = page.getByRole("button", { name: "Enviar mesmo assim" });
+  if (await mesmoAssim.count()) {
+    await mesmoAssim.click();
+    await esperar(2500);
+  }
   await semErro("envio para aprovação");
   const codigo = (await page.locator("main").innerText()).match(/ECL-\d{4}-\d{2}/)?.[0];
   await ir("/aprovacoes");
   await page.getByText(new RegExp(`${codigo} · versão \\d+`)).first().click();
   await esperar(1200);
   await page.getByRole("button", { name: /^Aprovar versão/ }).click();
+  await esperar(1000);
+  const comNegativa = page.getByRole("button", { name: "Sim, aprovar com margem negativa" });
+  if (await comNegativa.count()) await comNegativa.click();
   await esperar(2000);
   await semErro("aprovação");
 }

@@ -389,7 +389,11 @@ export async function pedirNovaForma(
         } catch {
           return NAO_CALCULA;
         }
-        const automatica = dentroDaMargemMinima(BigInt(resultado.final), ver.preco, margemMinimaPct);
+        // Aprovada sem o Diretor quando cabe na margem mínima ou quando a nova forma não piora a margem da versão
+        // aprovada (mesmo preço; ex.: aprovado no cartão, cliente paga no Pix). Revisão 14/12/2026.
+        const margemAprovada = (ver.resultado as ResultadoVersao | null)?.final;
+        const naoPiora = margemAprovada != null && BigInt(resultado.final) >= BigInt(margemAprovada);
+        const automatica = naoPiora || dentroDaMargemMinima(BigInt(resultado.final), ver.preco, margemMinimaPct);
         const agora = new Date();
         const [max] = await tx
           .select({ n: sql<number>`coalesce(max(${versoesPrecificacao.numero}), 0)::int` })
