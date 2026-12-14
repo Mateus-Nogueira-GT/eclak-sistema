@@ -1249,7 +1249,6 @@ describe("planejarAplicacao (§6.5, §6.7)", () => {
         contaHotel({ pagamentos: [pag("pH1", { status: "pago", valorBrlPago: 100000n }), pag("pH2", { valorBrlPrevisto: 210600n })] }),
         contaTraslado(),
       ],
-      faturaEmitida: true,
     });
     const v = nova({ snapshot: snap([], ["p1"]), resultado: resultado("1000000") });
     const p = plano(planejarAplicacao(e, v, ctx(["p2"])));
@@ -1262,9 +1261,50 @@ describe("planejarAplicacao (§6.5, §6.7)", () => {
       comissoesCanceladas: ["Palazzo Hotels"],
       passageirosEntram: ["p2"],
       passageirosSaem: ["p1"],
-      faturaEmitida: true,
+      faturaEmitida: false,
     });
     expect(p.passageiros).toEqual({ entram: ["p2"], saem: ["p1"] });
+  });
+
+  describe("R14: venda com fatura emitida (decisão 14/12/2026)", () => {
+    const comFatura = (extra: Partial<EstadoVenda> = {}) => estado({ faturaEmitida: true, ...extra });
+    const passeio = { ...item("IP", [cot("Q1", "40000", { fornecedorId: "fN", fornecedor: "Passeios", comissaoPct: "0.000" })]), tipo: "Passeio" as const };
+    const aParte = { forma: { tipo: "pix", parcelas: 1 } as FormaPagamento, vencimento: "2027-01-05", taxa: "0" };
+
+    it("mudar preço ou tirar item depois da fatura é recusado (no envio, na aprovação e na aplicação: o mesmo plano)", () => {
+      expect(recusas(planejarAplicacao(comFatura(), nova(), ctx()))).toEqual([{ codigo: "R14" }]);
+      // incluir item sem cobrar à parte também: as parcelas faturadas mudariam
+      const inclusao = nova({ snapshot: snap([hotel(hotelCot("310600")), traslado(), passeio]), preco: 1_020_000n, resultado: resultado("1040000") });
+      expect(recusas(planejarAplicacao(comFatura(), inclusao, ctx())).map((r) => r.codigo)).toContain("R14");
+      // outra forma de pagamento, mesmo total
+      const forma = nova({ snapshot: ANTES, preco: 980000n, forma: { tipo: "boleto", parcelas: 2 }, resultado: resultado("1000000") });
+      expect(recusas(planejarAplicacao(comFatura(), forma, ctx())).map((r) => r.codigo)).toContain("R14");
+    });
+
+    it("sem fatura a mesma versão passa", () => {
+      expect("recusas" in planejarAplicacao(estado(), nova(), ctx())).toBe(false);
+    });
+
+    it("inclusão cobrada à parte (mesma forma) passa e o resumo marca a fatura emitida", () => {
+      const v = nova({ snapshot: snap([hotel(hotelCot("310600")), traslado(), passeio]), preco: 1_020_000n, resultado: resultado("1040000"), forma: boleto4, cobrancaAParte: aParte });
+      const p = plano(planejarAplicacao(comFatura(), v, ctx()));
+      expect(p.parcelas.criar).toEqual([expect.objectContaining({ valor: 40000n, aParte: true })]);
+      expect(p.resumo.faturaEmitida).toBe(true);
+    });
+
+    it("só passageiros (nada de dinheiro muda) passa", () => {
+      const igual = nova({ snapshot: snap(ANTES.itens, ["p1", "p3"]), preco: 980000n, resultado: resultado("1000000") });
+      const p = plano(planejarAplicacao(comFatura(), igual, ctx(["p1", "p3"])));
+      expect(p.parcelas.mudou).toBe(false);
+      expect(p.passageiros).toEqual({ entram: ["p3"], saem: [] });
+    });
+
+    it("cartão direto: à parte no cartão do fornecedor é recusada (R2 e R14)", () => {
+      const cartao = { tipo: "cartao_fornecedor", parcelas: 1 } as FormaPagamento;
+      const e = comFatura({ cartaoDireto: true, forma: cartao });
+      const v = nova({ snapshot: snap([hotel(hotelCot("310600")), traslado(), passeio]), preco: 1_020_000n, resultado: resultado("1040000"), forma: cartao, cobrancaAParte: { ...aParte, forma: cartao } });
+      expect(recusas(planejarAplicacao(e, v, ctx())).map((r) => r.codigo)).toEqual(["R2", "R14"]);
+    });
   });
 
   it("resumo: pago acima do novo valor e conta criada", () => {
@@ -1366,6 +1406,7 @@ describe("mensagemDaRecusa (§6.7, N12)", () => {
     R7: { codigo: "R7", fornecedor: "Palazzo Hotels" },
     R10: { codigo: "R10" },
     R13: { codigo: "R13" },
+    R14: { codigo: "R14" },
   };
   const todas: Recusa[] = Object.values(porCodigo);
 
@@ -1425,6 +1466,13 @@ describe("mensagemDaRecusa (§6.7, N12)", () => {
     // Pessoa de outro cliente (ou removida): a mensagem de hoje de `conferirPassageiros`.
     expect(mensagemDaRecusa({ codigo: "R13", alheio: true }, false)).toBe("Passageiro não pertence a este cliente");
     expect(mensagemDaRecusa({ codigo: "R13", alheio: true }, true)).toBe("Passageiro não pertence a este cliente");
+  });
+
+  it("R14: o mesmo texto para todos (decisão 14/12/2026)", () => {
+    const texto =
+      "Esta venda já tem fatura emitida: a negociação só pode incluir itens novos, cobrados à parte, que saem numa fatura nova. Para tirar item ou devolver valor, use o Reembolso.";
+    expect(mensagemDaRecusa({ codigo: "R14" }, false)).toBe(texto);
+    expect(mensagemDaRecusa({ codigo: "R14" }, true)).toBe(texto);
   });
 
   it("nenhuma mensagem ao consultor e ao operacional cita valor (R$ ou número)", () => {

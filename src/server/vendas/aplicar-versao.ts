@@ -415,7 +415,7 @@ async function aplicarContasNa(
   }
 }
 
-const ORDEM_RECUSA: Recusa["codigo"][] = ["R1", "R2", "R10", "R13", "R3", "R4", "R5", "R7"];
+const ORDEM_RECUSA: Recusa["codigo"][] = ["R1", "R2", "R14", "R10", "R13", "R3", "R4", "R5", "R7"];
 
 /** O que o plano precisa da versão nova: a linha gravada ou a versão montada da prévia (sem id). */
 type VersaoParaPlanejar = Pick<VersaoLinha, "id" | "numero" | "snapshot" | "preco" | "forma" | "resultado" | "regrasVersaoId" | "dias" | "cobrancaAParte">;

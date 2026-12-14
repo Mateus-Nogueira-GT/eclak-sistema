@@ -790,7 +790,8 @@ export type VersaoNova = {
 };
 
 /** R13: lista vazia (sem `alheio`) ou com pessoa que não é do cliente, ou removida (`alheio`, de `conferirPassageiros`). */
-export type Recusa = { codigo: "R1" | "R2" | "R10" } | { codigo: "R13"; alheio?: true } | RecusaParcelas | RecusaContas;
+/** R14 (decisão 14/12/2026): venda com fatura emitida só aceita inclusão cobrada à parte (ou só passageiros). */
+export type Recusa = { codigo: "R1" | "R2" | "R10" | "R14" } | { codigo: "R13"; alheio?: true } | RecusaParcelas | RecusaContas;
 
 /** O que a aplicação fez, em JSON (dinheiro em centavos como string): gravado em `aplicacao` e lido na conferência. */
 export type ResumoAplicacao = {
@@ -903,7 +904,7 @@ function resumir(
 }
 
 /**
- * Plano da aplicação da V2 à venda (§6.5), ou todas as recusas (§6.7) na ordem R1, R2, R10, R13, parcelas (R3/R4),
+ * Plano da aplicação da V2 à venda (§6.5), ou todas as recusas (§6.7) na ordem R1, R2, R14, R10, R13, parcelas (R3/R4),
  * contas (R5/R7). As recusas são acumuladas, não param na primeira. `passageirosNovos` nulo: a lista não muda.
  * Uma V2 que só muda os passageiros não é R10.
  */
@@ -921,6 +922,9 @@ export function planejarAplicacao(
   const aParte = nova.cobrancaAParte ?? null;
   const aParteValida = aParte !== null && mesmaForma(nova.forma, estado.forma) && aParte.forma.tipo !== "cartao_fornecedor";
   if (!aParteValida && (estado.cartaoDireto || nova.forma.tipo === "cartao_fornecedor")) recusas.push({ codigo: "R2" });
+  // R14 (decisão 14/12/2026): já faturado não muda. Com fatura ativa, só a inclusão cobrada à parte (sai numa fatura
+  // complementar) ou o que não mexe em dinheiro (mesmo total, forma, itens e cotações; só os passageiros).
+  if (estado.faturaEmitida && !aParteValida && !(total === estado.total && soPassageirosMudaram(estado, nova))) recusas.push({ codigo: "R14" });
   const mesmosPassageiros = novos === null || mesmoConjunto(novos, estado.passageiros);
   if (mesmosPassageiros && nadaMudou({ snapshot: estado.versao.snapshot, preco: estado.versao.preco, forma: estado.forma }, nova)) {
     recusas.push({ codigo: "R10" });
@@ -954,6 +958,16 @@ export function planejarAplicacao(
     resumo: resumir(estado, total, BigInt(nova.resultado.taxa), parcelas, contas, entram, saem),
   };
 }
+
+/** A versão nova é a vigente com outros passageiros, no máximo (itens, cotações, preço e forma iguais)? */
+const soPassageirosMudaram = (estado: EstadoVenda, nova: VersaoNova): boolean =>
+  nadaMudou(
+    { snapshot: estado.versao.snapshot, preco: estado.versao.preco, forma: estado.forma },
+    { snapshot: { ...nova.snapshot, passageiros: estado.versao.snapshot.passageiros }, preco: nova.preco, forma: nova.forma },
+  );
+
+export const MSG_R14 =
+  "Esta venda já tem fatura emitida: a negociação só pode incluir itens novos, cobrados à parte, que saem numa fatura nova. Para tirar item ou devolver valor, use o Reembolso.";
 
 const MSG_ANEXO = "Há um documento anexado a uma cobrança desta venda. Fale com o financeiro.";
 
@@ -991,6 +1005,8 @@ export function mensagemDaRecusa(r: Recusa, estrategico: boolean, nomes?: { cart
       return "Nada mudou em relação à versão vendida.";
     case "R13":
       return r.alheio ? MSG_PASSAGEIRO_ALHEIO : MSG_SEM_PASSAGEIRO;
+    case "R14":
+      return MSG_R14;
     default: {
       const nunca: never = r;
       throw new Error(`Recusa desconhecida: ${JSON.stringify(nunca)}`);
