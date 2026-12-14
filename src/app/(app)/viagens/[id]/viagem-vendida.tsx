@@ -327,16 +327,34 @@ function Conferencia({ v }: { v: ViagemVendida }) {
           <Badge tom="agua">{venda.conferidaPor ? `Conferida por ${venda.conferidaPor} em ${dataCurta(venda.conferidaEm)}` : "Conferida no registro (antes da conferência pelo financeiro)"}</Badge>
           {!venda.faturaEmitida && !v.conciliadaEm && <AcaoDireta mini rotulo="Desfazer conferência" executar={() => desfazerConferencia(venda.id)} />}
           {!corrigindo && <Botao variante="secundario" onClick={() => setCorrigindo(true)}>Corrigir dados da fatura</Botao>}
-          {/* Próximo passo depois de conferir (revisão 14/12/2026). */}
-          {!venda.faturaEmitida && (
+          {/* Próximo passo depois de conferir (revisão 14/12/2026): também a complementar, quando a negociação incluiu itens. */}
+          {venda.aFaturar && (
             <Link href="/financeiro/faturas?aba=fila" className="font-semibold text-verde underline decoration-verde/30 underline-offset-[3px] hover:decoration-verde">
-              Próximo passo: emitir a fatura
+              {venda.faturaEmitida ? "Próximo passo: emitir a fatura complementar" : "Próximo passo: emitir a fatura"}
             </Link>
           )}
         </div>
         {corrigindo && (
           <div className="mt-3 rounded-[5px] border border-linha bg-fundo p-4">
-            <FormCorrigirDados vendaId={venda.id} faturaId={venda.fatura?.id ?? null} nome={venda.faturaNome} documento={venda.faturaDocumento} onFechar={() => setCorrigindo(false)} />
+            {venda.faturas.length === 0 ? (
+              <FormCorrigirDados vendaId={venda.id} fatura={null} nome={venda.faturaNome} documento={venda.faturaDocumento} onFechar={() => setCorrigindo(false)} />
+            ) : (
+              // Decisão 14/12/2026 (R4): fatura emitida não muda; a correção é feita em cada fatura, que é cancelada e sai outra.
+              <div className="text-[14px] text-texto">
+                <p>
+                  Esta venda já tem fatura emitida. Para corrigir o nome ou o CPF/CNPJ, abra a fatura em Faturas e use Corrigir nome ou documento: ela é
+                  cancelada e sai outra, com número novo e os mesmos valores.
+                </p>
+                <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+                  {venda.faturas.map((f) => (
+                    <Link key={f.id} href={`/financeiro/faturas?aba=arquivo&id=${f.id}`} className="font-semibold text-verde hover:underline">
+                      Abrir a fatura {f.numero}
+                    </Link>
+                  ))}
+                  <Botao variante="secundario" onClick={() => setCorrigindo(false)}>Voltar</Botao>
+                </p>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -769,7 +787,7 @@ export function ViagemVendidaView({
 
       <p className="mb-4 text-[13.5px] text-cinza">
         Aceite em {dataBr(v.venda.aceiteEm)} · {v.venda.forma} · primeiro vencimento em {dataBr(v.venda.primeiroVencimento)} · {v.venda.faturaNome ? `Fatura em nome de ${v.venda.faturaNome} (${v.venda.faturaDocumento})` : "Fatura: a definir"}
-        {v.venda.fatura && <> · <Link href={`/financeiro/faturas?aba=arquivo&id=${v.venda.fatura.id}`} className="font-semibold text-verde hover:underline">Fatura {v.venda.fatura.numero}</Link></>}
+        {v.venda.faturas.map((f) => <span key={f.id}> · <Link href={`/financeiro/faturas?aba=arquivo&id=${f.id}`} className="font-semibold text-verde hover:underline">Fatura {f.numero}</Link></span>)}
         {v.venda.conferidaEm && v.venda.observacao ? ` · ${v.venda.observacao}` : ""}
       </p>
       {conciliada && v.conciliadaEm && (

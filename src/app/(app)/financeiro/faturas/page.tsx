@@ -7,7 +7,6 @@ import { hojeEmCuiaba } from "@/domain/clientes";
 import { formatarReais } from "@/domain/dinheiro";
 import {
   FATURAS_POR_PAGINA,
-  MSG_FATURA_DESATUALIZADA,
   ROTULO_SITUACAO_PARCELA,
   filtroFaturasDaUrl,
   situacaoDaParcela,
@@ -15,8 +14,8 @@ import {
   type SituacaoParcela,
 } from "@/domain/faturas";
 import { formatarDocumento } from "@/domain/venda";
+import type { DadosFatura } from "@/server/db/schema";
 import {
-  contarFaturasDesatualizadas,
   listarFaturas,
   obterFatura,
   proximoNumeroFatura,
@@ -26,7 +25,7 @@ import {
   type ParcelaDaFatura,
 } from "@/server/queries/faturas";
 import { dataBr, dataCurta } from "../../viagens/formatos";
-import { BotaoCancelarFatura, BotaoCorrigirDados, BotaoReemitir } from "./acoes";
+import { BotaoCancelarFatura, BotaoCorrigirDados } from "./acoes";
 import { FiltrosDoArquivo } from "./filtros";
 import { FilaParaFaturar } from "./fila";
 import { urlDoArquivo } from "./url";
@@ -50,18 +49,18 @@ function Situacao({ p, hoje }: { p: ParcelaDaFatura; hoje: string }) {
   );
 }
 
-type DadosDoArquivo = { filtro: FiltroFaturas; linhas: FaturaLista[]; totalLinhas: number; desatualizadas: number; f: FaturaDetalhe | null };
+type DadosDoArquivo = { filtro: FiltroFaturas; linhas: FaturaLista[]; totalLinhas: number; f: FaturaDetalhe | null };
 
 /** Só a aba Arquivo lê as faturas. `?id=` abre a fatura mesmo fora da página filtrada. */
 async function carregarArquivo(sp: Params): Promise<DadosDoArquivo> {
   const filtro = filtroFaturasDaUrl(sp);
-  const [{ linhas, totalLinhas }, desatualizadas] = await Promise.all([listarFaturas(filtro), contarFaturasDesatualizadas()]);
+  const { linhas, totalLinhas } = await listarFaturas(filtro);
   if (linhas.length === 0 && totalLinhas > 0 && filtro.pagina > 1) {
     redirect(urlDoArquivo(filtro, { pagina: Math.ceil(totalLinhas / FATURAS_POR_PAGINA), id: primeiro(sp.id) }));
   }
   const id = primeiro(sp.id) ?? linhas[0]?.id;
   const f = id ? await obterFatura(id) : null;
-  return { filtro, linhas, totalLinhas, desatualizadas, f };
+  return { filtro, linhas, totalLinhas, f };
 }
 
 export default async function Pagina({ searchParams }: { searchParams: Promise<Params> }) {
@@ -108,7 +107,7 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<P
   );
 }
 
-function Arquivo({ filtro, linhas, totalLinhas, desatualizadas, f }: DadosDoArquivo) {
+function Arquivo({ filtro, linhas, totalLinhas, f }: DadosDoArquivo) {
   const paginas = Math.max(1, Math.ceil(totalLinhas / FATURAS_POR_PAGINA));
   const pagina = Math.min(filtro.pagina, paginas);
 
@@ -120,11 +119,6 @@ function Arquivo({ filtro, linhas, totalLinhas, desatualizadas, f }: DadosDoArqu
         <span>
           <b className="num text-texto">{totalLinhas}</b> {totalLinhas === 1 ? "fatura" : "faturas"}
         </span>
-        {desatualizadas > 0 && (
-          <Link href={urlDoArquivo({ situacao: "desatualizadas", pagina: 1 })} className="font-semibold text-verde hover:underline">
-            <span className="num">{desatualizadas}</span> {desatualizadas === 1 ? "desatualizada" : "desatualizadas"}
-          </Link>
-        )}
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[400px_1fr]">
@@ -146,7 +140,7 @@ function Arquivo({ filtro, linhas, totalLinhas, desatualizadas, f }: DadosDoArqu
                         <span className={`text-[11px] font-bold uppercase tracking-[0.1em] ${cancelada ? "text-cinza" : "text-verde"}`}>
                           Fatura <span className="num">{x.numero}</span> · emitida em {dataCurta(x.emitidaEm)}
                         </span>
-                        {cancelada ? <Badge tom="ouro">Cancelada</Badge> : x.desatualizada && <Badge tom="ouro">Desatualizada</Badge>}
+                        {cancelada ? <Badge tom="ouro">Cancelada</Badge> : x.complementarDe !== null && <Badge tom="agua">Complementar</Badge>}
                       </span>
                       <span className="mt-0.5 block break-words text-[15px] font-semibold text-texto">{x.nome}</span>
                       <span className="flex flex-wrap items-center justify-between gap-x-3 text-[13px] text-cinza">
@@ -191,12 +185,13 @@ function LinkDePagina({ filtro, pagina, ativo, children }: { filtro: FiltroFatur
 function Detalhe({ f }: { f: FaturaDetalhe }) {
   const hoje = hojeEmCuiaba();
   const cancelada = f.canceladaEm !== null;
+  const antiga = f.versoes.length > 1;
 
   return (
     <div className="min-w-0 space-y-5">
       <Card className="p-6">
         <Eyebrow>
-          Fatura <span className="num">{f.numero}</span> · versão {f.versao} emitida em {dataCurta(f.emitidaEm)} por {f.emitidaPor}
+          Fatura <span className="num">{f.numero}</span> · {antiga ? `versão ${f.versao} ` : ""}emitida em {dataCurta(f.emitidaEm)} por {f.emitidaPor}
         </Eyebrow>
         <p className="mt-1 break-words text-[16px] font-semibold text-texto">
           {f.dados.nome} <span className="num text-[14px] font-normal text-cinza">· {formatarDocumento(f.dados.documento)}</span>
@@ -205,20 +200,37 @@ function Detalhe({ f }: { f: FaturaDetalhe }) {
           {f.dados.destino} · <Link href={`/viagens/${f.viagemId}`} className="num text-verde hover:underline">{f.dados.codigoViagem}</Link> ·{" "}
           <span className="num">{dataBr(f.dados.inicio)} a {dataBr(f.dados.fim)}</span> · {f.dados.forma}
         </p>
+        {(f.dados.complementarDe !== undefined || f.dados.substitui !== undefined) && (
+          <p className="mt-1 text-[13.5px] text-texto">
+            {f.dados.complementarDe !== undefined && (
+              <>
+                Complementar da fatura <span className="num">{f.dados.complementarDe}</span>: só os itens incluídos depois e a cobrança deles.{" "}
+              </>
+            )}
+            {f.dados.substitui !== undefined && (
+              <>
+                Substitui a fatura <span className="num">{f.dados.substitui}</span>, cancelada para corrigir nome ou CPF/CNPJ.
+              </>
+            )}
+          </p>
+        )}
 
         {cancelada && (
           <p role="status" className="mt-4 break-words rounded-[5px] border border-ouro bg-ouro/15 px-4 py-3 text-[14px] text-texto">
             <b>Cancelada</b> em <span className="num">{dataCurta(f.canceladaEm!)}</span> por {f.canceladaPor} · Motivo: {f.motivoCancelamento}
-          </p>
-        )}
-        {f.desatualizada && (
-          <p role="status" className="mt-4 rounded-[5px] border border-ouro bg-ouro/15 px-4 py-3 text-[14px] text-texto">
-            {MSG_FATURA_DESATUALIZADA} Reemita para gerar a versão {f.versoes.length + 1} com o mesmo número.
+            {f.substituidaPor && (
+              <>
+                {" "}
+                · Substituída pela{" "}
+                <Link href={`/financeiro/faturas?aba=arquivo&id=${f.substituidaPor.id}`} className="font-semibold text-verde underline">
+                  fatura {f.substituidaPor.numero}
+                </Link>
+              </>
+            )}
           </p>
         )}
 
         <div className="mt-4 flex flex-wrap items-start gap-2">
-          {f.desatualizada && <BotaoReemitir faturaId={f.id} />}
           <Link
             href={`/financeiro/faturas/${f.id}/imprimir`}
             className="inline-flex items-center gap-2 rounded-[5px] border border-[#C9CDD1] bg-white px-3.5 py-2 text-[14px] font-semibold text-texto hover:border-verde hover:text-verde"
@@ -227,19 +239,19 @@ function Detalhe({ f }: { f: FaturaDetalhe }) {
           </Link>
           {!cancelada && (
             <>
-              <BotaoCorrigirDados vendaId={f.vendaId} faturaId={f.id} nome={f.vendaNome} documento={f.vendaDocumento} />
+              <BotaoCorrigirDados vendaId={f.vendaId} fatura={{ id: f.id, numero: f.numero }} nome={f.dados.nome} documento={f.dados.documento} />
               <BotaoCancelarFatura faturaId={f.id} numero={f.numero} />
             </>
           )}
         </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-5 border-t border-linha pt-5 sm:grid-cols-3">
+        <div className={`mt-5 grid grid-cols-1 gap-5 border-t border-linha pt-5 ${antiga ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
           <div>
             <Eyebrow>Total a pagar</Eyebrow>
             <p className="num mt-1 text-[24px] font-bold text-verde">{formatarReais(f.totais.aPagar)}</p>
             <dl className="mt-1 space-y-0.5 text-[13px] text-cinza">
               <div className="flex justify-between gap-3">
-                <dt>Valor da venda</dt>
+                <dt>{f.dados.itens ? "Valor da fatura" : "Valor da venda"}</dt>
                 <dd className="num">{formatarReais(f.totais.venda)}</dd>
               </div>
               {f.totais.canceladas > 0n && (
@@ -256,21 +268,25 @@ function Detalhe({ f }: { f: FaturaDetalhe }) {
             <Eyebrow>Recebido</Eyebrow>
             <p className="num mt-1 text-[24px] font-bold text-verde">{formatarReais(f.recebido)}</p>
           </div>
-          <div>
-            <Eyebrow>Versões</Eyebrow>
-            <p className="mt-2 flex flex-wrap gap-x-3 text-[14px]">
-              {f.versoes.map((n) => (
-                <Link key={n} href={`/financeiro/faturas/${f.id}/imprimir?versao=${n}`} className="font-semibold text-verde hover:underline">
-                  Versão {n}
-                </Link>
-              ))}
-            </p>
-          </div>
+          {antiga && (
+            <div>
+              <Eyebrow>Versões (reemitidas antes de 14/12/2026)</Eyebrow>
+              <p className="mt-2 flex flex-wrap gap-x-3 text-[14px]">
+                {f.versoes.map((n) => (
+                  <Link key={n} href={`/financeiro/faturas/${f.id}/imprimir?versao=${n}`} className="font-semibold text-verde hover:underline">
+                    Versão {n}
+                  </Link>
+                ))}
+              </p>
+            </div>
+          )}
         </div>
       </Card>
 
+      {f.dados.itens && <ItensDaFatura dados={f.dados} />}
+
       <Card className="pb-2">
-        <CardHeader eyebrow="Situação atual das parcelas da venda; as baixas são feitas na viagem ou em Lançamentos." title="Cronograma de recebimentos" />
+        <CardHeader eyebrow="Situação atual das parcelas desta fatura; as baixas são feitas na viagem ou em Lançamentos." title="Cronograma de recebimentos" />
         <div className="overflow-x-auto">
           <Grade
             className="mt-3"
@@ -287,6 +303,55 @@ function Detalhe({ f }: { f: FaturaDetalhe }) {
           />
         </div>
       </Card>
+    </div>
+  );
+}
+
+/** Itens vendidos e a composição (decisão 14/12/2026): o repasse aos fornecedores e a receita da agência. */
+function ItensDaFatura({ dados }: { dados: DadosFatura }) {
+  const itens = dados.itens!;
+  const c = dados.composicao;
+  return (
+    <Card className="pb-2">
+      <CardHeader eyebrow="O que foi vendido, o que vai aos fornecedores e o que fica com a agência (base da nota fiscal)." title="Itens da fatura" />
+      <div className="overflow-x-auto">
+        <Grade
+          className="mt-3"
+          right={[1, 2, 3]}
+          head={["Serviço", "Vendido", "Repasse", "Comissão"]}
+          rows={itens.map((i) => [
+            <span key="s">
+              <b className="font-semibold">{i.servico}</b>
+              <span className="block text-[12.5px] text-cinza">
+                {i.tipo === "Taxa" ? "Taxa de roteiro" : i.tipo}
+                {i.cidade ? ` · ${i.cidade}` : ""}
+              </span>
+            </span>,
+            formatarReais(BigInt(i.vendido)),
+            i.tipo === "Taxa" ? "—" : formatarReais(BigInt(i.repasse)),
+            i.tipo === "Taxa" ? "—" : formatarReais(BigInt(i.comissao)),
+          ])}
+        />
+      </div>
+      {c && (
+        <dl className="mx-6 mb-4 mt-4 grid grid-cols-1 gap-x-8 gap-y-1 border-t border-linha pt-4 text-[13.5px] sm:grid-cols-2">
+          <Linha rotulo="Itens" valor={c.itens} />
+          <Linha rotulo="Repasse a fornecedores" valor={c.repasse} />
+          <Linha rotulo="Taxa de serviço" valor={c.taxaServico} />
+          <Linha rotulo="Comissão" valor={c.comissao} />
+          <Linha rotulo="Total" valor={dados.total} forte />
+          <Linha rotulo="Taxas" valor={c.taxas} />
+        </dl>
+      )}
+    </Card>
+  );
+}
+
+function Linha({ rotulo, valor, forte }: { rotulo: string; valor: string; forte?: boolean }) {
+  return (
+    <div className={`flex justify-between gap-3 ${forte ? "font-bold text-texto" : "text-cinza"}`}>
+      <dt>{rotulo}</dt>
+      <dd className="num">{formatarReais(BigInt(valor))}</dd>
     </div>
   );
 }

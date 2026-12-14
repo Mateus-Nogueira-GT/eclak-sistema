@@ -2,12 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { FileText, RefreshCw } from "lucide-react";
+import { FileText } from "lucide-react";
 import { Botao, Campo, cx, inputCls } from "@/components/ui";
 import { formatarReais } from "@/domain/dinheiro";
-import { MSG_NADA_MUDOU } from "@/domain/faturas";
 import { formatarDocumento } from "@/domain/venda";
-import { cancelarFatura, corrigirDadosDaFatura, emitirFatura, reemitirFatura } from "@/server/actions/faturas";
+import { cancelarFatura, corrigirDadosDaFatura, corrigirDadosDaVenda, emitirFatura } from "@/server/actions/faturas";
 import { useAcao } from "../../viagens/[id]/acao";
 import { ErroAcao, marca } from "../lancamentos/baixa";
 
@@ -22,16 +21,19 @@ function Erro({ erro }: { erro: string | null }) {
 
 /**
  * Emissão em dois passos (revisão 14/12/2026): a numeração não pode ter buracos, então o primeiro clique só pede a
- * confirmação (a negociação em andamento trava a fatura pela regra, não chega aqui). Emitida, diz o número.
+ * confirmação (a negociação em andamento trava a fatura pela regra, não chega aqui). Emitida, diz o número. Com
+ * `complementarDe`, é a fatura complementar (decisão 14/12/2026): só os itens incluídos e a cobrança à parte.
  */
 export function BotaoEmitir({
   vendaId,
   cliente,
   total,
+  complementarDe = null,
 }: {
   vendaId: string;
   cliente: string;
   total: bigint;
+  complementarDe?: number | null;
 }) {
   const acao = useAcao();
   const router = useRouter();
@@ -41,7 +43,10 @@ export function BotaoEmitir({
       {confirmando ? (
         <>
           <span className="text-[12.5px] text-texto">
-            Emitir a fatura para {cliente}, {formatarReais(total)}? O número não pode ser desfeito.
+            {complementarDe === null
+              ? `Emitir a fatura para ${cliente}, ${formatarReais(total)}?`
+              : `Emitir a fatura complementar da fatura ${complementarDe} para ${cliente}, ${formatarReais(total)}, só com os itens incluídos depois?`}{" "}
+            O número não pode ser desfeito.
           </span>
           <span className="flex gap-1.5">
             <Botao variante="secundario" className="!px-3 !py-1.5 !text-[13px]" disabled={acao.pendente} onClick={() => setConfirmando(false)}>
@@ -69,21 +74,9 @@ export function BotaoEmitir({
         </>
       ) : (
         <Botao className="!px-3 !py-1.5 !text-[13px]" disabled={acao.pendente} onClick={() => setConfirmando(true)}>
-          <FileText size={14} /> Emitir fatura
+          <FileText size={14} /> {complementarDe === null ? "Emitir fatura" : "Emitir complementar"}
         </Botao>
       )}
-      <Erro erro={acao.erro} />
-    </span>
-  );
-}
-
-export function BotaoReemitir({ faturaId }: { faturaId: string }) {
-  const acao = useAcao();
-  return (
-    <span className="inline-flex flex-col items-end">
-      <Botao variante="secundario" disabled={acao.pendente} onClick={() => acao.executar(() => reemitirFatura(faturaId))}>
-        <RefreshCw size={15} /> Reemitir
-      </Botao>
       <Erro erro={acao.erro} />
     </span>
   );
@@ -123,7 +116,8 @@ export function BotaoCancelarFatura({ faturaId, numero }: { faturaId: string; nu
   return (
     <div className={PAINEL}>
       <p className="text-[14px] text-texto">
-        O número <b className="num">{numero}</b> não será usado de novo. A venda volta para Vendas para faturar. Para corrigir nome ou documento, não cancele: corrija e reemita.
+        O número <b className="num">{numero}</b> não será usado de novo. O que esta fatura cobre volta para Vendas para faturar. Para corrigir nome ou
+        CPF/CNPJ, não cancele: use Corrigir nome ou documento, que já emite a fatura nova.
       </p>
       <div className="mt-3 flex flex-wrap items-end gap-3">
         <Campo label="Motivo do cancelamento" className="min-w-0 flex-[1_1_220px]">
@@ -152,43 +146,56 @@ export function BotaoCancelarFatura({ faturaId, numero }: { faturaId: string; nu
 }
 
 /**
- * Corrige nome e documento da fatura na venda (usado aqui e na ficha da viagem). Sem fatura ativa (`faturaId`
- * nulo) só salva; com ela, "Salvar e reemitir" grava e reemite no mesmo número. Se o nome e o documento já estão
- * como na tela ("Nada mudou", por exemplo depois de um "Salvar"), "Salvar e reemitir" só reemite.
+ * Corrige nome e documento da fatura. Com `faturaId` (decisão 14/12/2026, R4): a fatura é cancelada e sai outra,
+ * com número novo, os mesmos itens e valores e os dados novos; depois de salvar, a tela abre a fatura nova. Sem
+ * fatura (venda conferida ainda não faturada): só grava na venda.
  */
 export function FormCorrigirDados({
   vendaId,
-  faturaId,
+  fatura,
   nome,
   documento,
   onFechar,
 }: {
   vendaId: string;
-  faturaId: string | null;
+  /** A fatura a corrigir (cancelada e substituída); nulo: a venda ainda sem fatura. */
+  fatura: { id: string; numero: number } | null;
   nome: string | null;
   documento: string | null;
-  /** Mostra "Voltar" e é chamado depois de salvar. */
+  /** Mostra "Voltar" e é chamado depois de salvar a venda sem fatura. */
   onFechar?: () => void;
 }) {
   const router = useRouter();
   const acao = useAcao();
   const [faturaNome, setFaturaNome] = useState(nome ?? "");
   const [faturaDocumento, setFaturaDocumento] = useState(documento ? formatarDocumento(documento.replace(/\D/g, "")) : "");
-  const corrigir = () => corrigirDadosDaFatura(vendaId, { faturaNome, faturaDocumento });
 
-  async function salvarEReemitir() {
-    const r = await corrigir();
-    const alvo = r.ok ? r.faturaId : r.erro === MSG_NADA_MUDOU ? faturaId : null;
-    if (!alvo) return r;
-    const re = await reemitirFatura(alvo);
-    if (re.ok || !r.ok) return re;
-    // A correção ficou gravada mesmo com a reemissão recusada: a tela precisa mostrar a fatura desatualizada.
-    router.refresh();
-    return { ok: false as const, erro: `Dados salvos, mas a fatura não foi reemitida: ${re.erro}` };
+  function salvar() {
+    if (!fatura) {
+      acao.executar(() => corrigirDadosDaVenda(vendaId, { faturaNome, faturaDocumento }), onFechar);
+      return;
+    }
+    let nova: string | null = null;
+    acao.executar(
+      async () => {
+        const r = await corrigirDadosDaFatura(fatura.id, { faturaNome, faturaDocumento });
+        if (r.ok) nova = r.faturaId;
+        return r;
+      },
+      () => {
+        if (nova) router.replace(`/financeiro/faturas?aba=arquivo&id=${nova}`, { scroll: false });
+      },
+    );
   }
 
   return (
     <div>
+      {fatura && (
+        <p className="mb-3 text-[13.5px] text-texto">
+          A fatura <b className="num">{fatura.numero}</b> não muda depois de emitida: ao salvar, ela é cancelada e sai outra, com número novo, os mesmos
+          itens e valores e o nome e o CPF/CNPJ corrigidos.
+        </p>
+      )}
       <div className="flex flex-wrap items-end gap-3">
         <Campo label="Fatura em nome de" className="min-w-0 flex-[2_1_240px]">
           <input
@@ -220,14 +227,15 @@ export function FormCorrigirDados({
             Voltar
           </Botao>
         )}
-        <Botao variante={faturaId ? "secundario" : "primario"} disabled={acao.pendente} onClick={() => acao.executar(corrigir, onFechar)}>
-          Salvar
+        <Botao disabled={acao.pendente} onClick={salvar}>
+          {fatura ? (
+            <>
+              <FileText size={15} /> Salvar e emitir nova fatura
+            </>
+          ) : (
+            "Salvar"
+          )}
         </Botao>
-        {faturaId && (
-          <Botao disabled={acao.pendente} onClick={() => acao.executar(salvarEReemitir, onFechar)}>
-            <RefreshCw size={15} /> Salvar e reemitir
-          </Botao>
-        )}
       </div>
       <ErroAcao acao={acao} />
     </div>
@@ -235,7 +243,7 @@ export function FormCorrigirDados({
 }
 
 /** "Corrigir nome ou documento" no detalhe da fatura: abre o formulário ocupando a linha da barra. */
-export function BotaoCorrigirDados(props: { vendaId: string; faturaId: string; nome: string | null; documento: string | null }) {
+export function BotaoCorrigirDados(props: { vendaId: string; fatura: { id: string; numero: number }; nome: string; documento: string }) {
   const [aberto, setAberto] = useState(false);
   if (!aberto) {
     return (

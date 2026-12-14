@@ -343,7 +343,16 @@ export function ResumoDaAplicacao({ plano, nomes, feita = false }: { plano: Resu
       {lista("Comissões canceladas", plano.comissoesCanceladas)}
       {lista("Passageiros que entram", plano.passageirosEntram.map(nome))}
       {lista("Passageiros que saem", plano.passageirosSaem.map(nome))}
-      {plano.faturaEmitida && <p className="text-[13.5px] text-texto sm:col-span-2">{feita ? "Fatura emitida: ficou desatualizada" : "Fatura emitida: ficará desatualizada"}</p>}
+      {/* Decisão 14/12/2026: a fatura emitida não muda; o que a negociação inclui à parte sai numa fatura nova. */}
+      {plano.faturaEmitida && (
+        <p className="text-[13.5px] text-texto sm:col-span-2">
+          {plano.totalDepois === plano.totalAntes
+            ? "Fatura emitida: não muda."
+            : feita
+              ? "Fatura emitida: não muda. Os itens incluídos saem numa fatura complementar, só deles."
+              : "Fatura emitida: não muda. Os itens incluídos vão sair numa fatura complementar, só deles."}
+        </p>
+      )}
       {BigInt(plano.taxaNaoCobrada) > 0n && (
         <p className="num text-[13.5px] text-texto sm:col-span-2">Taxa não cobrada em nenhuma parcela: {formatarReais(BigInt(plano.taxaNaoCobrada))}.</p>
       )}

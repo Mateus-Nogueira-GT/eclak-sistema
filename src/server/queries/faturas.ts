@@ -7,7 +7,7 @@ import {
   FATURAS_POR_PAGINA,
   filtroFaturasDaUrl,
   filtroFaturasSchema,
-  retratoMudou,
+  formaDasParcelas,
   totaisDaFatura,
   type BloqueioFatura,
   type FiltroFaturas,
@@ -21,11 +21,10 @@ import { ehUuid } from "@/server/acesso";
 import { exigirPerfil } from "@/server/auth";
 import { db } from "@/server/db/client";
 import { clientes, faturas, faturasContador, faturasVersoes, parcelasReceber, usuarios, vendas, viagens, type DadosFatura } from "@/server/db/schema";
-import { motivosDasVendas, situacaoAtualDasVendas } from "@/server/financeiro/faturas";
+import { aFaturarDasVendas, motivosDasVendas } from "@/server/financeiro/faturas";
 
-// Leituras das faturas (só Diretor e financeiros). "Desatualizada" é calculada aqui: retrato da última versão ×
-// situação atual da venda (`retratoMudou` sobre `situacaoAtualDasVendas`, a mesma regra que a reemissão usa para
-// recusar). Fatura cancelada nunca é desatualizada.
+// Leituras das faturas (só Diretor e financeiros). Decisão 14/12/2026: a fatura não muda depois de emitida; a fila
+// mostra o que cada venda tem a faturar (a primeira fatura ou a complementar), pela regra de `aFaturarDasVendas`.
 
 export type VendaParaFaturar = {
   vendaId: string;
@@ -36,22 +35,26 @@ export type VendaParaFaturar = {
   /** Cliente (grupo) e nome da fatura (nulo enquanto a venda está a completar). */
   cliente: string;
   faturaNome: string | null;
-  /** "Boleto em 2x". */
+  /** "Boleto em 2x"; na complementar, a forma das parcelas pendentes ("Pix"). */
   forma: string;
   parcelas: number;
   primeiroVencimento: string;
+  /** O que a fatura vai cobrar: Σ das parcelas pendentes. */
   total: bigint;
   /** Data da venda (aceite do cliente). */
   aceiteEm: string;
-  /** O que impede emitir agora (`motivosDasVendas`, a mesma regra dos núcleos); vazio = pode emitir. */
+  /** O que impede emitir agora (`motivosDasVendas`, a mesma regra do núcleo); vazio = pode emitir. */
   bloqueios: BloqueioFatura[];
   /** Última fatura cancelada da venda (maior número), quando a venda volta à fila depois de um cancelamento. */
   ultimaCancelada: { numero: number; canceladaEm: Date } | null;
+  /** Complementar (decisão 14/12/2026): o número da primeira fatura ativa da venda; nulo na primeira fatura. */
+  complementarDe: number | null;
 };
 
 /**
- * Vendas sem fatura ativa, com os bloqueios da regra da fatura: prontas (sem bloqueio) primeiro, depois as
- * bloqueadas; cada grupo da venda mais antiga (aceite) para a mais nova.
+ * Vendas com algo a faturar (R1: item não aéreo ou parcela não cancelada fora de toda fatura ativa), uma linha por
+ * venda, com os bloqueios da regra da fatura: prontas (sem bloqueio) primeiro, depois as bloqueadas; cada grupo da
+ * venda mais antiga (aceite) para a mais nova.
  */
 export async function vendasParaFaturar(): Promise<VendaParaFaturar[]> {
   await exigirPerfil(...PERFIS_FINANCEIRO);
@@ -68,7 +71,6 @@ export async function vendasParaFaturar(): Promise<VendaParaFaturar[]> {
       forma: vendas.forma,
       parcelas: vendas.parcelas,
       primeiroVencimento: vendas.primeiroVencimento,
-      total: vendas.total,
       aceiteEm: vendas.aceiteEm,
       canceladaNumero: sql<number | null>`(select max(fc.numero) from faturas fc where fc.venda_id = ${vendas.id} and fc.cancelada_em is not null)`,
       canceladaEm: sql`(select fc.cancelada_em from faturas fc where fc.venda_id = ${vendas.id} and fc.cancelada_em is not null
@@ -77,18 +79,30 @@ export async function vendasParaFaturar(): Promise<VendaParaFaturar[]> {
     .from(vendas)
     .innerJoin(viagens, eq(viagens.id, vendas.viagemId))
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
-    .leftJoin(faturas, and(eq(faturas.vendaId, vendas.id), isNull(faturas.canceladaEm)))
-    .where(and(isNull(faturas.id), isNull(viagens.excluidoEm)))
+    .where(isNull(viagens.excluidoEm))
     .orderBy(asc(vendas.aceiteEm), asc(vendas.criadoEm));
-  const bloqueios = await motivosDasVendas(db, linhas.map((l) => l.vendaId));
-  const fila = linhas.map(({ seq, codigoCliente, forma, canceladaNumero, canceladaEm, ...l }) => ({
-    ...l,
-    codigoViagem: formatarCodigoViagem(codigoCliente, seq),
-    forma: rotuloForma(forma as FormaPagamento),
-    // Venda ausente no mapa: falha fechado, como nos núcleos de emissão.
-    bloqueios: bloqueios.get(l.vendaId) ?? [{ motivo: "venda_a_completar" as const, detalhe: null }],
-    ultimaCancelada: canceladaNumero !== null && canceladaEm ? { numero: canceladaNumero, canceladaEm } : null,
-  }));
+  const aFaturar = await aFaturarDasVendas(db, linhas.map((l) => l.vendaId));
+  const pendentes = linhas.filter((l) => {
+    const a = aFaturar.get(l.vendaId);
+    return a !== undefined && (a.itens.length > 0 || a.parcelas.length > 0);
+  });
+  const bloqueios = await motivosDasVendas(db, pendentes.map((l) => l.vendaId));
+  const fila = pendentes.map(({ seq, codigoCliente, forma, canceladaNumero, canceladaEm, ...l }) => {
+    const a = aFaturar.get(l.vendaId)!;
+    const complementarDe = a.ativas[0]?.numero ?? null;
+    return {
+      ...l,
+      codigoViagem: formatarCodigoViagem(codigoCliente, seq),
+      forma: complementarDe === null ? rotuloForma(forma as FormaPagamento) : formaDasParcelas(a.meios) || "Sem parcela nova",
+      parcelas: complementarDe === null ? l.parcelas : a.meios.length,
+      primeiroVencimento: complementarDe === null ? l.primeiroVencimento : (a.primeiroVencimento ?? l.primeiroVencimento),
+      total: a.valor,
+      // Venda ausente no mapa: falha fechado, como no núcleo da emissão.
+      bloqueios: bloqueios.get(l.vendaId) ?? [{ motivo: "venda_a_completar" as const, detalhe: null }],
+      ultimaCancelada: canceladaNumero !== null && canceladaEm ? { numero: canceladaNumero, canceladaEm } : null,
+      complementarDe,
+    };
+  });
   // `sort` é estável: dentro de cada grupo fica a ordem do aceite.
   return fila.sort((a, b) => Number(a.bloqueios.length > 0) - Number(b.bloqueios.length > 0));
 }
@@ -110,10 +124,12 @@ export type FaturaLista = {
   versao: number;
   /** Emissão da última versão. */
   versaoEmitidaEm: Date;
-  /** Σ das parcelas recebidas (valor recebido). */
+  /** Σ das parcelas da fatura recebidas (valor recebido). */
   recebido: bigint;
-  /** Sempre `false` na cancelada. */
-  desatualizada: boolean;
+  /** Complementar da fatura N (decisão 14/12/2026); nulo na primeira. */
+  complementarDe: number | null;
+  /** Correção de dados: o número da fatura cancelada que esta substitui. */
+  substitui: number | null;
   /** Cancelamento: quando, quem (nome) e o motivo; nulos na ativa. */
   canceladaEm: Date | null;
   canceladaPor: string | null;
@@ -121,6 +137,12 @@ export type FaturaLista = {
 };
 
 const ultimaVersao = sql`${faturasVersoes.versao} = (select max(v2.versao) from faturas_versoes v2 where v2.fatura_id = ${faturasVersoes.faturaId})`;
+
+/**
+ * A parcela `p` é da fatura: está no que ela cobre (`parcelas_ids`). As canceladas antes de 14/12/2026 ficaram com a
+ * lista vazia: valem todas as parcelas da venda, como antes.
+ */
+const daFatura = (p: SQL) => sql`(cardinality(${faturas.parcelasIds}) = 0 or ${p} = any(${faturas.parcelasIds}))`;
 
 const escaparLike = (t: string) => t.replace(/[\\%_]/g, (c) => `\\${c}`);
 const cancelador = alias(usuarios, "cancelador");
@@ -135,7 +157,7 @@ function comJuntas<T extends PgSelect>(q: T) {
     .leftJoin(cancelador, eq(cancelador.id, faturas.canceladaPor));
 }
 
-/** Busca, período (primeira emissão, em Cuiabá) e situação; `desatualizadas` filtra só as ativas aqui (o resto é em TS). */
+/** Busca, período (primeira emissão, em Cuiabá) e situação. */
 function ondeDoArquivo(f: FiltroFaturas): SQL | undefined {
   const onde: SQL[] = [];
   if (f.busca) {
@@ -158,7 +180,7 @@ function ondeDoArquivo(f: FiltroFaturas): SQL | undefined {
   const diaDaEmissao = sql`(${faturas.emitidaEm} at time zone 'America/Cuiaba')::date`;
   if (f.de) onde.push(sql`${diaDaEmissao} >= ${f.de}::date`);
   if (f.ate) onde.push(sql`${diaDaEmissao} <= ${f.ate}::date`);
-  if (f.situacao === "emitidas" || f.situacao === "desatualizadas") onde.push(isNull(faturas.canceladaEm));
+  if (f.situacao === "emitidas") onde.push(isNull(faturas.canceladaEm));
   if (f.situacao === "canceladas") onde.push(isNotNull(faturas.canceladaEm));
   return onde.length > 0 ? and(...onde) : undefined;
 }
@@ -181,7 +203,7 @@ function linhasDoArquivo(onde: SQL | undefined) {
         versaoEmitidaEm: faturasVersoes.emitidaEm,
         dados: faturasVersoes.dados,
         recebido: sql<string>`(select coalesce(sum(coalesce(p.valor_recebido, p.valor)), 0)::text from parcelas_receber p
-          where p.venda_id = ${faturas.vendaId} and p.status = 'recebida')`,
+          where p.venda_id = ${faturas.vendaId} and p.status = 'recebida' and ${daFatura(sql`p.id`)})`,
       })
       .from(faturas)
       .$dynamic(),
@@ -193,15 +215,7 @@ function linhasDoArquivo(onde: SQL | undefined) {
 
 type LinhaDoArquivo = Awaited<ReturnType<typeof linhasDoArquivo>>[number];
 
-/** Situação atual das vendas das faturas ativas entre as linhas (uma leitura para todas). */
-async function atuaisDasAtivas(linhas: LinhaDoArquivo[]) {
-  return situacaoAtualDasVendas(db, [...new Set(linhas.filter((l) => !l.canceladaEm).map((l) => l.vendaId))]);
-}
-
-const estaDesatualizada = (l: LinhaDoArquivo, atuais: Awaited<ReturnType<typeof situacaoAtualDasVendas>>) =>
-  !l.canceladaEm && retratoMudou(l.dados, atuais.get(l.vendaId)!);
-
-function paraLista(l: LinhaDoArquivo, desatualizada: boolean): FaturaLista {
+function paraLista(l: LinhaDoArquivo): FaturaLista {
   return {
     id: l.id,
     numero: l.numero,
@@ -216,48 +230,25 @@ function paraLista(l: LinhaDoArquivo, desatualizada: boolean): FaturaLista {
     versao: l.versao,
     versaoEmitidaEm: l.versaoEmitidaEm,
     recebido: BigInt(l.recebido),
-    desatualizada,
+    complementarDe: l.dados.complementarDe ?? null,
+    substitui: l.dados.substitui ?? null,
     canceladaEm: l.canceladaEm,
     canceladaPor: l.canceladaPor,
     motivoCancelamento: l.motivoCancelamento,
   };
 }
 
-/**
- * Arquivo de faturas (spec §5.1), do maior número para o menor, 50 por página. Padrão: as emitidas (ativas), sem
- * período. `desatualizadas` lê a última versão de todas as ativas que passam nos outros filtros, compara em TS e
- * pagina em memória (o volume da ECLAK permite; se crescer, vira coluna gravada).
- */
+/** Arquivo de faturas (spec §5.1), do maior número para o menor, 50 por página. Padrão: as emitidas (ativas), sem período. */
 export async function listarFaturas(filtro: FiltroFaturas = filtroFaturasDaUrl({})): Promise<{ linhas: FaturaLista[]; totalLinhas: number }> {
   await exigirPerfil(...PERFIS_FINANCEIRO);
   const f = filtroFaturasSchema.parse(filtro);
   const onde = ondeDoArquivo(f);
   const inicio = (f.pagina - 1) * FATURAS_POR_PAGINA;
-
-  if (f.situacao === "desatualizadas") {
-    const todas = await linhasDoArquivo(onde);
-    const atuais = await atuaisDasAtivas(todas);
-    const desatualizadas = todas.filter((l) => estaDesatualizada(l, atuais));
-    return {
-      linhas: desatualizadas.slice(inicio, inicio + FATURAS_POR_PAGINA).map((l) => paraLista(l, true)),
-      totalLinhas: desatualizadas.length,
-    };
-  }
-
   const [linhas, [{ n }]] = await Promise.all([
     linhasDoArquivo(onde).limit(FATURAS_POR_PAGINA).offset(inicio),
     comJuntas(db.select({ n: sql<number>`count(*)::int` }).from(faturas).$dynamic()).where(onde),
   ]);
-  const atuais = await atuaisDasAtivas(linhas);
-  return { linhas: linhas.map((l) => paraLista(l, estaDesatualizada(l, atuais))), totalLinhas: n };
-}
-
-/** Quantas faturas ativas estão desatualizadas (contador do topo do arquivo). */
-export async function contarFaturasDesatualizadas(): Promise<number> {
-  await exigirPerfil(...PERFIS_FINANCEIRO);
-  const ativas = await linhasDoArquivo(isNull(faturas.canceladaEm));
-  const atuais = await atuaisDasAtivas(ativas);
-  return ativas.filter((l) => estaDesatualizada(l, atuais)).length;
+  return { linhas: linhas.map(paraLista), totalLinhas: n };
 }
 
 export type ParcelaDaFatura = {
@@ -283,11 +274,9 @@ export type FaturaDetalhe = {
   dados: DadosFatura;
   /** Valor da venda, canceladas e total a pagar da versão mostrada. */
   totais: TotaisFatura;
-  /** Todas as versões, em ordem. */
+  /** Todas as versões, em ordem (só as faturas reemitidas antes de 14/12/2026 têm mais de uma). */
   versoes: number[];
-  /** A última versão difere das parcelas atuais? */
-  desatualizada: boolean;
-  /** Situação atual das parcelas da venda (inclusive canceladas), por número. */
+  /** Situação atual das parcelas que a fatura cobre (e das canceladas da venda que ela mostra), por número. */
   parcelas: ParcelaDaFatura[];
   recebido: bigint;
   vendaId: string;
@@ -295,9 +284,8 @@ export type FaturaDetalhe = {
   canceladaEm: Date | null;
   canceladaPor: string | null;
   motivoCancelamento: string | null;
-  /** Nome e documento de hoje na venda (o que o "Corrigir" mostra; pode diferir do retrato até a reemissão); nulos na cancelada. */
-  vendaNome: string | null;
-  vendaDocumento: string | null;
+  /** Faturas que cancelaram e substituíram esta (correção de dados), quando houver: o número da nova. */
+  substituidaPor: { id: string; numero: number } | null;
 };
 
 /** Fatura com o retrato da versão pedida (padrão: a última); `null` se a fatura ou a versão não existe. */
@@ -314,6 +302,7 @@ export async function obterFatura(id: string, versao?: number): Promise<FaturaDe
       canceladaEm: faturas.canceladaEm,
       canceladaPor: cancelador.nome,
       motivoCancelamento: faturas.motivoCancelamento,
+      parcelasIds: faturas.parcelasIds,
     })
     .from(faturas)
     .innerJoin(vendas, eq(vendas.id, faturas.vendaId))
@@ -328,10 +317,9 @@ export async function obterFatura(id: string, versao?: number): Promise<FaturaDe
     .innerJoin(usuarios, eq(usuarios.id, faturasVersoes.emitidaPor))
     .where(eq(faturasVersoes.faturaId, id))
     .orderBy(asc(faturasVersoes.versao));
-  const ultima = versoes.at(-1)!;
-  const escolhida = versao === undefined ? ultima : versoes.find((v) => v.versao === versao);
+  const escolhida = versao === undefined ? versoes.at(-1)! : versoes.find((v) => v.versao === versao);
   if (!escolhida) return null;
-  const parcelas = await db
+  const daVenda = await db
     .select({
       id: parcelasReceber.id,
       numero: parcelasReceber.numero,
@@ -345,8 +333,20 @@ export async function obterFatura(id: string, versao?: number): Promise<FaturaDe
     .from(parcelasReceber)
     .where(eq(parcelasReceber.vendaId, f.vendaId))
     .orderBy(asc(parcelasReceber.numero));
-  // Cancelada não é comparada com a venda de hoje (nunca fica desatualizada) nem é corrigida por aqui.
-  const atual = f.canceladaEm ? null : (await situacaoAtualDasVendas(db, [f.vendaId])).get(f.vendaId)!;
+  // As da fatura (`parcelas_ids`) e as canceladas que o retrato mostra; a cancelada de antes de 14/12/2026 ficou sem a
+  // lista: todas as da venda, como antes.
+  const cobertas = new Set(f.parcelasIds);
+  const canceladasNoRetrato = new Set((escolhida.dados.parcelasCanceladas ?? []).map((p) => p.numero));
+  const parcelas =
+    cobertas.size === 0 ? daVenda : daVenda.filter((p) => cobertas.has(p.id) || (p.status === "cancelada" && canceladasNoRetrato.has(p.numero)));
+  const [substituta] = f.canceladaEm
+    ? await db
+        .select({ id: faturas.id, numero: faturas.numero })
+        .from(faturas)
+        .innerJoin(faturasVersoes, and(eq(faturasVersoes.faturaId, faturas.id), eq(faturasVersoes.versao, 1)))
+        .where(and(eq(faturas.vendaId, f.vendaId), sql`(${faturasVersoes.dados} ->> 'substitui')::int = ${f.numero}`))
+        .limit(1)
+    : [];
   return {
     id: f.id,
     numero: f.numero,
@@ -358,15 +358,13 @@ export async function obterFatura(id: string, versao?: number): Promise<FaturaDe
     dados: escolhida.dados,
     totais: totaisDaFatura(escolhida.dados),
     versoes: versoes.map((v) => v.versao),
-    desatualizada: atual !== null && retratoMudou(ultima.dados, atual),
     parcelas,
     recebido: parcelas.filter((p) => p.status === "recebida").reduce((s, p) => s + (p.valorRecebido ?? p.valor), 0n),
     vendaId: f.vendaId,
     canceladaEm: f.canceladaEm,
     canceladaPor: f.canceladaPor,
     motivoCancelamento: f.motivoCancelamento,
-    vendaNome: atual?.nome ?? null,
-    vendaDocumento: atual?.documento ?? null,
+    substituidaPor: substituta ?? null,
   };
 }
 

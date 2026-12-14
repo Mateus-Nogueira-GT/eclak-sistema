@@ -7,7 +7,10 @@ import type { VendaParaFaturar } from "@/server/queries/faturas";
 import { dataBr, dataCurta } from "../../viagens/formatos";
 import { BotaoEmitir } from "./acoes";
 
-/** Cartão "Para faturar": as prontas (com o botão) e as aguardando, cada uma com o motivo e o caminho para resolver. */
+/**
+ * Cartão "Para faturar": as prontas (com o botão) e as aguardando, cada uma com o motivo e o caminho para resolver.
+ * Uma linha por venda; "Complementar" quando a venda já tem fatura e a linha é só do que foi incluído depois.
+ */
 export function FilaParaFaturar({ vendas }: { vendas: VendaParaFaturar[] }) {
   const prontas = vendas.filter((v) => v.bloqueios.length === 0).length;
   const aguardando = vendas.length - prontas;
@@ -29,6 +32,11 @@ export function FilaParaFaturar({ vendas }: { vendas: VendaParaFaturar[] }) {
             rows={vendas.map((v) => [
               <span key="v">
                 <b className="font-semibold">{v.destino}</b> · <Link href={`/viagens/${v.viagemId}`} className="num text-verde hover:underline">{v.codigoViagem}</Link>
+                {v.complementarDe !== null && (
+                  <span className="mt-1 flex flex-wrap items-center gap-x-2 text-[12px] text-cinza">
+                    <Badge tom="agua">Complementar</Badge> da fatura <span className="num">{v.complementarDe}</span>: só os itens incluídos depois
+                  </span>
+                )}
                 {v.ultimaCancelada && (
                   <span className="mt-0.5 block text-[12px] text-cinza">
                     Fatura {v.ultimaCancelada.numero} cancelada em {dataCurta(v.ultimaCancelada.canceladaEm)}
@@ -57,7 +65,7 @@ export function FilaParaFaturar({ vendas }: { vendas: VendaParaFaturar[] }) {
                 </span>
               ) : (
                 <span key="e" className="flex justify-end">
-                  <BotaoEmitir vendaId={v.vendaId} cliente={v.faturaNome ?? v.cliente} total={v.total} />
+                  <BotaoEmitir vendaId={v.vendaId} cliente={v.faturaNome ?? v.cliente} total={v.total} complementarDe={v.complementarDe} />
                 </span>
               ),
             ])}

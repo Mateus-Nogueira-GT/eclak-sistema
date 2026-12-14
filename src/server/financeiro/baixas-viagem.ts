@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, isNull, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { converter } from "@/domain/cambio";
 import {
   MSG_CAMBIO_EFETIVO,
@@ -46,6 +46,7 @@ import {
   parcelasReceber,
   vendas,
   viagens,
+  faturas,
 } from "@/server/db/schema";
 import { travarViagem } from "@/server/trava-viagem";
 
@@ -283,6 +284,18 @@ export function baixarParcelaNa(tx: Transacao, usuarioId: string, parcelaId: str
         })
         .returning();
       await registrarAuditoria(t, { usuarioId, tabela: "parcelas_receber", registroId: nova.id, acao: "criar", depois: Object.fromEntries(Object.entries(nova).filter(([k]) => k !== "id")) });
+      // Decisão 14/12/2026: o saldo é parte da parcela já faturada, não uma cobrança nova. Entra no que a fatura ativa
+      // da parcela de origem cobre (o retrato não muda), para não aparecer como pendente de uma complementar.
+      const cobrem = await t
+        .select({ id: faturas.id, parcelasIds: faturas.parcelasIds })
+        .from(faturas)
+        .where(and(isNull(faturas.canceladaEm), sql`${p.id}::uuid = any(${faturas.parcelasIds})`))
+        .for("update");
+      for (const f of cobrem) {
+        const depois = { parcelasIds: [...f.parcelasIds, nova.id] };
+        await t.update(faturas).set(depois).where(eq(faturas.id, f.id));
+        await auditarAlteracao(t, usuarioId, "faturas", f, depois);
+      }
       return {
         status: "recebida",
         valor: dados.valorRecebido,

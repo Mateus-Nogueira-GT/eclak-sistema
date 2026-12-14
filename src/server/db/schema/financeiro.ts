@@ -19,6 +19,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { CATEGORIAS_SISTEMA, type CategoriaSistema, type Origem } from "@/domain/financeiro";
+import type { ItemFatura } from "@/domain/faturas";
 import { cartoesCorporativos, faturasCartao } from "./cartoes";
 import { clientes } from "./clientes";
 import { centroCustoEnum, formaFinanceiroEnum, ladoFinanceiroEnum, statusLancamentoEnum } from "./financeiro-enums";
@@ -27,6 +28,7 @@ import { fornecedores } from "./fornecedores";
 import { reembolsos } from "./reembolsos";
 import { usuarios } from "./usuarios";
 import { vendas } from "./vendas";
+import { versoesPrecificacao } from "./viagens";
 
 export { centroCustoEnum, formaFinanceiroEnum, ladoFinanceiroEnum, statusLancamentoEnum };
 
@@ -172,10 +174,21 @@ export const faturas = pgTable(
     canceladaEm: timestamp("cancelada_em", { withTimezone: true }),
     canceladaPor: uuid("cancelada_por").references(() => usuarios.id, { onDelete: "restrict" }),
     motivoCancelamento: text("motivo_cancelamento"),
+    /**
+     * Decisão 14/12/2026 (fatura imutável): o que a fatura cobre, congelado na emissão. Itens da versão vigente (nunca
+     * o Aéreo) e parcelas não canceladas da venda; a complementar leva só o que nenhuma fatura ativa cobre. A correção
+     * de dados copia os dois para a fatura nova. As faturas ativas de antes foram preenchidas pela migração 0076.
+     */
+    itensIds: uuid("itens_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    parcelasIds: uuid("parcelas_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    /** Versão vigente da venda na emissão (nula nas canceladas antes de 14/12/2026). */
+    versaoId: uuid("versao_id").references(() => versoesPrecificacao.id, { onDelete: "restrict" }),
   },
   (t) => [
-    // Uma fatura ATIVA por venda: a cancelada fica no histórico e a venda pode ter outra.
-    uniqueIndex("faturas_venda_ativa_unico").on(t.vendaId).where(sql`${t.canceladaEm} IS NULL`),
+    // Várias ativas por venda desde 14/12/2026 (a primeira e as complementares); a concorrência é da `travarViagem`.
+    index("faturas_venda_idx").on(t.vendaId),
+    // A lista única acha a fatura de cada parcela (`parcela = ANY (parcelas_ids)`), só nas ativas.
+    index("faturas_parcelas_ids_idx").using("gin", t.parcelasIds).where(sql`${t.canceladaEm} IS NULL`),
     unique("faturas_numero_unico").on(t.numero),
     check(
       "faturas_cancelamento",
@@ -200,6 +213,16 @@ export type DadosFatura = {
   /** Parcelas canceladas (fora de `parcelas`): soma em centavos e os números (n/N). Ausente nas versões antigas = nenhuma. */
   canceladas?: string;
   parcelasCanceladas?: { numero: number; total: number }[];
+  /**
+   * Decisão 14/12/2026 (ausentes nas faturas de antes): os itens vendidos, com repasse e comissão, e os totais (R2):
+   * `total` = itens + taxa de serviço = repasse + comissão + taxas.
+   */
+  itens?: ItemFatura[];
+  composicao?: { itens: string; taxaServico: string; repasse: string; comissao: string; taxas: string };
+  /** Complementar: o número da primeira fatura ativa da venda na emissão. */
+  complementarDe?: number;
+  /** Correção de dados (R4): o número da fatura cancelada que esta substitui. */
+  substitui?: number;
 };
 
 export const faturasVersoes = pgTable(
@@ -221,8 +244,8 @@ export const faturasVersoes = pgTable(
 
 /**
  * Lista única (spec §6.1): lançamentos manuais, parcelas, pagamentos a fornecedor, comissões e faturas do cartão
- * corporativo, normalizados. Criada na migração custom 0021_view_lancamentos.sql; a versão vigente é a
- * 0068_view_fatura_ativa.sql. `forma` vem em slug (o rótulo é mapeado em TS).
+ * corporativo, normalizados. Criada na migração custom 0021_view_lancamentos.sql; a versão vigente é a da
+ * 0076_fatura_imutavel.sql. `forma` vem em slug (o rótulo é mapeado em TS).
  */
 export const lancamentosFinanceiros = pgView("lancamentos_financeiros", {
   origem: text("origem").$type<Origem>().notNull(),

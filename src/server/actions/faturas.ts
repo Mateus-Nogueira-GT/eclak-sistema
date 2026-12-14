@@ -10,12 +10,14 @@ import { registrarAuditoria } from "@/server/auditoria";
 import { db, type Transacao } from "@/server/db/client";
 import { faturas, faturasContador } from "@/server/db/schema";
 import { ehFalha, falha, type Falha } from "@/server/financeiro/baixas-viagem";
-import { FATURA_NAO_ENCONTRADA, VENDA_NAO_ENCONTRADA, cancelarFaturaNa, corrigirDadosDaFaturaNa, emitirFaturaNa, reemitirFaturaNa } from "@/server/financeiro/faturas";
+import { FATURA_NAO_ENCONTRADA, VENDA_NAO_ENCONTRADA, cancelarFaturaNa, corrigirDadosDaFaturaNa, corrigirDadosDaVendaNa, emitirFaturaNa } from "@/server/financeiro/faturas";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
 //
-// Faturas (spec §6.4): emissão numerada pelo financeiro, reemissão com o mesmo número e o próximo número em
-// Admin › Parâmetros (só o Diretor, só enquanto não há fatura). O núcleo está em `server/financeiro/faturas.ts`.
+// Faturas (spec §6.4): emissão numerada pelo financeiro (a primeira da venda e as complementares, decisão
+// 14/12/2026), cancelamento, correção de dados (cancela e emite outra) e o próximo número em Admin › Parâmetros (só o
+// Diretor, só enquanto não há fatura). Nenhuma fatura muda depois de emitida. O núcleo está em
+// `server/financeiro/faturas.ts`.
 
 /** Erro de banco inesperado: loga só o código (sem parâmetros) e relança genérico. */
 function erroDeBanco(mensagem: string, e: unknown): Error {
@@ -38,7 +40,7 @@ function revalidar(viagemId?: string) {
   if (viagemId) revalidatePath(`/viagens/${viagemId}`);
 }
 
-/** Emite a fatura da venda com o próximo número (1405, 1406…), sem buracos. */
+/** Emite a próxima fatura da venda (a primeira ou a complementar) com o próximo número (1405, 1406…), sem buracos. */
 export async function emitirFatura(vendaId: string): Promise<{ ok: true; numero: number } | Falha> {
   return comPerfil([...PERFIS_FINANCEIRO], async (u) => {
     if (!ehUuid(vendaId)) return VENDA_NAO_ENCONTRADA;
@@ -49,18 +51,7 @@ export async function emitirFatura(vendaId: string): Promise<{ ok: true; numero:
   });
 }
 
-/** Reemite a fatura desatualizada: nova versão do retrato, mesmo número. */
-export async function reemitirFatura(faturaId: string): Promise<{ ok: true; numero: number; versao: number } | Falha> {
-  return comPerfil([...PERFIS_FINANCEIRO], async (u) => {
-    if (!ehUuid(faturaId)) return FATURA_NAO_ENCONTRADA;
-    const r = await transacao("Erro ao reemitir a fatura", (tx) => reemitirFaturaNa(tx, u.id, faturaId));
-    if (ehFalha(r)) return r;
-    revalidar(r.viagemId);
-    return { ok: true, numero: r.numero, versao: r.versao };
-  });
-}
-
-/** Cancela a fatura com motivo (5 a 500 caracteres): a venda volta à fila e o número cancelado nunca volta. */
+/** Cancela a fatura com motivo (5 a 500 caracteres): o que ela cobria volta à fila e o número cancelado nunca volta. */
 export async function cancelarFatura(faturaId: string, motivo: string): Promise<{ ok: true; numero: number } | Falha> {
   return comPerfil([...PERFIS_FINANCEIRO], async (u) => {
     const m = motivoCancelamentoFaturaSchema.safeParse(motivo);
@@ -73,16 +64,35 @@ export async function cancelarFatura(faturaId: string, motivo: string): Promise<
   });
 }
 
-/** Corrige nome ou documento da fatura na venda conferida; a fatura fica desatualizada até a reemissão. */
-export async function corrigirDadosDaFatura(vendaId: string, dados: DadosDaFaturaEntrada): Promise<{ ok: true; faturaId: string | null } | Falha> {
+/**
+ * Corrige nome ou documento de uma fatura (R4, decisão 14/12/2026): cancela a fatura e emite outra, com número novo,
+ * os mesmos itens e valores e os dados novos. Devolve a fatura nova.
+ */
+export async function corrigirDadosDaFatura(
+  faturaId: string,
+  dados: DadosDaFaturaEntrada,
+): Promise<{ ok: true; faturaId: string; numero: number; cancelada: number } | Falha> {
+  return comPerfil([...PERFIS_FINANCEIRO], async (u) => {
+    if (!ehUuid(faturaId)) return FATURA_NAO_ENCONTRADA;
+    const p = dadosDaFaturaSchema.safeParse(dados);
+    if (!p.success) return { ok: false, erro: p.error.issues[0].message, campos: errosDeCampo(p.error) };
+    const r = await transacao("Erro ao corrigir os dados da fatura", (tx) => corrigirDadosDaFaturaNa(tx, u.id, faturaId, p.data));
+    if (ehFalha(r)) return r;
+    revalidar(r.viagemId);
+    return { ok: true, faturaId: r.faturaId, numero: r.numero, cancelada: r.cancelada };
+  });
+}
+
+/** Corrige nome ou documento da fatura na venda conferida ainda sem fatura ativa (com fatura, a correção é pela fatura). */
+export async function corrigirDadosDaVenda(vendaId: string, dados: DadosDaFaturaEntrada): Promise<{ ok: true } | Falha> {
   return comPerfil([...PERFIS_FINANCEIRO], async (u) => {
     if (!ehUuid(vendaId)) return VENDA_NAO_ENCONTRADA;
     const p = dadosDaFaturaSchema.safeParse(dados);
     if (!p.success) return { ok: false, erro: p.error.issues[0].message, campos: errosDeCampo(p.error) };
-    const r = await transacao("Erro ao corrigir os dados da fatura", (tx) => corrigirDadosDaFaturaNa(tx, u.id, vendaId, p.data));
+    const r = await transacao("Erro ao corrigir os dados da fatura", (tx) => corrigirDadosDaVendaNa(tx, u.id, vendaId, p.data));
     if (ehFalha(r)) return r;
     revalidar(r.viagemId);
-    return { ok: true, faturaId: r.faturaId };
+    return { ok: true };
   });
 }
 

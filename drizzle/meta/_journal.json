@@ -533,6 +533,13 @@
       "when": 1797241073131,
       "tag": "0075_acesso_exclusivo_roteiros",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1797257187630,
+      "tag": "0076_fatura_imutavel",
+      "breakpoints": true
     }
   ]
 }

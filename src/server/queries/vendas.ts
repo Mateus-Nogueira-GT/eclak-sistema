@@ -44,7 +44,6 @@ import {
   clientes,
   comissoes,
   contasPagar,
-  faturas,
   faturasCartao,
   fornecedores,
   itensViagem,
@@ -60,6 +59,7 @@ import {
   versoesPrecificacao,
   viagens,
 } from "@/server/db/schema";
+import { aFaturarDasVendas } from "@/server/financeiro/faturas";
 import { regrasDaVersao } from "@/server/queries/regras";
 
 /** Estado da proposta na tela de Propostas (o aceite do cliente). */
@@ -381,8 +381,10 @@ export type ViagemVendida = {
     conferidaEm: Date | null;
     conferidaPor: string | null;
     faturaEmitida: boolean;
-    /** Só a fatura ativa (não cancelada) da venda. */
-    fatura: { id: string; numero: number } | null;
+    /** As faturas ativas (não canceladas) da venda, da menor para a maior: a primeira e as complementares. */
+    faturas: { id: string; numero: number }[];
+    /** A venda tem item ou parcela fora de toda fatura ativa (a primeira fatura ou a complementar a emitir). */
+    aFaturar: boolean;
     titularNome: string | null;
     titularDocumento: string | null;
     cartaoDireto: { fornecedorId: string | null; opcoes: { id: string; nome: string }[] } | null;
@@ -827,8 +829,6 @@ export async function obterViagemVendida(viagemId: string): Promise<ViagemVendid
       consultor: usuarios.nome,
       titularNome: pessoas.nome, titularDocumento: pessoas.cpf,
       conferidaPor: conferente.nome,
-      faturaId: faturas.id,
-      faturaNumero: faturas.numero,
     })
     .from(viagens)
     .innerJoin(vendas, eq(vendas.viagemId, viagens.id))
@@ -836,7 +836,6 @@ export async function obterViagemVendida(viagemId: string): Promise<ViagemVendid
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
     .innerJoin(usuarios, eq(usuarios.id, viagens.consultorId))
     .leftJoin(conferente, eq(conferente.id, vendas.conferidaPor))
-    .leftJoin(faturas, and(eq(faturas.vendaId, vendas.id), isNull(faturas.canceladaEm)))
     .leftJoin(pessoas, and(eq(pessoas.clienteId, clientes.id), eq(pessoas.titular, true), isNull(pessoas.removidoEm)))
     .where(and(eq(viagens.id, viagemId), isNull(viagens.excluidoEm), eq(viagens.status, "vendida")))
     // Nada garante um só titular ativo por cliente: com mais de um, o primeiro da ordem do cadastro preenche a conferência.
@@ -847,11 +846,13 @@ export async function obterViagemVendida(viagemId: string): Promise<ViagemVendid
   const estrategico = veCamadaEstrategica(usuario.perfil);
   const snapshot = versao.snapshot as Snapshot;
 
-  const [ps, cs, coms] = await Promise.all([
+  const [ps, cs, coms, aFaturar] = await Promise.all([
     db.select().from(parcelasReceber).where(eq(parcelasReceber.viagemId, v.id)).orderBy(asc(parcelasReceber.numero)),
     contasDe([v.id]),
     comissoesDe([v.id]),
+    aFaturarDasVendas(db, [venda.id]),
   ]);
+  const af = aFaturar.get(venda.id)!;
   const pags = await pagamentosDe(cs.map((x) => x.c.id));
 
   const parcelas = ps.map((p): ParcelaVendida => {
@@ -947,8 +948,9 @@ export async function obterViagemVendida(viagemId: string): Promise<ViagemVendid
       faturaDocumento: venda.faturaDocumento ? formatarDocumento(venda.faturaDocumento) : null,
       conferidaEm: venda.conferidaEm,
       conferidaPor: l.conferidaPor,
-      faturaEmitida: l.faturaId !== null,
-      fatura: l.faturaId !== null ? { id: l.faturaId, numero: l.faturaNumero! } : null,
+      faturaEmitida: af.ativas.length > 0,
+      faturas: af.ativas.map((f) => ({ id: f.id, numero: f.numero })),
+      aFaturar: af.itens.length > 0 || af.parcelas.length > 0,
       titularNome: l.titularDocumento ? l.titularNome : null,
       titularDocumento: l.titularDocumento ? formatarDocumento(l.titularDocumento) : null,
       // Mesma regra da action de conferência: parcela do cartão não cancelada.

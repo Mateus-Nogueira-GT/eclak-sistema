@@ -10,7 +10,6 @@ import { urlDoArquivo } from "./url";
 
 const ROTULO_SITUACAO: Record<SituacaoFiltroFatura, string> = {
   emitidas: "Emitidas",
-  desatualizadas: "Desatualizadas",
   canceladas: "Canceladas",
   todas: "Todas",
 };

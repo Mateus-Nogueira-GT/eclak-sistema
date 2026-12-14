@@ -4,15 +4,16 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { formatarReais } from "@/domain/dinheiro";
-import { MSG_FATURA_DESATUALIZADA, nomeArquivoFatura, ROTULO_SITUACAO_PARCELA, situacaoDaParcela } from "@/domain/faturas";
+import { nomeArquivoFatura, ROTULO_SITUACAO_PARCELA, situacaoDaParcela } from "@/domain/faturas";
 import { formatarDocumento } from "@/domain/venda";
 import { obterFatura, type ParcelaDaFatura } from "@/server/queries/faturas";
 import { BotaoImprimir } from "../../../../viagens/[id]/proposta/imprimir";
 import { dataBr, dataCurta } from "../../../../viagens/formatos";
 
-// Página de impressão da fatura (mesmo padrão da proposta): mostra o retrato fixo da versão escolhida (padrão: a
-// última) e, ao lado de cada parcela do retrato, a situação atual dela (na data da impressão, não na da emissão).
-// Layout provisório do protótipo até chegar o modelo FATURA_1405.
+// Página de impressão da fatura (mesmo padrão da proposta): mostra o retrato fixo da fatura (as faturas reemitidas
+// antes de 14/12/2026 têm versões; padrão: a última) e, ao lado de cada parcela do retrato, a situação atual dela (na
+// data da impressão, não na da emissão). Decisão 14/12/2026 (R7): os itens vendidos com repasse e comissão e a
+// composição do total. Layout provisório do protótipo até chegar o modelo FATURA_1405.
 
 const carregar = cache((id: string, versao?: number) => obterFatura(id, versao));
 
@@ -57,12 +58,6 @@ export default async function Pagina({ params, searchParams }: { params: Promise
           <b className="font-semibold">CANCELADA em <span className="num">{dataCurta(f.canceladaEm)}</span></b> · Motivo: {f.motivoCancelamento}
         </p>
       )}
-      {ultima && f.desatualizada && !f.canceladaEm && (
-        // Visível também na impressão: uma fatura desatualizada nunca sai sem aviso.
-        <p role="status" className="mb-6 rounded-[5px] border border-ouro bg-ouro/15 px-4 py-3 text-[14px] text-texto print:bg-transparent">
-          <b className="font-semibold">{MSG_FATURA_DESATUALIZADA}</b> Reemita na tela Faturas antes de enviar ao cliente.
-        </p>
-      )}
       {!ultima && (
         <p role="status" className="mb-6 rounded-[5px] border border-linha bg-fundo px-4 py-3 text-[14px] text-texto print:hidden">
           Esta é a versão {f.versao}. A versão atual é a {f.versoes.at(-1)}.
@@ -76,8 +71,18 @@ export default async function Pagina({ params, searchParams }: { params: Promise
           <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-cinza">Fatura</p>
           <p className="num text-[24px] font-bold leading-tight text-verde">{f.numero}</p>
           <p className="text-[12.5px] text-cinza">
-            Versão {f.versao} · emitida em <span className="num">{dataCurta(f.emitidaEm)}</span>
+            {f.versoes.length > 1 ? `Versão ${f.versao} · ` : ""}emitida em <span className="num">{dataCurta(f.emitidaEm)}</span>
           </p>
+          {d.complementarDe !== undefined && (
+            <p className="text-[12.5px] font-semibold text-texto">
+              Fatura complementar da fatura <span className="num">{d.complementarDe}</span>
+            </p>
+          )}
+          {d.substitui !== undefined && (
+            <p className="text-[12.5px] text-cinza">
+              Substitui a fatura <span className="num">{d.substitui}</span>
+            </p>
+          )}
         </div>
       </header>
 
@@ -100,14 +105,58 @@ export default async function Pagina({ params, searchParams }: { params: Promise
         </div>
       </section>
 
+      {d.itens && (
+        <section className="mt-8">
+          <h2 className="mb-2 text-[11px] font-bold uppercase tracking-[0.06em] text-cinza">Itens</h2>
+          <table className="w-full border-collapse text-[13.5px]">
+            <thead>
+              <tr className="border-b border-linha text-left text-[11px] font-bold uppercase tracking-[0.06em] text-cinza">
+                <th className="py-2 pr-3">Serviço</th>
+                <th className="py-2 pr-3 text-right">Vendido</th>
+                <th className="py-2 pr-3 text-right">Repasse</th>
+                <th className="py-2 text-right">Comissão</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.itens.map((i) => (
+                <tr key={i.id} className="break-inside-avoid border-b border-linha align-top">
+                  <td className="py-2 pr-3">
+                    <span className="font-medium">{i.servico}</span>
+                    <span className="block text-[12px] text-cinza">
+                      {i.tipo === "Taxa" ? "Taxa de roteiro" : i.tipo}
+                      {i.cidade ? ` · ${i.cidade}` : ""}
+                    </span>
+                  </td>
+                  <td className="num py-2 pr-3 text-right">{formatarReais(BigInt(i.vendido))}</td>
+                  <td className="num py-2 pr-3 text-right">{i.tipo === "Taxa" ? "—" : formatarReais(BigInt(i.repasse))}</td>
+                  <td className="num py-2 text-right">{i.tipo === "Taxa" ? "—" : formatarReais(BigInt(i.comissao))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
       <section className="mt-8 break-inside-avoid rounded-[6px] border border-linha p-5">
         <dl className="space-y-2 text-[14.5px]">
           <div className="flex justify-between gap-4">
             <dt>Forma de pagamento</dt>
             <dd className="font-semibold">{d.forma}</dd>
           </div>
+          {d.composicao && (
+            <>
+              <div className="flex justify-between gap-4">
+                <dt>Itens</dt>
+                <dd className="num font-semibold">{formatarReais(BigInt(d.composicao.itens))}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt>Taxa de serviço</dt>
+                <dd className="num font-semibold">{formatarReais(BigInt(d.composicao.taxaServico))}</dd>
+              </div>
+            </>
+          )}
           <div className="flex justify-between gap-4">
-            <dt>Valor da venda</dt>
+            <dt>{d.composicao ? "Total" : "Valor da venda"}</dt>
             <dd className="num font-semibold">{formatarReais(t.venda)}</dd>
           </div>
           {t.canceladas > 0n && (
@@ -123,6 +172,24 @@ export default async function Pagina({ params, searchParams }: { params: Promise
             <dd className="num border-b-2 border-terracota font-bold text-verde">{formatarReais(t.aPagar)}</dd>
           </div>
         </dl>
+        {d.composicao && (
+          // Base da nota fiscal: a agência não emite NF do repasse (decisão 14/12/2026).
+          <dl className="mt-4 space-y-1 border-t border-linha pt-3 text-[13px] text-cinza">
+            <p className="text-[11px] font-bold uppercase tracking-[0.06em]">Composição do total</p>
+            <div className="flex justify-between gap-4">
+              <dt>Repasse a fornecedores</dt>
+              <dd className="num">{formatarReais(BigInt(d.composicao.repasse))}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt>Comissão</dt>
+              <dd className="num">{formatarReais(BigInt(d.composicao.comissao))}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt>Taxas</dt>
+              <dd className="num">{formatarReais(BigInt(d.composicao.taxas))}</dd>
+            </div>
+          </dl>
+        )}
       </section>
 
       <section className="mt-8">

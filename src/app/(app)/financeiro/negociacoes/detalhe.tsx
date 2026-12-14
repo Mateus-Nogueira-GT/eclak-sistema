@@ -13,7 +13,6 @@ import { useAcao } from "../../viagens/[id]/acao";
 import { ResumoDaAplicacao } from "../../viagens/[id]/negociacao";
 import { VencimentosDasParcelas } from "../../viagens/[id]/vencimentos";
 import { TabelaComparacao } from "../../viagens/[id]/versoes/comparacao";
-import { urlDoArquivo } from "../faturas/url";
 
 // Detalhe da conferência da negociação (spec §6.9, §7.4): a comparação estratégica com a aprovada anterior, o que a
 // aplicação fez, as pendências (sem bloquear) e "Marcar como conferida", com nota e os vencimentos das parcelas em
@@ -40,8 +39,8 @@ function Pendencia({ p, viagemId }: { p: PendenciaConferencia; viagemId: string 
       return <ComLink texto={p.texto} rotulo="Abrir a ficha do cliente" href={p.href} />;
     case "dailies_nomes_antigos":
       return <ComLink texto={p.texto} rotulo="Abrir os dailies" href={`/viagens/${viagemId}/dailies`} />;
-    case "fatura_desatualizada":
-      return <ComLink texto={p.texto} rotulo="Reemitir" href={urlDoArquivo({ situacao: "desatualizadas", pagina: 1 })} />;
+    case "fatura_complementar":
+      return <ComLink texto={p.texto} rotulo="Emitir a fatura complementar" href="/financeiro/faturas?aba=fila" />;
     default:
       return <>{p.texto}</>;
   }
