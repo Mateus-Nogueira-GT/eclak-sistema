@@ -228,7 +228,9 @@ function CardCategoria({
                   </td>
                   <td className={cx("num px-3 py-3 whitespace-nowrap", feita && "line-through")}>{rotuloDia(t.dia)}</td>
                   <td className={cx("px-3 py-3 font-medium", feita ? "line-through" : "text-texto")}>{t.item}</td>
-                  <td className={cx("px-3 py-3 whitespace-pre-line", feita && "line-through")}>{t.fazer}</td>
+                  <td className={cx("px-3 py-3 whitespace-pre-line", feita && "line-through")}>
+                    {t.fazer || (t.orientacao ? <span className="text-cinza">{t.orientacao}</span> : null)}
+                  </td>
                   <td className="px-3 py-3">
                     <span className={cx("num block", feita && "line-through")}>{t.rotuloPrazo}</span>
                     {t.situacao === "vencida" && <Badge tom="ouro" className="mt-1">Vencida</Badge>}

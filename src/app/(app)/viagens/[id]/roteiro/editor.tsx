@@ -148,8 +148,9 @@ export function CriarRoteiro({
           O roteiro nasce com um dia por data da viagem e com os hotéis e voos dos itens.
         </p>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <Campo label="Idioma">
+          <Campo label="Idioma das saudações">
             <SeletorIdioma value={idioma} onChange={setIdioma} />
+            <span className="mt-1 block text-[12px] text-cinza">Só o cumprimento (&quot;Bonjour&quot;, &quot;Buongiorno&quot;); o roteiro e os dailies saem em português.</span>
           </Campo>
           <Campo label="Fuso do destino">
             <SeletorFuso value={fuso} onChange={setFuso} />
@@ -356,7 +357,12 @@ export function EditorRoteiro({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {roteiro.status === "rascunho" && (
-            <Botao variante="secundario" disabled={pendente} onClick={() => status(() => marcarEnviadoAoCliente(roteiro.id))}>
+            <Botao
+              variante="secundario"
+              disabled={pendente}
+              title="Só registra no sistema. O envio é feito por você: baixe o PDF e mande pelo WhatsApp ou e-mail."
+              onClick={() => status(() => marcarEnviadoAoCliente(roteiro.id))}
+            >
               Marcar como enviado ao cliente
             </Botao>
           )}
@@ -380,7 +386,7 @@ export function EditorRoteiro({
             href={`/viagens/${viagemId}/roteiro/imprimir`}
             className="inline-flex items-center gap-2 rounded-[5px] border border-[#C9CDD1] bg-white px-3.5 py-2 text-[14px] font-semibold text-texto hover:border-verde hover:text-verde"
           >
-            <Printer size={15} /> Imprimir
+            <Printer size={15} /> Baixar PDF / imprimir
           </Link>
           <Botao onClick={salvar} disabled={pendente || !alterado}>
             Salvar
@@ -402,6 +408,11 @@ export function EditorRoteiro({
         }}
       </FaixaAniversarios>
 
+      <p className="mb-3 text-[13px] text-cinza">
+        Para o cliente receber: baixe o PDF e mande pelo WhatsApp ou e-mail; depois use &quot;Marcar como enviado ao cliente&quot; (só registra,
+        não envia nada). Ao montar um dia com passeio ou atração, lembre de comprar o ingresso: as tarefas de ingressos nascem quando o
+        roteiro é marcado como aprovado pelo cliente.
+      </p>
       {alterado && <p className="mb-3 text-[13px] font-semibold text-texto">Alterações não salvas.</p>}
 
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,560px)]">

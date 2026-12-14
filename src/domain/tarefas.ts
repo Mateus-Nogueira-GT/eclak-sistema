@@ -83,6 +83,21 @@ const DA_VENDA: { chave: string; categoria: CategoriaTarefa; item: string; dias:
   { chave: "venda.drive", categoria: "envio", item: "Abrir pasta no Google Drive", dias: 1 },
 ];
 
+/**
+ * Orientação das tarefas automáticas (revisão 14/12/2026): o que fazer e como saber que terminou. Mostrada quando o
+ * "O que fazer" da tarefa está vazio; vale também para as tarefas já criadas (é lida pela chave, não gravada).
+ */
+export const ORIENTACAO_TAREFA: Record<string, string> = {
+  "venda.whatsapp": "Criar o grupo da viagem no WhatsApp com o cliente e a equipe e mandar a mensagem de boas-vindas. Conclua quando o grupo estiver criado.",
+  "venda.fatura": "Confirmar com o cliente em nome de quem sai a fatura (nome e CPF/CNPJ) e passar ao financeiro. Conclua quando o financeiro tiver os dados.",
+  "venda.comparativo": "Comparar os valores dos fornecedores dos itens vendidos (há fornecedor mais barato para o mesmo serviço?). Conclua com o resultado na observação.",
+  "venda.reservas": "Reservar os hotéis e os transfers vendidos nos fornecedores escolhidos e guardar as confirmações na pasta da viagem. Conclua quando todas estiverem confirmadas.",
+  "venda.drive": "Criar a pasta da viagem no Google Drive (ou conferir a criada pelo sistema) e guardar nela contrato, vouchers e documentos. Conclua quando a pasta existir.",
+  "roteiro.passeios": "Reservar os passeios do roteiro aprovado nos fornecedores. Conclua quando todos estiverem confirmados.",
+  "roteiro.ingressos": "Comprar os ingressos dos passeios do roteiro (museus, atrações, ex.: Torre Eiffel) nas datas do roteiro. Conclua com os ingressos na pasta da viagem.",
+  "roteiro.trem": "Comprar as passagens de trem do roteiro nas datas e horários previstos. Conclua com os bilhetes na pasta da viagem.",
+};
+
 /** As 5 tarefas da venda: prazo fixo `venda + N dias`, nunca depois do início da viagem. */
 export function tarefasDaVenda(diaDaVenda: string, inicio: string): TarefaAutomatica[] {
   return DA_VENDA.map((t) => {

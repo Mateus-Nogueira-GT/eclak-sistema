@@ -171,7 +171,7 @@ export function ListaTarefas({
                       </td>
                       <td className={cx("px-3 py-3 font-medium", feita ? "line-through" : "text-texto")}>
                         {t.item}
-                        {t.fazer && <span className="mt-0.5 block text-[13px] font-normal text-cinza">{t.fazer}</span>}
+                        {(t.fazer || t.orientacao) && <span className="mt-0.5 block text-[13px] font-normal text-cinza">{t.fazer || t.orientacao}</span>}
                       </td>
                       <td className="px-3 py-3">
                         <Link href={`/viagens/${t.viagem.id}/tarefas`} className="num font-semibold text-verde hover:underline">

@@ -328,6 +328,7 @@ function PainelDia({
               <label htmlFor={`texto-${dia.data}`} className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.06em] text-cinza">
                 Mensagem ao cliente
               </label>
+              <p className="mb-1.5 text-[12.5px] text-cinza">Os asteriscos (*10h*) deixam o horário em negrito no WhatsApp: copie e cole como está.</p>
               {/* Enviado é só leitura: sem "Reescrever com IA". */}
               <ComReescrita
                 ligada={iaLigada && !enviado}

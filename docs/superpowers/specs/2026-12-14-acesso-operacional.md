@@ -9,7 +9,7 @@ Origem: teste com um analista operacional leigo (relatório 3/4). Concluiu rotei
 | O1 | Tarefas automáticas sem "O que fazer" | Cada tarefa automática da venda nasce com a orientação do que fazer e de como saber que terminou |
 | O2 | Roteiro só tem "Imprimir"; não fica claro se "Marcar como enviado" envia | Botão "Baixar PDF / imprimir" e texto: "Marcar como enviado só registra; o envio é feito por você (WhatsApp/e-mail)" |
 | O3 | "Idioma: Francês" na criação do roteiro, para cliente brasileiro | Rótulo "Idioma das saudações" já na criação, com explicação |
-| O4 | Daily: "Aproveitem" para 1 pessoa; asteriscos aparecendo; último dia faltando | Singular/plural pelo número de passageiros; a prévia mostra negrito (o texto copiado mantém os asteriscos do WhatsApp); a lista de dailies vai até o último dia |
+| O4 | Daily: "Aproveitem" para 1 pessoa; asteriscos aparecendo; último dia faltando | Explicar que os asteriscos são o negrito do WhatsApp. "Aproveitem o dia!" é o Parâmetro "Encerramento do daily" (texto da equipe, não muda no código). O check-in repetido veio de um item digitado no roteiro. O último dia: o daily é um por dia do roteiro; não reproduzido, fica a investigar com um caso real |
 | O5 | Operacional entra em Comercial > Viagens | A página inicial do Operacional é Operação |
 | O6 | "Tarefas nascem da aprovação do roteiro" deixa a compra de ingressos sem lembrete | Texto no roteiro: lembrar de comprar ingressos/passeios ao montar o dia |
 

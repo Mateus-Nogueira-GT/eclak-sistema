@@ -3,7 +3,7 @@ import { rotuloDiaRoteiro } from "@/domain/roteiro";
 import type { ResponsavelTarefa } from "@/server/queries/operacao";
 
 export const SUBTITULO_TAREFAS =
-  "Controle interno, não enviar ao cliente. As tarefas nascem da aprovação da proposta e do roteiro. Prazos sugeridos com folga, ajustáveis pela equipe.";
+  "Controle interno, não enviar ao cliente. As tarefas nascem da venda (5 tarefas) e da aprovação do roteiro pelo cliente (passeios, ingressos e trem). Prazos sugeridos com folga, ajustáveis pela equipe.";
 
 export function nomeDoResponsavel(r: ResponsavelTarefa): string {
   if (!r) return "Sem responsável";
