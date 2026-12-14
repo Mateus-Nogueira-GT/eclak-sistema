@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { and, asc, eq, inArray } from "drizzle-orm";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
-import { MOTIVO_SUBSTITUIDA, MSG_SEM_ANTECIPACAO, MSG_SEM_FORNECEDOR, MSG_VALOR_MENOR_TAXA, type ResultadoVersao, type Snapshot } from "@/domain/aprovacoes";
+import { MOTIVO_SUBSTITUIDA, MSG_MARGEM_NEGATIVA, MSG_SEM_ANTECIPACAO, MSG_SEM_FORNECEDOR, MSG_VALOR_MENOR_TAXA, type ResultadoVersao, type Snapshot } from "@/domain/aprovacoes";
 import { formatarReais } from "@/domain/dinheiro";
 import { custoLiquido, margemDaAprovacao, precoDoPacote, type FormaPagamento } from "@/domain/precificacao";
 import type { Regras } from "@/domain/regras";
@@ -823,6 +823,34 @@ describe("decisão do Diretor", () => {
     const p = await comSessao(u.id, () => obterProposta(viagemId));
     if (!p.ok) throw new Error(p.erro);
     expect(p.proposta.total).toBe(v.preco + 19n * 15000n);
+  });
+});
+
+describe("envio com margem final negativa (revisão 14/12/2026)", () => {
+  beforeEach(limparBanco);
+
+  it("com confirmaMargemNegativa false: volta pedindo confirmação e nada é gravado; com true, vai ao Diretor", async () => {
+    const { u, d, viagemId } = await cenario();
+    await cotado(u.id, viagemId);
+    const vig = await comSessao(u.id, () => regrasVigentes());
+    expect((await comSessao(d.id, () => salvarRegras({ ...vig.valores, custoFixoMensal: "9999999" }))).ok).toBe(true);
+    const r = await comSessao(u.id, () => enviarParaAprovacao(viagemId, { forma: CREDITO6, alteracao: "", confirmaMargemNegativa: false }));
+    expect(r).toEqual({ ok: false, erro: MSG_MARGEM_NEGATIVA, campos: { margemNegativa: MSG_MARGEM_NEGATIVA } });
+    expect(await versoesDa(viagemId)).toHaveLength(0);
+    expect((await viagem(viagemId)).status).toBe("em_edicao");
+    const ok = await comSessao(u.id, () => enviarParaAprovacao(viagemId, { forma: CREDITO6, alteracao: "", confirmaMargemNegativa: true }));
+    expect(ok).toMatchObject({ ok: true, numero: 1 });
+    const [v] = await versoesDa(viagemId);
+    expect(BigInt((v.resultado as { final: string }).final) < 0n).toBe(true);
+    expect((await viagem(viagemId)).status).toBe("aguardando_aprovacao");
+  });
+
+  it("margem positiva: confirmaMargemNegativa false não atrapalha", async () => {
+    const { u, d, viagemId } = await cenario();
+    await cotado(u.id, viagemId);
+    const vig = await comSessao(u.id, () => regrasVigentes());
+    expect((await comSessao(d.id, () => salvarRegras({ ...vig.valores, custoFixoMensal: "0" }))).ok).toBe(true);
+    expect(await comSessao(u.id, () => enviarParaAprovacao(viagemId, { forma: CREDITO6, alteracao: "", confirmaMargemNegativa: false }))).toMatchObject({ ok: true });
   });
 });
 

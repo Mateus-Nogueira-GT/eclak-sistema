@@ -6,6 +6,7 @@ import {
   ajustarSnapshot,
   ajusteSchema,
   envioSchema,
+  MSG_MARGEM_NEGATIVA,
   motivoSchema,
   MOTIVO_SUBSTITUIDA,
   MSG_JA_DECIDIDO,
@@ -58,6 +59,8 @@ export type EnvioEntrada = {
    * forma e a partir do vencimento escolhidos, sem mexer nas parcelas combinadas. A forma da versão fica a da venda.
    */
   aParte?: { forma: FormaPagamento; vencimento: string } | null;
+  /** A tela manda `false` e depois `true` ("Enviar mesmo assim"); com `false` e margem final negativa, volta com `campos.margemNegativa`. */
+  confirmaMargemNegativa?: boolean;
 };
 
 /**
@@ -271,6 +274,10 @@ export async function enviarParaAprovacao(viagemId: string, dados: EnvioEntrada)
         const margemMinimaPct = negociacao ? m.margemMinimaPct : null;
         const automatica =
           vigente !== null && margemMinimaPct !== null && dentroDaMargemMinima(BigInt(resultado.final), preco, margemMinimaPct);
+        // Margem final negativa: só vai ao Diretor com a confirmação de quem envia (revisão 14/12/2026).
+        if (!automatica && BigInt(resultado.final) < 0n && p.data.confirmaMargemNegativa === false) {
+          throw new FalhaDoEnvio({ ok: false, erro: MSG_MARGEM_NEGATIVA, campos: { margemNegativa: MSG_MARGEM_NEGATIVA } });
+        }
 
         const [ver] = await tx
           .insert(versoesPrecificacao)

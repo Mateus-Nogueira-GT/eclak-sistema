@@ -172,7 +172,14 @@ export function Painel({ pedido: p, nomes }: { pedido: Pedido; nomes: Record<str
   const edita = (id: string, k: "valor" | "com", v: string) => setCampos((c) => ({ ...c, [id]: { ...c[id], [k]: v } }));
 
   const resp = `Responsável: ${p.consultor}.`;
+  // Margem final negativa na versão enviada: a aprovação pede uma segunda confirmação (revisão 14/12/2026).
+  const negativa = milesimos(original.finalPct) < 0n;
+  const [confirmandoNegativa, setConfirmandoNegativa] = useState(false);
   function decidirAprovar() {
+    if (negativa && !confirmandoNegativa) {
+      setConfirmandoNegativa(true);
+      return;
+    }
     const proximo = p.depoisDaVenda ? "Aplicada à venda; o financeiro confere em Negociações." : "Próximo passo: gerar o PDF e enviar ao cliente.";
     a.executar(() => aprovar(p.versaoId), () => setFeito(`Versão ${p.numero} aprovada. ${proximo} ${resp}`));
   }
@@ -320,6 +327,11 @@ export function Painel({ pedido: p, nomes }: { pedido: Pedido; nomes: Record<str
             </div>
           </dl>
           <p className="mt-1 text-[13px] text-cinza tabular-nums">Antes do rateio, esta viagem paga {m.diasCobertos.replace(".", ",")} dias de custo fixo da ECLAK.</p>
+          <p className="mt-2 rounded-[5px] bg-fundo px-3 py-2 text-[13.5px] text-texto">
+            <b>O cliente paga <span className="num">{formatarReais(precoSim + BigInt(p.dias) * BigInt(regras.taxaServicoPorDia))}</span></b>: o pacote
+            mais a taxa de serviço de <span className="num">{formatarReais(BigInt(p.dias) * BigInt(regras.taxaServicoPorDia))}</span> ({p.dias}{" "}
+            {p.dias === 1 ? "dia" : "dias"}). A conta acima é só do pacote; a taxa de serviço entra inteira no preço ao cliente.
+          </p>
         </div>
       </section>
 
@@ -465,6 +477,18 @@ export function Painel({ pedido: p, nomes }: { pedido: Pedido; nomes: Record<str
                 <Botao disabled={a.pendente || bloqueada} onClick={decidirAprovar}><Check size={16} /> Aprovar versão {p.numero}</Botao>
               </div>
             </div>
+            {confirmandoNegativa && (
+              <div role="alert" className="mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-3 text-[13.5px] text-texto">
+                <p>
+                  <b>A margem desta versão é negativa ({pctBr(original.finalPct)}, {formatarReais(original.final)}):</b> o preço não cobre o
+                  custo fixo da agência. Aprovar mesmo assim?
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Botao disabled={a.pendente} onClick={decidirAprovar}><Check size={16} /> Sim, aprovar com margem negativa</Botao>
+                  <Botao variante="secundario" disabled={a.pendente} onClick={() => setConfirmandoNegativa(false)}>Cancelar</Botao>
+                </div>
+              </div>
+            )}
             {bloqueada && (
               <p role="status" className="mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13px] text-texto">
                 Aprovar fica desabilitado até resolver as recusas acima. Um ajuste de preço, forma ou itens pode resolver; o servidor confere de novo.

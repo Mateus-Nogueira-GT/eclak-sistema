@@ -154,7 +154,7 @@ describe("trava compartilhada da viagem", () => {
 
   it("venda (vendas.ts) e decisão/envio (aprovacoes.ts) esperam o mesmo lock consultivo (chaveTrava)", async () => {
     const { u, d, viagemId } = await aprovada();
-    const n = await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "pix", parcelas: 1 }, motivo: MOTIVO_FORMA }));
+    const n = await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "credito", parcelas: 10 }, motivo: MOTIVO_FORMA }));
     if (!n.ok) throw new Error(n.erro);
     const dev = await comTravaSegura(viagemId, () => comSessao(d.id, () => devolver(n.id, "Mantenha o boleto")));
     expect(dev).toEqual({ esperou: true, r: { ok: true } });
@@ -434,7 +434,7 @@ describe("fecharVenda", () => {
 
   it("não aprovado: recusado", async () => {
     const { u, viagemId } = await aprovada();
-    expect(await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "pix", parcelas: 1 }, motivo: MOTIVO_FORMA }))).toMatchObject({ ok: true });
+    expect(await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "credito", parcelas: 10 }, motivo: MOTIVO_FORMA }))).toMatchObject({ ok: true });
     expect(await comSessao(u.id, () => fecharVenda(viagemId, fechamento))).toEqual({ ok: false, erro: "Orçamento aguardando aprovação do Diretor" });
     await nadaGravado(viagemId);
   });
@@ -618,15 +618,25 @@ describe("pedirNovaForma: aprovação automática pela margem mínima (etapa 4)"
     expect((await viagem(viagemId)).status).toBe("aprovado");
   });
 
-  it("abaixo da mínima (99,000%): aguardando; devolvida, volta a aprovado com a anterior", async () => {
-    const { u, d, viagemId, versaoId } = await aprovada(BOLETO4, { custoFixoMensal: "0" });
+  it("forma que não piora a margem (boleto → Pix, mesmo preço): aprovada sem o Diretor mesmo abaixo da mínima", async () => {
+    const { u, d, viagemId } = await aprovada(BOLETO4, { custoFixoMensal: "0" });
     await minima(d.id, "99.000");
     const r = await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: PIX, motivo: MOTIVO_FORMA }));
+    expect(r).toMatchObject({ ok: true, numero: 2, situacao: "aprovada" });
+    const [v1, v2] = await versoesDa(viagemId);
+    expect(BigInt((v2.resultado as ResultadoVersao).final)).toBeGreaterThanOrEqual(BigInt((v1.resultado as ResultadoVersao).final));
+    expect((await comSessao(u.id, () => fecharVenda(viagemId, { ...fechamento, forma: PIX }))).ok).toBe(true);
+  });
+
+  it("abaixo da mínima (99,000%) e margem pior (Pix → crédito 6x): aguardando; devolvida, volta a aprovado com a anterior", async () => {
+    const { u, d, viagemId, versaoId } = await aprovada(PIX, { custoFixoMensal: "0" });
+    await minima(d.id, "99.000");
+    const r = await comSessao(u.id, () => pedirNovaForma(viagemId, { forma: { tipo: "credito", parcelas: 6 }, motivo: MOTIVO_FORMA }));
     expect(r).toMatchObject({ ok: true, numero: 2, situacao: "diretor" });
     if (!r.ok) throw new Error(r.erro);
     expect(await versao(r.id)).toMatchObject({ status: "aguardando", aprovadaAutomaticamente: false, margemMinimaPct: "99.000", tipo: "negociacao_cliente" });
     expect(await viagem(viagemId)).toMatchObject({ status: "aguardando_aprovacao", versaoAprovadaId: versaoId });
-    expect(await comSessao(d.id, () => devolver(r.id, "Mantenha o boleto"))).toEqual({ ok: true });
+    expect(await comSessao(d.id, () => devolver(r.id, "Mantenha o Pix"))).toEqual({ ok: true });
     expect(await viagem(viagemId)).toMatchObject({ status: "aprovado", versaoAprovadaId: versaoId });
   });
 

@@ -84,7 +84,7 @@ export default async function Pagina({ params }: { params: Promise<{ id: string 
                 <td className="py-2 pr-3">{i.tipo}</td>
                 <td className="py-2 pr-3">{i.cidade ?? ""}</td>
                 <td className="num py-2">
-                  {i.checkin && i.checkout ? `${data(i.checkin)} a ${data(i.checkout)}` : ""}
+                  {i.checkin && i.checkout ? `${data(i.checkin)} a ${data(i.checkout)}` : i.checkin ? data(i.checkin) : ""}
                   {i.diarias ? ` (${i.diarias} ${i.diarias === 1 ? "diária" : "diárias"})` : ""}
                 </td>
               </tr>
@@ -100,7 +100,7 @@ export default async function Pagina({ params }: { params: Promise<{ id: string 
             <dd className="num font-semibold">{formatarReais(pacote)}</dd>
           </div>
           <div className="flex justify-between gap-4">
-            <dt>Taxa de serviço ({p.dias} dias)</dt>
+            <dt>Taxa de serviço ({p.dias} dias de viagem)</dt>
             <dd className="num font-semibold">{formatarReais(p.taxaServico)}</dd>
           </div>
           <div className="flex justify-between gap-4 border-t border-linha pt-2 text-[16px]">

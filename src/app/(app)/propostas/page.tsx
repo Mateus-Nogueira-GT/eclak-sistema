@@ -6,7 +6,7 @@ import { formatarReais } from "@/domain/dinheiro";
 import { PERFIS_VENDA } from "@/domain/perfis";
 import { ErroAcesso, exigirPerfil } from "@/server/auth";
 import { listarPropostas, type PropostaLista } from "@/server/queries/vendas";
-import { dataBr, textoDaNegociacao } from "../viagens/formatos";
+import { dataBr } from "../viagens/formatos";
 import { Painel } from "./painel";
 import { ROTULO_ESTADO, TOM_ESTADO } from "./estado";
 
@@ -14,13 +14,11 @@ type Busca = { viagem?: string | string[]; aviso?: string | string[]; numero?: s
 
 const primeiro = (x: string | string[] | undefined) => (Array.isArray(x) ? x[0] : x);
 
-/** Resposta da nova forma (uma negociação só de forma): os textos fixos, com o número da versão aprovada. */
-function avisoDaNegociacao(sp: Busca): string | null {
-  const aviso = primeiro(sp.aviso);
-  if (aviso === "negociacao-diretor") return textoDaNegociacao("diretor", 0);
-  const numero = primeiro(sp.numero) ?? "";
-  if (aviso === "negociacao-aprovada" && /^[1-9]\d{0,5}$/.test(numero)) return textoDaNegociacao("aprovada", Number(numero));
-  return null;
+/** Resposta da nova forma de pagamento que foi para o Diretor (a margem piorou). */
+function avisoDaNovaForma(sp: Busca): string | null {
+  return primeiro(sp.aviso) === "forma-diretor"
+    ? "A nova forma de pagamento foi para o Diretor, porque a margem da ECLAK piora com ela. Quando ele aprovar, a proposta volta para esta lista e você confirma a venda."
+    : null;
 }
 
 // Defesa em profundidade: o proxy já barra, mas a tela não depende só dele.
@@ -34,8 +32,10 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
   const sp = await searchParams;
   const propostas = await listarPropostas();
   const id = Array.isArray(sp.viagem) ? sp.viagem[0] : sp.viagem;
-  const aviso = avisoDaNegociacao(sp);
-  const escolhida = propostas.find((p) => p.id === id) ?? propostas[0];
+  const aviso = avisoDaNovaForma(sp);
+  // Viagem pedida que saiu da lista (ex.: a nova forma foi para o Diretor): não abre a proposta de outro cliente.
+  const escolhida = id ? propostas.find((p) => p.id === id) : propostas[0];
+  const foraDaLista = Boolean(id) && !escolhida;
 
   return (
     <div className="mx-auto max-w-[1280px]">
@@ -60,7 +60,15 @@ export default async function Pagina({ searchParams }: { searchParams: Promise<B
               <Item key={p.id} p={p} ativo={p.id === escolhida?.id} />
             ))}
           </nav>
-          {escolhida && <Painel key={escolhida.id} p={escolhida} hoje={hojeEmCuiaba()} />}
+          {escolhida ? (
+            <Painel key={escolhida.id} p={escolhida} hoje={hojeEmCuiaba()} />
+          ) : foraDaLista ? (
+            <div className="self-start rounded-[6px] border border-linha bg-white p-6 text-[14.5px] text-texto">
+              <p>Esta viagem não está aguardando resposta do cliente agora (por exemplo, está com o Diretor para aprovação).</p>
+              <Link href={`/viagens/${encodeURIComponent(id ?? "")}`} className="mt-3 inline-block font-semibold text-verde underline">Abrir a viagem</Link>
+              <span className="text-cinza"> ou escolha outra proposta na lista.</span>
+            </div>
+          ) : null}
         </div>
       )}
     </div>

@@ -8,6 +8,7 @@ import { Badge, Botao, BotaoLink, Campo, Card, CardHeader, Eyebrow, Select, cx, 
 import { formatarReais } from "@/domain/dinheiro";
 import { rotuloForma } from "@/domain/aprovacoes";
 import { formaAceitaNoFechamento } from "@/domain/negociacao";
+import { fechamentoSchema } from "@/domain/venda-entrada";
 import type { FormaPagamento } from "@/domain/precificacao";
 import { fecharVenda, pedirNovaForma, registrarNegociacao } from "@/server/actions/vendas";
 import type { PropostaLista } from "@/server/queries/vendas";
@@ -112,26 +113,29 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
     );
   }
 
-  function enviarNovaForma() {
-    if (!notaForma.trim()) {
-      setLocalErro("Escreva por que a forma mudou");
-      return;
-    }
+  /**
+   * Forma diferente da aprovada: grava a nova forma (mesmo preço). Se a margem não piora (ex.: aprovado no cartão,
+   * cliente paga no Pix) ela é aprovada na hora e a venda fecha no mesmo clique; se piora, vai para o Diretor.
+   */
+  function confirmarComNovaForma() {
     setLocalErro(null);
-    let resposta: { situacao: "aprovada" | "diretor"; numero: number } | null = null;
+    const dados = { aceiteEm, forma, comprovante, observacao };
+    const motivo = notaForma.trim().length >= 10 ? notaForma.trim() : `Cliente escolheu pagar em ${rotuloForma(forma)}${notaForma.trim() ? `: ${notaForma.trim()}` : ""}`;
+    let foiAoDiretor = false;
     acao.executar(
       async () => {
-        const r = await pedirNovaForma(p.id, { forma, motivo: notaForma.trim() });
-        if (r.ok) resposta = { situacao: r.situacao, numero: r.numero };
-        return r;
+        // Dados do aceite inválidos: o fechamento devolve os erros dos campos antes de qualquer gravação.
+        if (!fechamentoSchema(hoje).safeParse(dados).success) return fecharVenda(p.id, dados);
+        const r = await pedirNovaForma(p.id, { forma, motivo });
+        if (!r.ok) return r;
+        if (r.situacao === "diretor") {
+          foiAoDiretor = true;
+          return r;
+        }
+        return fecharVenda(p.id, dados);
       },
       () => {
-        const r = resposta as { situacao: "aprovada" | "diretor"; numero: number } | null;
-        router.replace(
-          r?.situacao === "aprovada"
-            ? `/propostas?viagem=${p.id}&aviso=negociacao-aprovada&numero=${r.numero}`
-            : `/propostas?viagem=${p.id}&aviso=negociacao-diretor`,
-        );
+        if (foiAoDiretor) router.replace(`/propostas?viagem=${p.id}&aviso=forma-diretor`);
       },
     );
   }
@@ -235,9 +239,11 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
             {diferente && (
               <div className="mt-4 border-l border-ouro pl-4">
                 <p className="text-[14px] text-texto">
-                  A forma acordada é diferente da aprovada ({p.forma}). Envie a nova forma para aprovação do Diretor.
+                  A forma acordada ({rotuloForma(forma)}) é diferente da aprovada ({p.forma}). O preço continua o mesmo. Se a margem
+                  da ECLAK não piorar (por exemplo, aprovado no cartão e o cliente paga no Pix), a venda é confirmada na hora; se piorar,
+                  a nova forma vai para o Diretor aprovar antes.
                 </p>
-                <Campo label="Por que a forma mudou" className="mt-3 max-w-[560px]">
+                <Campo label="Por que a forma mudou (opcional)" className="mt-3 max-w-[560px]">
                   <textarea
                     rows={2}
                     className={cx(inputCls, marca("motivo"))}
@@ -246,7 +252,6 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
                   />
                   {msgCampo("motivo")}
                 </Campo>
-                <p className="mt-2 text-[13px] text-cinza">Nova forma: {rotuloForma(forma)}.</p>
               </div>
             )}
 
@@ -268,8 +273,8 @@ function RespostaCliente({ p, hoje }: { p: PropostaLista; hoje: string }) {
             )}
             <div className="mt-6 flex flex-wrap gap-2">
               {diferente ? (
-                <Botao onClick={enviarNovaForma} disabled={acao.pendente}>
-                  <Send size={15} /> Enviar a nova forma para aprovação
+                <Botao onClick={confirmarComNovaForma} disabled={acao.pendente}>
+                  <Send size={15} /> Confirmar venda e avisar o financeiro
                 </Botao>
               ) : (
                 <Botao onClick={confirmar} disabled={acao.pendente}>

@@ -1,13 +1,12 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Card, CardHeader, Tabs } from "@/components/ui";
+import { Card, CardHeader, Tabs, Badge } from "@/components/ui";
 import { formatarReais } from "@/domain/dinheiro";
 import type { VendaOperacional } from "@/server/queries/vendas";
 import type { FichaPrecificacao } from "@/server/queries/viagens";
 import { SituacaoConferencia } from "../../propostas/situacao-conferencia";
 import { dataBr, dataCurta } from "../formatos";
-import { BilheteVenda } from "./bilhete-venda";
 import { Vendas } from "./vendas";
 import { Versoes } from "./versoes";
 
@@ -17,7 +16,8 @@ export function ViagemVendidaOperacional({ v, ficha, caixa, negociacao }: { v: V
   const { venda } = v;
   return (
     <>
-      <BilheteVenda v={v} tom="agua" />
+      {/* O cabeçalho e as abas da viagem vendida ficam na trilha acima (Viagem, Roteiro, Tarefas, Dailies); aqui, só a situação. */}
+      <p className="mb-4 flex items-center gap-2 text-[14px] text-cinza">Situação da venda: <Badge tom={"agua"}>{v.rotuloStatus}</Badge></p>
       {negociacao}
       <div className="mb-4"><Tabs value={aba} onChange={setAba} options={[{ value: "venda", label: "Venda" }, { value: "precificacao", label: "Precificação" }]} /></div>
       {aba === "precificacao" ? (

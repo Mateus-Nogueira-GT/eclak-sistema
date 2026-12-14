@@ -3,7 +3,6 @@
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight, Plus, Trash2 } from "lucide-react";
-import { BilheteVenda } from "./bilhete-venda";
 import { completarVenda, desfazerConferencia } from "@/server/actions/vendas";
 import { Grade, Semaforo, SoGestao } from "@/components/kit";
 import { Badge, Botao, Campo, Card, CardHeader, Eyebrow, Select, Tabs, inputCls } from "@/components/ui";
@@ -720,7 +719,8 @@ export function ViagemVendidaView({
 
   return (
     <div>
-      <BilheteVenda v={v} tom={TOM_STATUS[v.status]} />
+      {/* O cabeçalho e as abas da viagem vendida ficam na trilha acima (Viagem, Roteiro, Tarefas, Dailies); aqui, só a situação. */}
+      <p className="mb-4 flex items-center gap-2 text-[14px] text-cinza">Situação da venda: <Badge tom={TOM_STATUS[v.status]}>{v.rotuloStatus}</Badge></p>
       {negociacao}
 
       <div className={`mb-6 grid grid-cols-2 gap-5 ${est ? "lg:grid-cols-6" : "lg:grid-cols-5"}`}>

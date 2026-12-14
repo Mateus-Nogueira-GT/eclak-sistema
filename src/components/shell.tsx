@@ -2,9 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { LogOut, MessagesSquare } from "lucide-react";
-import { chatRecolhido } from "@/domain/chat-botao";
 import { dividirMenu, type ItemMenu } from "@/domain/menu";
 import { podeAcessar, ROTAS_POR_PERFIL, type Perfil } from "@/domain/perfis";
 import { sair } from "@/app/(app)/actions";
@@ -88,21 +87,10 @@ export function Shell({
 }) {
   const path = usePathname();
   const [chatAberto, setChatAberto] = useState(false);
-  // Botão do chat: recolhe para o ícone ao rolar (só a passagem pelo limite muda o estado, não cada pixel).
-  const [rolado, setRolado] = useState(false);
+  // Botão do chat: sempre só o ícone (o texto cobria botões no canto da tela); abre o rótulo com mouse ou foco.
   const [chatSobMouse, setChatSobMouse] = useState(false);
   const [chatComFoco, setChatComFoco] = useState(false);
-  useEffect(() => {
-    function aoRolar() {
-      setRolado(chatRecolhido(window.scrollY, false));
-    }
-    aoRolar();
-    window.addEventListener("scroll", aoRolar, { passive: true });
-    return () => {
-      window.removeEventListener("scroll", aoRolar);
-    };
-  }, []);
-  const recolhido = rolado && !chatSobMouse && !chatComFoco;
+  const recolhido = !chatSobMouse && !chatComFoco;
   const visiveis = areas
     .map((a) => ({ ...a, itens: a.itens.filter((i) => podeAcessar(perfil, i.href)) }))
     .filter((a) => a.itens.length);

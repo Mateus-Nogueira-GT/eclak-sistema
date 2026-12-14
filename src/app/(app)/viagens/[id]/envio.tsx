@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { Botao, Campo, Card, CardHeader, Select, inputCls } from "@/components/ui";
+import { formatarReais } from "@/domain/dinheiro";
 import { MSG_SEM_ITEM_COTADO, formaDoRotulo, msgSemCotacao } from "@/domain/aprovacoes";
 import type { TipoVersao } from "@/domain/negociacao";
 import { FORMAS_SIMULADOR, FORMA_REFERENCIA, INDICES_FORMAS_PROPOSTA, type FormaPagamento } from "@/domain/precificacao";
@@ -102,7 +103,7 @@ export function Envio({
     return { ...f };
   }
 
-  function enviar() {
+  function enviar(confirmaMargemNegativa = false) {
     setLocalErro(null);
     if (negociacao && motivo.trim().length < 10) {
       setLocalErro(MSG_MOTIVO_NEGOCIACAO);
@@ -136,6 +137,7 @@ export function Envio({
           aParte: aParte
             ? { forma: { tipo: aParteTipo, parcelas: aParteTipo === "pix" ? 1 : Number(aParteParcelas) }, vencimento: aParteVenc }
             : null,
+          confirmaMargemNegativa,
         });
         if (r.ok) resposta = r;
         return r;
@@ -149,6 +151,8 @@ export function Envio({
   }
 
   const erroGeral = localErro ?? a.erro;
+  // O servidor recusou por margem negativa: o envio pede confirmação ("Enviar mesmo assim").
+  const margemNegativa = !localErro ? (a.campos.margemNegativa ?? null) : null;
   const marca = (k: string, local = false) => (a.campos[k] || local ? "!border-ouro bg-ouro/15" : "");
   const msgCampo = (k: string) => (a.campos[k] ? <span className="mt-1 block text-[12px] text-texto">{a.campos[k]}</span> : null);
   return (
@@ -175,6 +179,11 @@ export function Envio({
             </Select>
           )}
           {msgCampo("tipo")}
+          {!depoisDaVenda && (
+            <span className="mt-1 block text-[12.5px] text-cinza">
+              Revisão interna: ajuste feito pela equipe, antes de o cliente ver. Negociação com o cliente: o cliente pediu mudança na proposta.
+            </span>
+          )}
         </Campo>
         {depoisDaVenda && (
           <div className="sm:col-span-2 lg:col-span-4 rounded-[5px] border border-linha bg-fundo/60 px-4 py-3">
@@ -263,6 +272,11 @@ export function Envio({
               onChange={(e) => { setPreco(e.target.value); setPrecoMexido(true); a.limparCampo("preco"); }}
             />
             {msgCampo("preco")}
+            {ficha.referencia && (
+              <span className="mt-1 block text-[12.5px] text-cinza">
+                Sem a taxa de serviço ({formatarReais(BigInt(ficha.referencia.taxaServico))}), que é somada no preço ao cliente.
+              </span>
+            )}
           </Campo>
         )}
         <Campo label={ficha.versoes.length === 0 ? "Observação para o Diretor (opcional)" : "O que mudou nesta versão"} className="sm:col-span-2 lg:col-span-4">
@@ -281,9 +295,16 @@ export function Envio({
           {depoisDaVenda ? "O preço é calculado pelo sistema com as regras da venda." : "O preço é calculado pelo sistema com as regras vigentes e conferido pelo Diretor."}
         </p>
       )}
-      {erroGeral && <p role="alert" className="mx-6 mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13px] text-texto">{erroGeral}</p>}
+      {margemNegativa ? (
+        <div role="alert" className="mx-6 mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-3 text-[13.5px] text-texto">
+          <p><b>Atenção: margem negativa.</b> {margemNegativa} Se mudar o preço ou a forma, clique de novo em &quot;{depoisDaVenda ? "Enviar negociação" : "Enviar para aprovação"}&quot; para conferir.</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Botao onClick={() => enviar(true)} disabled={a.pendente}>Enviar mesmo assim</Botao>
+          </div>
+        </div>
+      ) : erroGeral && <p role="alert" className="mx-6 mt-3 rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13px] text-texto">{erroGeral}</p>}
       <div className="mt-4 flex gap-2 px-6">
-        <Botao onClick={enviar} disabled={a.pendente || bloqueio !== null}><Send size={15} /> {depoisDaVenda ? "Enviar negociação" : "Enviar para aprovação"}</Botao>
+        <Botao variante={margemNegativa ? "secundario" : undefined} onClick={() => enviar()} disabled={a.pendente || bloqueio !== null}><Send size={15} /> {depoisDaVenda ? "Enviar negociação" : "Enviar para aprovação"}</Botao>
         <Botao variante="fantasma" onClick={onFechar} disabled={a.pendente}>Cancelar</Botao>
       </div>
     </Card>

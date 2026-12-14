@@ -74,7 +74,7 @@ export function ProximoPasso({
         ))}
       </ol>
       <p className="mt-2 text-[13px] text-cinza">
-        Roteiro, Tarefas e Dailies abrem quando a venda é fechada (aceite do cliente). Compras ainda está em construção.
+        Roteiro, Tarefas e Dailies (as mensagens diárias ao cliente durante a viagem) abrem quando a venda é fechada (aceite do cliente). Compras ainda está em construção.
       </p>
     </div>
   );
