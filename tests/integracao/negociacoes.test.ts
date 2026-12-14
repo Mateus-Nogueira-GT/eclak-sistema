@@ -9,7 +9,7 @@ import type { FormaPagamento } from "@/domain/precificacao";
 import type { Regras } from "@/domain/regras";
 import type { LinhaPonte, MargemReal } from "@/domain/venda";
 import { dataEmCuiaba, hojeEmCuiaba } from "@/domain/clientes";
-import type { FotoNegociacao } from "@/domain/negociacao";
+import { MSG_R14, type FotoNegociacao } from "@/domain/negociacao";
 import { somarDias } from "@/domain/venda";
 import {
   MSG_DATAS_DEPOIS_DA_VENDA,
@@ -1115,42 +1115,31 @@ describe("leituras: comparação, versões, lista a conferir e prévia (Task 17)
     expect(r2.id).not.toBe(v3);
   }, 120_000);
 
-  /** A pendência de fatura desatualizada do detalhe da versão e a contagem da linha na lista (têm de bater). */
+  /** A pendência da fatura complementar do detalhe da versão e a contagem da linha na lista (têm de bater). */
   async function pendenciaDeFatura(f: Fixture, versaoId: string, aba: "a_conferir" | "conferidas" = "a_conferir") {
     const det = (await comSessao(f.fin.id, () => detalheDaConferencia(versaoId)))!;
     const linha = (await comSessao(f.fin.id, () => negociacoesAConferir(aba))).find((l) => l.versaoId === versaoId)!;
     expect(linha.pendencias).toBe(det.pendencias.length);
     expect(det.linha.pendencias).toBe(det.pendencias.length);
-    return { det, fatura: det.pendencias.filter((p) => p.tipo === "fatura_desatualizada") };
+    return { det, fatura: det.pendencias.filter((p) => p.tipo === "fatura_complementar") };
   }
   const faturaAtiva = async (vendaId: string) => (await db.select().from(faturas).where(and(eq(faturas.vendaId, vendaId), isNull(faturas.canceladaEm))))[0];
 
-  it("fatura desatualizada: segue a fatura ativa de hoje (V2 muda o total → aparece; fatura cancelada → some; nova fatura desatualizada de novo → volta)", async () => {
+  it("fatura emitida (decisão 14/12/2026): V2 que muda o total é recusada (R14); com a fatura cancelada, passa e não há complementar a emitir", async () => {
     const f = await vendidaComMargem("0.000");
     expect(await comSessao(f.fin.id, () => emitirFatura(f.vendaId))).toEqual({ ok: true, numero: 1405 });
-    const r2 = await negociar(f, -20000n);
-    expect(r2.situacao).toBe("aprovada");
-    // (a) Fatura ativa e V2 que muda o total: a pendência aparece, na lista e no detalhe.
-    const a = await pendenciaDeFatura(f, r2.id);
-    expect(a.det.aplicacao!.faturaEmitida).toBe(true);
-    expect(a.fatura).toEqual([{ tipo: "fatura_desatualizada", texto: "Fatura emitida desatualizada: Reemitir" }]);
-    // (b) A fatura cancelada antes de conferir: a pendência some (o resumo gravado continua dizendo que havia fatura).
+    await expect(negociar(f, -20000n)).rejects.toThrow(MSG_R14);
+    expect(await comSessao(f.u.id, () => desistirNegociacao(f.viagemId))).toEqual({ ok: true });
     const f1 = (await faturaAtiva(f.vendaId))!;
     expect(await comSessao(f.fin.id, () => cancelarFatura(f1.id, "Emitida antes da negociação"))).toEqual({ ok: true, numero: 1405 });
-    const b = await pendenciaDeFatura(f, r2.id);
-    expect(b.det.aplicacao!.faturaEmitida).toBe(true);
-    expect(b.fatura).toEqual([]);
-    expect(b.det.pendencias.length).toBe(a.det.pendencias.length - 1);
-    // Conferida a V2, uma nova fatura (retrato de hoje) e uma V3 que muda o total: a pendência volta, pela fatura nova.
-    expect(await comSessao(f.fin.id, () => conferirNegociacao(r2.id, {}))).toEqual({ ok: true });
-    expect(await comSessao(f.fin.id, () => emitirFatura(f.vendaId))).toEqual({ ok: true, numero: 1406 });
-    expect((await pendenciaDeFatura(f, r2.id, "conferidas")).fatura).toEqual([]);
-    const r3 = await negociar(f, -10000n);
-    expect(r3.situacao).toBe("aprovada");
-    expect((await pendenciaDeFatura(f, r3.id)).fatura).toEqual([{ tipo: "fatura_desatualizada", texto: "Fatura emitida desatualizada: Reemitir" }]);
+    const r2 = await negociar(f, -20000n);
+    expect(r2.situacao).toBe("aprovada");
+    const a = await pendenciaDeFatura(f, r2.id);
+    expect(a.det.aplicacao!.faturaEmitida).toBe(false);
+    expect(a.fatura).toEqual([]);
   }, 180_000);
 
-  it("fatura desatualizada: V2 que muda só os passageiros (total, forma e parcelas iguais) não deixa a fatura desatualizada", async () => {
+  it("fatura emitida: V2 que muda só os passageiros (total, forma e parcelas iguais) passa e não deixa nada a faturar", async () => {
     const f = await vendidaComMargem("0.000");
     expect(await comSessao(f.fin.id, () => emitirFatura(f.vendaId))).toEqual({ ok: true, numero: 1405 });
     const antes = await lerVenda(f.vendaId);
@@ -1161,7 +1150,7 @@ describe("leituras: comparação, versões, lista a conferir e prévia (Task 17)
     const r = await comSessao(f.u.id, () => enviarParaAprovacao(f.viagemId, { forma: BOLETO2, alteracao: "x", valorNegociado: formatarReais(antes.total) }));
     expect(r).toMatchObject({ ok: true, situacao: "aprovada" });
     expect((await lerVenda(f.vendaId)).total).toBe(antes.total);
-    // (c) O resumo gravado diz que havia fatura, mas o retrato não mudou: sem pendência.
+    // (c) O resumo gravado diz que havia fatura, mas nada ficou a faturar: sem pendência.
     const c = await pendenciaDeFatura(f, (r as { id: string }).id);
     expect(c.det.aplicacao!.faturaEmitida).toBe(true);
     expect(c.det.aplicacao!.passageirosSaem).toHaveLength(1);
@@ -1306,8 +1295,8 @@ describe("leituras: comparação, versões, lista a conferir e prévia (Task 17)
         texto: `V2 · Roma Tours: ${formatarReais(50000n)} já pagos a item retirado. Registrar reembolso`,
       },
     ]);
-    // Fatura desatualizada (estado da venda): no máximo uma, nunca uma por versão.
-    expect(det.pendencias.filter((p) => p.tipo === "fatura_desatualizada").length).toBeLessThanOrEqual(1);
+    // Fatura complementar (estado da venda): no máximo uma, nunca uma por versão.
+    expect(det.pendencias.filter((p) => p.tipo === "fatura_complementar").length).toBeLessThanOrEqual(1);
     expect(lista[0].pendencias).toBe(det.pendencias.length);
     expect(det.linha.pendencias).toBe(det.pendencias.length);
 

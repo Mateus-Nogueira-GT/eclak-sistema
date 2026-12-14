@@ -10,7 +10,7 @@ import { arredondar } from "@/domain/decimal";
 import { formatarReais } from "@/domain/dinheiro";
 import type { FormaPagamento } from "@/domain/precificacao";
 import { contaNoTipo, mensagemDaRecusa, type Recusa, type ResumoAplicacao } from "@/domain/negociacao";
-import { somarDias, vencimentoPadraoFornecedor, type LinhaPonte, type MargemReal } from "@/domain/venda";
+import { somarDias, somarMeses, vencimentoPadraoFornecedor, type LinhaPonte, type MargemReal } from "@/domain/venda";
 import { db } from "@/server/db/client";
 import {
   anexos,
@@ -188,7 +188,8 @@ describe("aplicar a V2 à venda: venda e parcelas", () => {
     expect(depois.map((p) => p.numero)).toEqual([1, 2, 3, 4]);
     expect(depois.slice(0, 2).map((p) => p.id)).toEqual(antes.map((p) => p.id));
     expect(depois.every((p) => p.totalParcelas === 4 && p.status === "a_receber" && p.meio === "boleto")).toBe(true);
-    expect(depois.map((p) => p.vencimento)).toEqual([antes[0].vencimento, antes[1].vencimento, "2027-02-10", "2027-03-10"]);
+    // As criadas seguem mês a mês a partir da última reaproveitada (o vencimento da fixture é relativo a hoje).
+    expect(depois.map((p) => p.vencimento)).toEqual([antes[0].vencimento, antes[1].vencimento, somarMeses(antes[1].vencimento, 1), somarMeses(antes[1].vencimento, 2)]);
     const venda = await lerVenda(f.vendaId);
     expect(venda).toMatchObject({ parcelas: 4, forma: { tipo: "boleto", parcelas: 4 }, primeiroVencimento: depois[0].vencimento });
     for (const p of depois.slice(2)) {
