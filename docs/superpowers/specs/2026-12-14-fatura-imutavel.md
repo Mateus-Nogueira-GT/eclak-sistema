@@ -102,3 +102,36 @@ recriada (R6).
 - Emitir NF (só o documento interno muda).
 - Faturar o aéreo.
 - Mudar o Reembolso.
+
+## Decisões de implementação (14/12/2026)
+
+Onde a spec deixava aberto ou o código pedia uma escolha, ficou o mais conservador:
+
+1. **`faturas.versao_id`** (coluna a mais, nula nas canceladas de antes): a versão vigente da venda na emissão. A
+   migração grava nela a versão da venda das faturas ativas de antes, que não têm os itens no retrato; a complementar
+   sobre uma delas usa o preço dessa versão como o vendido já faturado (`base`). Nas faturas novas a `base` vem dos
+   itens congelados no retrato.
+2. **Taxa de serviço = o cobrado − Σ vendido.** "O cobrado" é Σ das parcelas cobertas + Σ das canceladas que o retrato
+   mostra (`canceladas`). Assim a parcela cancelada antes da primeira fatura continua aparecendo como "Parcelas
+   canceladas", o total fecha com o valor da venda e a taxa de serviço nunca fica negativa por causa dela. Na
+   complementar só entram em `canceladas` as parcelas à parte canceladas antes da emissão. A comissão de um item vendido
+   abaixo do custo pode ser negativa: não é cortada, para o invariante `total = repasse + comissão + taxas` fechar.
+3. **Recebimento parcial depois da fatura:** o saldo nasce numa parcela nova; ela entra em `parcelas_ids` da fatura
+   ativa da parcela de origem (auditado), sem mudar o retrato. Sem isso o saldo apareceria como pendente de uma
+   complementar.
+4. **Correção (R4):** "nada mudou" compara com o retrato da fatura, não com a venda (com duas faturas ativas, a segunda
+   ainda tem o nome antigo depois de corrigida a primeira). O retrato novo é cópia do cancelado, com nome, documento e
+   `substitui` (o número cancelado); `complementarDe` fica como estava. Todas as recusas vêm antes da primeira escrita.
+   A correção não passa pela regra da fatura (os valores não mudam).
+5. **Correção pela viagem:** venda sem fatura ativa corrige só a venda (`corrigirDadosDaVenda`). Com fatura ativa, a
+   ação da venda recusa ("corrija pela fatura") e a ficha da viagem mostra o link de cada fatura ativa; a correção é
+   feita em cada fatura, em Faturas.
+6. **R14 e cartão direto:** a cobrança à parte numa venda de cartão direto continua válida quando a cobrança é em outro
+   meio (Pix, boleto, crédito), como na revisão de 11/12/2026; só a cobrança à parte no próprio cartão do fornecedor é
+   recusada (R2 e R14). "Nada de dinheiro muda" = mesmo total, forma, itens, cotações e preço (`nadaMudou` com os
+   passageiros da versão vigente).
+7. **Fila:** o total da linha é Σ das parcelas pendentes; na complementar, a forma e o primeiro vencimento são os das
+   parcelas pendentes. Emitir sem nada pendente devolve "Esta venda já tem a fatura N" (N = a primeira ativa).
+8. **Arquivo e detalhe:** o recebido e o cronograma mostram só as parcelas da fatura (e as canceladas que o retrato
+   mostra); as canceladas antes de 14/12/2026 (lista vazia) mostram todas as da venda, como antes. As faturas com
+   versão 2+ continuam com as versões e o sufixo `_V<n>` no nome do arquivo.

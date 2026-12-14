@@ -34,7 +34,7 @@ import {
   type DadosFatura,
 } from "@/server/db/schema";
 import { cancelarFatura, corrigirDadosDaFatura, corrigirDadosDaVenda, definirProximoNumeroFatura, emitirFatura } from "@/server/actions/faturas";
-import { baixarParcela, cancelarParcela, desfazerBaixaParcela } from "@/server/actions/financeiro-viagem";
+import { baixarParcela, cancelarParcela } from "@/server/actions/financeiro-viagem";
 import { completarVenda, registrarNegociacao } from "@/server/actions/vendas";
 import { desistirNegociacao } from "@/server/actions/negociacoes";
 import { emitirFaturaNa, motivosDasVendas } from "@/server/financeiro/faturas";
