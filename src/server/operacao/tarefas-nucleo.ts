@@ -5,7 +5,7 @@ import { dataBr, type Prazo, type tarefaSchema } from "@/domain/tarefas";
 import { registrarAuditoria } from "@/server/auditoria";
 import type { Transacao } from "@/server/db/client";
 import { tarefas, usuarios, viagens } from "@/server/db/schema";
-import { colunasDoPrazo } from "./tarefas-automaticas";
+import { colunasDoPrazo, travarOrdemTarefasNa } from "./tarefas-automaticas";
 
 // Núcleo transacional de tarefas (server-only, sem `comPerfil`), compartilhado por `src/server/actions/tarefas.ts`
 // e pelas ações do chat (`src/server/ia/acoes-sistema.ts`).
@@ -90,6 +90,7 @@ export async function criarTarefaNa(
   if (ehFalhaTarefa(v)) return v;
   const campos = await colunasDaEntradaTarefa(tx, dados);
   if (ehFalhaTarefa(campos)) return campos;
+  await travarOrdemTarefasNa(tx, viagemId);
   const [max] = await tx
     .select({ n: sql<number>`coalesce(max(${tarefas.ordem}), 0)::int` })
     .from(tarefas)

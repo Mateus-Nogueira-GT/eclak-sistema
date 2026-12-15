@@ -43,7 +43,6 @@ export async function confirmarAcaoChat(
 
     if (ehAcaoSistema(previa.tipo)) {
       const extras = await carregarExtrasSistema(previa.tipo);
-      const agora = new Date();
       type SaidaSistema =
         | { ok: true; texto: string; link: string | null; caminhosRevalidar: string[]; invalidarAvisos?: boolean }
         | Falha;
@@ -56,6 +55,8 @@ export async function confirmarAcaoChat(
           .for("update");
         if (!atual) return NAO_ENCONTRADA;
 
+        // Lê a hora DEPOIS de obter o FOR UPDATE: se a proposta expirou aguardando a trava, recusa.
+        const agora = new Date();
         if (atual.situacao === "pendente" && atual.expiraEm <= agora) {
           await tx.update(chatAcoes).set({ situacao: "expirada" }).where(eq(chatAcoes.id, atual.id));
           return EXPIRADA;

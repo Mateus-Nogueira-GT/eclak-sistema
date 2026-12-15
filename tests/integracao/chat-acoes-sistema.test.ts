@@ -11,8 +11,9 @@ import { cancelarAcaoChat, confirmarAcaoChat } from "@/server/actions/chat-acoes
 import { marcarEnviado } from "@/server/actions/dailies";
 import { criarRoteiro } from "@/server/actions/roteiros";
 import { concluirTarefa, criarTarefa } from "@/server/actions/tarefas";
-import { criarOrcamento, salvarCotacao } from "@/server/actions/viagens";
-import { db } from "@/server/db/client";
+import { fecharVenda, registrarNegociacao } from "@/server/actions/vendas";
+import { criarOrcamento, salvarCotacao, salvarItem } from "@/server/actions/viagens";
+import { db, sql } from "@/server/db/client";
 import {
   auditoria,
   avisosComunicados,
@@ -24,6 +25,7 @@ import {
   negociacoes,
   pessoas,
   tarefas,
+  usuarios,
   viagens,
 } from "@/server/db/schema";
 import { MSG_PROPOSTA_REGISTRADA } from "@/server/ia/acoes";
@@ -491,5 +493,319 @@ describe("ações do sistema pelo chat (11 ações, atomicidade, concorrência e
     });
     expect(pDup.res.ok && pDup.res.propostas.length === 0).toBe(true);
     expect(resultadoDe(pDup.pedidos[1]).is_error).toBe(true);
+  });
+
+  it("R-A8: erros de propostas de ação mascaram dados pessoais vindos do banco (tarefa concluída, usuário e passageiro)", async () => {
+    // 1) Tarefa já concluída contendo telefone e CPF fictícios no título
+    const tRes = await comSessao(f.u.id, () =>
+      criarTarefa(f.viagemId, {
+        categoria: "conferir",
+        item: "Ligar (66) 99876-5432 CPF 123.456.789-09",
+        fazer: "",
+        prazo: null,
+        responsavel: null,
+      }),
+    );
+    if (!tRes.ok) throw new Error(tRes.erro);
+    await comSessao(f.u.id, () => concluirTarefa(tRes.id));
+    const [tDb] = await db.select().from(tarefas).where(eq(tarefas.id, tRes.id));
+
+    const pConcluir = await proporViaChat(f.u.id, "sistema_concluir_tarefa", { viagem: codigoVendida, ordem: tDb.ordem });
+    const errConcluir = resultadoDe(pConcluir.pedidos[1]);
+    expect(errConcluir.is_error).toBe(true);
+    expect(errConcluir.content).toContain("[TELEFONE]");
+    expect(errConcluir.content).toContain("[CPF]");
+    expect(errConcluir.content).not.toContain("99876");
+    expect(errConcluir.content).not.toContain("123.456.789-09");
+
+    // 2) Passageiro com telefone/CPF no nome em erro de resolução de sistema_criar_viagem
+    await db
+      .update(pessoas)
+      .set({ nome: "Marcos (66) 99111-2222 123.456.789-09" })
+      .where(and(eq(pessoas.clienteId, clienteId), eq(pessoas.titular, true)));
+    const pViagem = await proporViaChat(f.u.id, "sistema_criar_viagem", {
+      cliente: codigoCliente,
+      destino: "Peru",
+      inicio: "2027-11-01",
+      fim: "2027-11-05",
+      passageiros: ["Pessoa Inexistente"],
+      internacional: true,
+      observacoes: "",
+    });
+    const errViagem = resultadoDe(pViagem.pedidos[1]);
+    expect(errViagem.is_error).toBe(true);
+    expect(errViagem.content).toContain("[TELEFONE]");
+    expect(errViagem.content).toContain("[CPF]");
+    expect(errViagem.content).not.toContain("99111");
+    expect(errViagem.content).not.toContain("123.456.789-09");
+
+    // 3) Usuário ativo com telefone no nome em erro de resolução de responsável
+    const uComTel = await criarUsuarioTeste("operacional");
+    await db.update(usuarios).set({ nome: "Carlos (11) 98888-7777" }).where(eq(usuarios.id, uComTel.id));
+    const pResp = await proporViaChat(f.u.id, "sistema_criar_tarefa", {
+      viagem: codigoVendida,
+      categoria: "conferir",
+      item: "Checar transfer",
+      fazer: "",
+      prazoData: "",
+      prazoDiasAntes: null,
+      dia: "",
+      responsavel: "NinguemComEsseNome",
+      observacao: "",
+    });
+    const errResp = resultadoDe(pResp.pedidos[1]);
+    expect(errResp.is_error).toBe(true);
+    expect(errResp.content).toContain("[TELEFONE]");
+    expect(errResp.content).not.toContain("98888");
+  });
+
+  it("fornecedor: duas propostas abertas para o mesmo nome não criam duplicata (sequencial e concorrente)", async () => {
+    const baseForn = {
+      tipos: ["Hotelaria"],
+      cidade: "Como",
+      modalidade: "net",
+      comissaoPct: "",
+      tarifaFixa: "",
+      contatoNome: "",
+      contatoEmail: "",
+      observacoes: "",
+    };
+
+    // Sequencial: duas propostas abertas antes de confirmar a primeira (acento e caixa diferentes)
+    const p1 = await proporViaChat(f.u.id, "sistema_criar_fornecedor", { ...baseForn, nome: "Hotel Bellagio" });
+    const p2 = await proporViaChat(f.u.id, "sistema_criar_fornecedor", { ...baseForn, nome: "hotel bellágio" });
+    const id1 = idDaProposta(p1.res);
+    const id2 = idDaProposta(p2.res);
+
+    expect(await comSessao(f.u.id, () => confirmarAcaoChat(id1))).toMatchObject({ ok: true });
+    const r2 = await comSessao(f.u.id, () => confirmarAcaoChat(id2));
+    expect(r2.ok).toBe(false);
+    if (!r2.ok) expect(r2.erro).toMatch(/Já existe um fornecedor ativo/i);
+    expect((await db.select().from(chatAcoes).where(eq(chatAcoes.id, id2)))[0].situacao).toBe("falhou");
+    const bellagio = (await db.select().from(fornecedores)).filter((x) => x.nome.toLowerCase().includes("bell"));
+    expect(bellagio).toHaveLength(1);
+
+    // Concorrente: duas propostas confirmadas em paralelo
+    const p3 = await proporViaChat(f.u.id, "sistema_criar_fornecedor", { ...baseForn, nome: "Receptivo Veneza" });
+    const p4 = await proporViaChat(f.u.id, "sistema_criar_fornecedor", { ...baseForn, nome: "RECEPTIVO VENEZA" });
+    const id3 = idDaProposta(p3.res);
+    const id4 = idDaProposta(p4.res);
+
+    const [c3, c4] = await Promise.all([
+      comSessao(f.u.id, () => confirmarAcaoChat(id3)),
+      comSessao(f.u.id, () => confirmarAcaoChat(id4)),
+    ]);
+    expect([c3, c4].filter((r) => r.ok)).toHaveLength(1);
+    expect([c3, c4].filter((r) => !r.ok)).toHaveLength(1);
+    const veneza = (await db.select().from(fornecedores)).filter((x) => x.nome.toLowerCase().includes("veneza"));
+    expect(veneza).toHaveLength(1);
+  });
+
+  it("tarefas: confirmações concorrentes serializam a geração de ordem e ambas podem ser concluídas pelo chat", async () => {
+    const p1 = await proporViaChat(f.u.id, "sistema_criar_tarefa", {
+      viagem: codigoVendida,
+      categoria: "conferir",
+      item: "Tarefa paralela A",
+      fazer: "",
+      prazoData: "",
+      prazoDiasAntes: null,
+      dia: "",
+      responsavel: "",
+      observacao: "",
+    });
+    const p2 = await proporViaChat(f.u.id, "sistema_criar_tarefa", {
+      viagem: codigoVendida,
+      categoria: "conferir",
+      item: "Tarefa paralela B",
+      fazer: "",
+      prazoData: "",
+      prazoDiasAntes: null,
+      dia: "",
+      responsavel: "",
+      observacao: "",
+    });
+    const id1 = idDaProposta(p1.res);
+    const id2 = idDaProposta(p2.res);
+
+    const [r1, r2] = await Promise.all([
+      comSessao(f.u.id, () => confirmarAcaoChat(id1)),
+      comSessao(f.u.id, () => confirmarAcaoChat(id2)),
+    ]);
+    expect(r1.ok).toBe(true);
+    expect(r2.ok).toBe(true);
+
+    const criadas = await db
+      .select()
+      .from(tarefas)
+      .where(and(eq(tarefas.viagemId, f.viagemId), isNull(tarefas.excluidoEm)));
+    const tA = criadas.find((t) => t.item === "Tarefa paralela A")!;
+    const tB = criadas.find((t) => t.item === "Tarefa paralela B")!;
+    expect(tA).toBeDefined();
+    expect(tB).toBeDefined();
+    expect(tA.ordem).not.toBe(tB.ordem);
+
+    // Ambas conseguem ser concluídas pelo chat sem ambiguidade de ordem
+    const pcA = await proporViaChat(f.u.id, "sistema_concluir_tarefa", { viagem: codigoVendida, ordem: tA.ordem });
+    const pcB = await proporViaChat(f.u.id, "sistema_concluir_tarefa", { viagem: codigoVendida, ordem: tB.ordem });
+    expect(await comSessao(f.u.id, () => confirmarAcaoChat(idDaProposta(pcA.res)))).toMatchObject({ ok: true });
+    expect(await comSessao(f.u.id, () => confirmarAcaoChat(idDaProposta(pcB.res)))).toMatchObject({ ok: true });
+  });
+
+  it("expiração: proposta que vence enquanto aguarda FOR UPDATE é recusada sem executar", async () => {
+    const p = await proporViaChat(f.u.id, "sistema_criar_comunicado", {
+      setor: "Geral",
+      texto: "Comunicado que expira na fila da trava",
+      passo: "",
+    });
+    const id = idDaProposta(p.res);
+    await db
+      .update(chatAcoes)
+      .set({ expiraEm: new Date(Date.now() + 250) })
+      .where(eq(chatAcoes.id, id));
+
+    let travado!: () => void;
+    const aguardandoTrava = new Promise<void>((resolve) => {
+      travado = resolve;
+    });
+    let soltarTrava!: () => void;
+    const manterTrava = new Promise<void>((resolve) => {
+      soltarTrava = resolve;
+    });
+
+    const segurador = sql.begin(async (tx) => {
+      await tx`select id from chat_acoes where id = ${id} for update`;
+      travado();
+      await manterTrava;
+    });
+
+    await aguardandoTrava;
+    // Inicia confirmação ANTES do prazo, mas bloqueia no FOR UPDATE até depois do vencimento.
+    const promessaConfirmar = comSessao(f.u.id, () => confirmarAcaoChat(id));
+    await new Promise((r) => setTimeout(r, 400));
+    soltarTrava();
+    await segurador;
+
+    const resultado = await promessaConfirmar;
+    expect(resultado).toEqual({ ok: false, erro: "Esta ação expirou. Peça de novo." });
+    expect((await db.select().from(chatAcoes).where(eq(chatAcoes.id, id)))[0].situacao).toBe("expirada");
+    expect(await db.select().from(avisosComunicados)).toHaveLength(0);
+  });
+
+  it("negociação: proposta pré-venda não abre negociação pós-venda V2 se a viagem for vendida antes do clique", async () => {
+    const ps = await db.select({ id: pessoas.id }).from(pessoas).where(eq(pessoas.clienteId, clienteId));
+    const orc = await comSessao(f.u.id, () =>
+      criarOrcamento({ clienteId, destino: "França", inicio: "2027-10-10", fim: "2027-10-18", passageiros: [ps[0].id] }),
+    );
+    if (!orc.ok) throw new Error(orc.erro);
+    const fornId = await fornecedorPadrao(f.u.id);
+    const itemRes = await comSessao(f.u.id, () =>
+      salvarItem(orc.id, { tipo: "Hotelaria", servico: "Le Bristol", cidade: "Paris", diarias: 5 }),
+    );
+    if (!itemRes.ok) throw new Error(itemRes.erro);
+    await comSessao(f.u.id, () => salvarCotacao(itemRes.id, { valor: "15000,00", moeda: "BRL", fornecedorId: fornId }));
+    const env = await comSessao(f.u.id, () =>
+      enviarParaAprovacao(orc.id, { forma: { tipo: "pix", parcelas: 1 }, alteracao: "Versão inicial" }),
+    );
+    if (!env.ok) throw new Error(env.erro);
+    const ap = await comSessao(f.d.id, () => aprovar(env.id));
+    if (!ap.ok) throw new Error(ap.erro);
+
+    // Propõe enquanto APROVADO (cartão exibe "Voltar orçamento para edição")
+    const pNeg = await proporViaChat(f.u.id, "sistema_registrar_negociacao", {
+      viagem: orc.codigo,
+      motivo: "Cliente quer incluir transfer privado",
+    });
+    expect(pNeg.res.ok).toBe(true);
+    if (pNeg.res.ok) {
+      expect(pNeg.res.propostas[0].linhas).toContainEqual(["Ação", "Voltar orçamento para edição"]);
+    }
+    const idNeg = idDaProposta(pNeg.res);
+
+    // Venda é fechada antes de confirmar a proposta no chat
+    const venda = await comSessao(f.u.id, () =>
+      fecharVenda(orc.id, { aceiteEm: "2026-12-01", forma: { tipo: "pix", parcelas: 1 } }),
+    );
+    if (!venda.ok) throw new Error(venda.erro);
+
+    const exec = await comSessao(f.u.id, () => confirmarAcaoChat(idNeg));
+    expect(exec.ok).toBe(false);
+    if (!exec.ok) expect(exec.erro).toMatch(/foi vendida desde a proposta/i);
+    expect((await db.select().from(chatAcoes).where(eq(chatAcoes.id, idNeg)))[0].situacao).toBe("falhou");
+    expect(await db.select().from(negociacoes).where(eq(negociacoes.viagemId, orc.id))).toHaveLength(0);
+    expect((await db.select().from(viagens).where(eq(viagens.id, orc.id)))[0].notaCliente).toBeNull();
+  });
+
+  it("adicionar serviço: recusa orçamento aprovado e viagem vendida (mesmo com negociação aberta), na proposta e na confirmação", async () => {
+    // 1) Viagem vendida COM negociação aberta: recusada na proposta
+    const neg = await comSessao(f.u.id, () => registrarNegociacao(f.viagemId, "Cliente pediu troca de quarto"));
+    if (!neg.ok) throw new Error(neg.erro);
+    const pVendNeg = await proporViaChat(f.u.id, "sistema_adicionar_servico", {
+      viagem: codigoVendida,
+      tipo: "Transfer",
+      servico: "Transfer extra pós-venda",
+      cidade: "Roma",
+      checkin: "",
+      checkout: "",
+      diarias: null,
+    });
+    expect(pVendNeg.res.ok && pVendNeg.res.propostas.length === 0).toBe(true);
+    expect(resultadoDe(pVendNeg.pedidos[1]).is_error).toBe(true);
+
+    // 2) Orçamento em edição → propõe adicionar serviço; antes de confirmar, orçamento é aprovado
+    const ps = await db.select({ id: pessoas.id }).from(pessoas).where(eq(pessoas.clienteId, clienteId));
+    const orc = await comSessao(f.u.id, () =>
+      criarOrcamento({ clienteId, destino: "Espanha", inicio: "2027-11-10", fim: "2027-11-16", passageiros: [ps[0].id] }),
+    );
+    if (!orc.ok) throw new Error(orc.erro);
+    const fornId = await fornecedorPadrao(f.u.id);
+    const itemRes = await comSessao(f.u.id, () =>
+      salvarItem(orc.id, { tipo: "Hotelaria", servico: "Rosewood Villa Magna", cidade: "Madri", diarias: 4 }),
+    );
+    if (!itemRes.ok) throw new Error(itemRes.erro);
+    await comSessao(f.u.id, () => salvarCotacao(itemRes.id, { valor: "18000,00", moeda: "BRL", fornecedorId: fornId }));
+
+    // Propõe enquanto em_edicao
+    const pEmEdicao = await proporViaChat(f.u.id, "sistema_adicionar_servico", {
+      viagem: orc.codigo,
+      tipo: "Passeio",
+      servico: "Museu do Prado privado",
+      cidade: "Madri",
+      checkin: "2027-11-12",
+      checkout: "",
+      diarias: null,
+    });
+    const idServ = idDaProposta(pEmEdicao.res);
+
+    // Envia e aprova o orçamento antes de confirmar
+    const env = await comSessao(f.u.id, () =>
+      enviarParaAprovacao(orc.id, { forma: { tipo: "pix", parcelas: 1 }, alteracao: "Versão 1" }),
+    );
+    if (!env.ok) throw new Error(env.erro);
+    const ap = await comSessao(f.d.id, () => aprovar(env.id));
+    if (!ap.ok) throw new Error(ap.erro);
+
+    // 2a) Nova proposta enquanto aprovado é recusada
+    const pAprov = await proporViaChat(f.u.id, "sistema_adicionar_servico", {
+      viagem: orc.codigo,
+      tipo: "Transfer",
+      servico: "Transfer Madri",
+      cidade: "Madri",
+      checkin: "",
+      checkout: "",
+      diarias: null,
+    });
+    expect(pAprov.res.ok && pAprov.res.propostas.length === 0).toBe(true);
+    expect(resultadoDe(pAprov.pedidos[1]).is_error).toBe(true);
+
+    // 2b) Confirmar a proposta aberta antes da aprovação falha e NÃO devolve a viagem para edição
+    const exec = await comSessao(f.u.id, () => confirmarAcaoChat(idServ));
+    expect(exec.ok).toBe(false);
+    expect((await db.select().from(chatAcoes).where(eq(chatAcoes.id, idServ)))[0].situacao).toBe("falhou");
+    expect((await db.select().from(viagens).where(eq(viagens.id, orc.id)))[0].status).toBe("aprovado");
+    const itensDepois = await db
+      .select()
+      .from(itensViagem)
+      .where(and(eq(itensViagem.viagemId, orc.id), eq(itensViagem.servico, "Museu do Prado privado")));
+    expect(itensDepois).toHaveLength(0);
   });
 });

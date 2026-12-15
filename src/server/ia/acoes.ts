@@ -120,7 +120,7 @@ export async function proporAcao(
 
     if (ehAcaoSistema(tipo)) {
       const prep = await prepararPropostaSistema(ctx, tipo, v.data);
-      if ("erro" in prep) return prep;
+      if ("erro" in prep) return { erro: prot(prep.erro) };
       viagemId = prep.viagemId;
       alvo = prep.alvo;
       dados = prep.dados;

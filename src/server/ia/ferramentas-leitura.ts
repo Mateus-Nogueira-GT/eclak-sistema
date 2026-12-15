@@ -8,9 +8,10 @@ import { formatarPercentual, formatarReais } from "@/domain/dinheiro";
 import { ROTULO_MODALIDADE, TIPOS_SERVICO, type TipoServico } from "@/domain/fornecedores";
 import { consultarGuia, TOPICOS_GUIA, type TopicoGuia } from "@/domain/ia-guia";
 import { protegerTexto } from "@/domain/ia-privacidade";
+import { veCamadaEstrategica } from "@/domain/perfis";
 import { ROTULO_IDIOMA } from "@/domain/roteiro";
 import { dataBr, ROTULO_CATEGORIA, ROTULO_SITUACAO_TAREFA } from "@/domain/tarefas";
-import { ErroAcesso, exigirPerfil } from "@/server/auth";
+import { ErroAcesso, exigirPerfil, type UsuarioAtual } from "@/server/auth";
 import { avisosDaCentral } from "@/server/avisos/central";
 import { db } from "@/server/db/client";
 import { fornecedores } from "@/server/db/schema";
@@ -90,7 +91,7 @@ export const FERRAMENTAS_LEITURA_GERAIS: FerramentaIA[] = [
   {
     name: "consultar_roteiro_e_dailies",
     description:
-      "Consulta o roteiro (status, idioma, fuso, abertura e dias) e todos os dailies de uma viagem pelo código completo (ECL-0001-01).",
+      "Consulta o roteiro (status, idioma, fuso, abertura, hotéis e dias com cidade e atividades) e todos os dailies de uma viagem pelo código completo (ECL-0001-01), distinguindo data programada de envio (programadoParaEnviarEm) e data efetivamente enviada (enviadoEm).",
     input_schema: {
       type: "object",
       properties: {
@@ -174,7 +175,7 @@ export const FERRAMENTAS_LEITURA_GERAIS: FerramentaIA[] = [
   {
     name: "listar_propostas",
     description:
-      "Lista as propostas em andamento (aprovadas aguardando cliente, em ajustes solicitados pelo cliente e vendidas nos últimos 30 dias).",
+      "Lista as propostas em andamento (aprovadas aguardando cliente, em ajustes solicitados pelo cliente e vendidas nos últimos 30 dias), respeitando o nível de acesso do perfil (dados financeiros e de conferência apenas para perfis com acesso financeiro/estratégico).",
     input_schema: {
       type: "object",
       properties: {},
@@ -295,6 +296,7 @@ async function executarRoteiroEDailies(entrada: { viagem: string }) {
   if (!rot || !dai) throw new ErroConsulta(`Viagem ${entrada.viagem} não encontrada.`);
 
   const r = rot.roteiro;
+  const cidadePorData = new Map(dai.dias.map((d) => [d.data, d.cidade]));
   return {
     viagem: v.codigo,
     cliente: v.cliente,
@@ -312,6 +314,7 @@ async function executarRoteiroEDailies(entrada: { viagem: string }) {
           hoteis: r.conteudo.hoteis.map((h) => ({ cidade: h.cidade, nome: h.nome, entrada: h.entrada, saida: h.saida })),
           dias: r.conteudo.dias.slice(0, MAX_DIAS_ROTEIRO).map((d) => ({
             data: d.data,
+            cidade: cidadePorData.get(d.data) ?? rot.cabecalho.destino,
             titulo: d.titulo,
             atividades: d.itens.map((i) => ({ hora: i.hora, titulo: i.titulo })),
           })),
@@ -323,7 +326,9 @@ async function executarRoteiroEDailies(entrada: { viagem: string }) {
       dia: d.rotuloDia,
       cidade: d.cidade,
       trocaDeHotel: d.troca,
-      enviarEm: d.dataEnvio,
+      programadoParaEnviarEm: d.dataEnvio,
+      enviadoEm: d.daily?.enviadoEm ? dataBr(dataEmCuiaba(new Date(d.daily.enviadoEm))) : null,
+      enviadoPor: d.daily?.enviadoPor ?? null,
       situacao: d.estado.rotulo,
       plantao: d.daily?.plantao?.nome ?? null,
       texto: d.daily?.texto ? d.daily.texto.slice(0, MAX_TEXTO_DAILY) : null,
@@ -453,8 +458,9 @@ async function executarListarAvisos(entrada: { setor: "" | "todos" | Setor }) {
   };
 }
 
-async function executarListarPropostas() {
+async function executarListarPropostas(usuario: UsuarioAtual) {
   const lista = await listarPropostas();
+  const estrategico = veCamadaEstrategica(usuario.perfil);
   return {
     total: lista.length,
     propostas: lista.slice(0, MAX_PROPOSTAS).map((p) => ({
@@ -467,10 +473,14 @@ async function executarListarPropostas() {
       consultor: p.consultor,
       estado: p.estado === "aguardando" ? "Aguardando cliente" : p.estado === "ajustes" ? "Ajustes do cliente" : "Vendida",
       versao: p.numeroVersao,
-      forma: p.forma,
-      valorAoCliente: reais(p.precoCliente),
       notaCliente: p.notaCliente,
-      ...(p.estado === "vendida" ? { conferidaPeloFinanceiro: p.conferencia.conferidaEm !== null } : {}),
+      ...(estrategico
+        ? {
+            forma: p.forma,
+            valorAoCliente: reais(p.precoCliente),
+            ...(p.estado === "vendida" ? { conferidaPeloFinanceiro: p.conferencia.conferidaEm !== null } : {}),
+          }
+        : {}),
     })),
   };
 }
@@ -517,7 +527,7 @@ export async function executarLeituraGeral(
         saida = await executarListarAvisos(v.data as { setor: "" | "todos" | Setor });
         break;
       case "listar_propostas":
-        saida = await executarListarPropostas();
+        saida = await executarListarPropostas(ctx.usuario);
         break;
     }
 

@@ -197,7 +197,7 @@ export const FERRAMENTAS_ACAO_SISTEMA: FerramentaIA[] = [
   {
     name: "sistema_adicionar_servico",
     description:
-      "Propõe adicionar um serviço (Hotelaria, Transfer, Trem, Carro, Passeio, Ingresso, Seguro, Aéreo ou Outro) a uma viagem editável (em edição, devolvida, aprovada ou vendida com negociação aberta).",
+      "Propõe adicionar um serviço (Hotelaria, Transfer, Trem, Carro, Passeio, Ingresso, Seguro, Aéreo ou Outro) a um orçamento em edição ou devolvido pelo Diretor.",
     input_schema: {
       type: "object",
       properties: {
@@ -260,6 +260,7 @@ type ResponsavelResolvido =
 
 async function resolverResponsavelPorNome(
   valor: string,
+  prot: (s: string) => string,
 ): Promise<{ ok: true; valor: ResponsavelResolvido; rotulo: string } | { ok: false; erro: string }> {
   const norm = normalizarBusca(valor);
   if (!norm) return { ok: true, valor: null, rotulo: "Sem responsável" };
@@ -276,16 +277,16 @@ async function resolverResponsavelPorNome(
   if (casados.length === 0) {
     return {
       ok: false,
-      erro: `Responsável "${valor}" não encontrado entre usuários ativos. Ativos: ${ativos.map((u) => u.nome).join(", ") || "nenhum"}.`,
+      erro: `Responsável "${prot(valor)}" não encontrado entre usuários ativos. Ativos: ${ativos.map((u) => prot(u.nome)).join(", ") || "nenhum"}.`,
     };
   }
   if (casados.length > 1) {
     return {
       ok: false,
-      erro: `Mais de um usuário combina com "${valor}": ${casados.map((u) => u.nome).join(", ")}. Informe o nome completo.`,
+      erro: `Mais de um usuário combina com "${prot(valor)}": ${casados.map((u) => prot(u.nome)).join(", ")}. Informe o nome completo.`,
     };
   }
-  return { ok: true, valor: { tipo: "usuario", id: casados[0].id, nome: casados[0].nome }, rotulo: casados[0].nome };
+  return { ok: true, valor: { tipo: "usuario", id: casados[0].id, nome: casados[0].nome }, rotulo: prot(casados[0].nome) };
 }
 
 function montarPrazo(prazoData: string, prazoDiasAntes: number | null): Prazo | null {
@@ -317,6 +318,7 @@ async function obterViagemCompletaPorCodigo(codigo: string) {
 async function localizarTarefaAberta(
   viagemId: string,
   ordem: number,
+  prot: (s: string) => string,
 ): Promise<
   | { erro: string }
   | {
@@ -348,7 +350,7 @@ async function localizarTarefaAberta(
   if (linhas.length === 0) return { erro: `Tarefa #${ordem} não encontrada nesta viagem.` };
   if (linhas.length > 1) return { erro: `Há mais de uma tarefa com ordem #${ordem} nesta viagem; faça a alteração pela tela de tarefas.` };
   const t = linhas[0];
-  if (t.concluidaEm) return { erro: `A tarefa #${ordem} ("${t.item}") já está concluída.` };
+  if (t.concluidaEm) return { erro: `A tarefa #${ordem} ("${prot(t.item)}") já está concluída.` };
   const prazo: Prazo | null =
     t.prazoTipo === "data" && t.prazoData
       ? { tipo: "data", data: t.prazoData }
@@ -361,7 +363,7 @@ async function localizarTarefaAberta(
       ordem: t.ordem,
       item: t.item,
       prazo,
-      responsavel: t.customerCare ? "Customer Care" : (t.responsavelNome ?? "Sem responsável"),
+      responsavel: t.customerCare ? "Customer Care" : (t.responsavelNome ? prot(t.responsavelNome) : "Sem responsável"),
     },
   };
 }
@@ -399,7 +401,7 @@ export async function prepararPropostaSistema(
     const v = await obterViagemCompletaPorCodigo(d.viagem);
     if (!v) return { erro: "Viagem não encontrada." };
     if (v.status !== "vendida") return { erro: "A viagem ainda não foi vendida (tarefas só existem em viagens vendidas)." };
-    const resp = await resolverResponsavelPorNome(d.responsavel);
+    const resp = await resolverResponsavelPorNome(d.responsavel, prot);
     if (!resp.ok) return { erro: resp.erro };
     const prazo = montarPrazo(d.prazoData, d.prazoDiasAntes);
     const item = prot(d.item);
@@ -435,7 +437,7 @@ export async function prepararPropostaSistema(
     const v = await obterViagemCompletaPorCodigo(d.viagem);
     if (!v) return { erro: "Viagem não encontrada." };
     if (v.status !== "vendida") return { erro: "A viagem ainda não foi vendida." };
-    const loc = await localizarTarefaAberta(v.id, d.ordem);
+    const loc = await localizarTarefaAberta(v.id, d.ordem, prot);
     if ("erro" in loc) return loc;
     const t = loc.tarefa;
     return {
@@ -463,14 +465,14 @@ export async function prepararPropostaSistema(
     const v = await obterViagemCompletaPorCodigo(d.viagem);
     if (!v) return { erro: "Viagem não encontrada." };
     if (v.status !== "vendida") return { erro: "A viagem ainda não foi vendida." };
-    const loc = await localizarTarefaAberta(v.id, d.ordem);
+    const loc = await localizarTarefaAberta(v.id, d.ordem, prot);
     if ("erro" in loc) return loc;
     const t = loc.tarefa;
 
     let responsavelDados: { tipo: "usuario"; id: string } | { tipo: "customer_care" } | null = null;
     let novoResponsavelRotulo = "";
     if (d.alterarResponsavel) {
-      const resp = await resolverResponsavelPorNome(d.responsavel);
+      const resp = await resolverResponsavelPorNome(d.responsavel, prot);
       if (!resp.ok) return { erro: resp.erro };
       responsavelDados = resp.valor
         ? resp.valor.tipo === "customer_care"
@@ -625,12 +627,12 @@ export async function prepararPropostaSistema(
         const casados = exatos.length > 0 ? exatos : ps.filter((p) => normalizarBusca(p.nome).includes(norm));
         if (casados.length === 0) {
           return {
-            erro: `Passageiro "${nomePedido}" não pertence ao cliente ${cli.codigo}. Pessoas do cliente: ${ps.map((p) => p.nome).join(", ")}.`,
+            erro: `Passageiro "${prot(nomePedido)}" não pertence ao cliente ${cli.codigo}. Pessoas do cliente: ${ps.map((p) => prot(p.nome)).join(", ")}.`,
           };
         }
         if (casados.length > 1) {
           return {
-            erro: `Nome de passageiro ambíguo ("${nomePedido}"): ${casados.map((p) => p.nome).join(", ")}.`,
+            erro: `Nome de passageiro ambíguo ("${prot(nomePedido)}"): ${casados.map((p) => prot(p.nome)).join(", ")}.`,
           };
         }
         if (!vistos.has(casados[0].id)) {
@@ -677,14 +679,15 @@ export async function prepararPropostaSistema(
     if (v.status === "aguardando_aprovacao") {
       return { erro: "Orçamento aguardando aprovação. Peça ao Diretor para devolver antes de adicionar serviços." };
     }
-    if (v.status === "vendida") {
-      const emAndamento = await db.transaction((tx) => negociacaoEmAndamentoNa(tx, v.id));
-      if (!emAndamento) {
-        return { erro: "A viagem já foi vendida. Registre uma negociação antes de adicionar novos serviços." };
-      }
-      if (emAndamento.situacao !== "aberta") {
-        return { erro: "A negociação desta viagem já foi enviada ao Diretor. Aguarde a decisão." };
-      }
+    if (v.status === "aprovado") {
+      return {
+        erro: "Este orçamento já está aprovado. Pelo chat só adiciono serviços em orçamentos em edição ou devolvidos (registre primeiro o retorno do cliente ou edite na tela da viagem).",
+      };
+    }
+    if (v.status !== "em_edicao" && v.status !== "devolvido") {
+      return {
+        erro: "Pelo chat só adiciono serviços em orçamentos em edição ou devolvidos. Para viagens vendidas, faça a alteração na tela da viagem.",
+      };
     }
 
     const servico = prot(d.servico);
@@ -736,14 +739,15 @@ export async function prepararPropostaSistema(
       if (emAndamento) return { erro: "Já existe uma negociação em andamento para esta viagem." };
     }
     const motivo = prot(d.motivo);
+    const modoEsperado = v.status === "vendida" ? "pos_venda" : "pre_venda";
     return {
       viagemId: v.id,
       alvo: {
         viagem: v.codigo,
         situacaoAtual: ROTULOS_STATUS_ORCAMENTO[v.status],
-        acao: v.status === "vendida" ? "Abrir negociação pós-venda (V2)" : "Voltar orçamento para edição",
+        acao: modoEsperado === "pos_venda" ? "Abrir negociação pós-venda (V2)" : "Voltar orçamento para edição",
       },
-      dados: { motivo },
+      dados: { motivo, modoEsperado },
     };
   }
 
@@ -985,6 +989,7 @@ export async function executarAcaoSistemaNa(
         diarias: typeof dados.diarias === "number" ? dados.diarias : null,
       },
       extras.regras,
+      { somenteEdicaoOuDevolvido: true },
     );
     if (ehFalhaItem(r)) return { ok: false, erro: r.erro };
     return {
@@ -997,7 +1002,10 @@ export async function executarAcaoSistemaNa(
   if (tipo === "sistema_registrar_negociacao") {
     if (!acao.viagemId) return { ok: false, erro: "Viagem não encontrada." };
     const motivo = typeof dados.motivo === "string" ? dados.motivo : "";
-    const r = await registrarNegociacaoNa(tx, usuario.id, acao.viagemId, motivo);
+    const modoEsperado =
+      dados.modoEsperado === "pre_venda" || dados.modoEsperado === "pos_venda" ? dados.modoEsperado : null;
+    if (!modoEsperado) return { ok: false, erro: "Os dados desta proposta não são mais válidos. Peça de novo." };
+    const r = await registrarNegociacaoNa(tx, usuario.id, acao.viagemId, motivo, modoEsperado);
     if ("erro" in r) return { ok: false, erro: r.erro };
     return {
       ok: true,
@@ -1008,21 +1016,27 @@ export async function executarAcaoSistemaNa(
 
   // sistema_criar_fornecedor
   const tarifaStr = typeof dados.tarifaFixa === "string" ? dados.tarifaFixa : "0";
-  const r = await criarFornecedorNa(tx, usuario.id, {
-    nome: String(dados.nome ?? ""),
-    tipos: (dados.tipos as TipoServico[]) ?? [],
-    cidade: (dados.cidade as string | null) ?? null,
-    modalidade: dados.modalidade as Modalidade,
-    comissaoPct: String(dados.comissaoPct ?? "0.000"),
-    tarifaFixa: BigInt(tarifaStr),
-    descontoAVista: (dados.descontoAVista as string | null) ?? null,
-    operacaoFinanceiraOperadora: (dados.operacaoFinanceiraOperadora as string | null) ?? null,
-    contatoNome: (dados.contatoNome as string | null) ?? null,
-    contatoTelefone: null,
-    contatoEmail: (dados.contatoEmail as string | null) ?? null,
-    plantao: (dados.plantao as string | null) ?? null,
-    observacoes: (dados.observacoes as string | null) ?? null,
-  });
+  const r = await criarFornecedorNa(
+    tx,
+    usuario.id,
+    {
+      nome: String(dados.nome ?? ""),
+      tipos: (dados.tipos as TipoServico[]) ?? [],
+      cidade: (dados.cidade as string | null) ?? null,
+      modalidade: dados.modalidade as Modalidade,
+      comissaoPct: String(dados.comissaoPct ?? "0.000"),
+      tarifaFixa: BigInt(tarifaStr),
+      descontoAVista: (dados.descontoAVista as string | null) ?? null,
+      operacaoFinanceiraOperadora: (dados.operacaoFinanceiraOperadora as string | null) ?? null,
+      contatoNome: (dados.contatoNome as string | null) ?? null,
+      contatoTelefone: null,
+      contatoEmail: (dados.contatoEmail as string | null) ?? null,
+      plantao: (dados.plantao as string | null) ?? null,
+      observacoes: (dados.observacoes as string | null) ?? null,
+    },
+    { exigirNomeUnico: true },
+  );
+  if ("erro" in r) return { ok: false, erro: r.erro };
   return {
     ok: true,
     link: linkInternoSeguro(`/fornecedores/${r.id}`),

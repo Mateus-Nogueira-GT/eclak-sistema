@@ -240,12 +240,22 @@ export async function registrarNegociacaoNa(
   usuarioId: string,
   viagemId: string,
   motivo: string,
+  modoEsperado?: "pre_venda" | "pos_venda",
 ): Promise<{ modo: "pre_venda" | "pos_venda" } | Falha> {
   const v = await travarViagem(tx, viagemId);
   if (!v) return { ok: false, erro: "Orçamento não encontrado" };
   if (v.status === "vendida") {
+    if (modoEsperado === "pre_venda") {
+      return {
+        ok: false,
+        erro: "Esta viagem foi vendida desde a proposta. Peça de novo para abrir uma negociação pós-venda.",
+      };
+    }
     const a = await abrirNegociacaoNa(tx, usuarioId, v, motivo);
     return "erro" in a ? a : { modo: "pos_venda" };
+  }
+  if (modoEsperado === "pos_venda") {
+    return { ok: false, erro: "A situação desta viagem mudou desde a proposta. Peça de novo." };
   }
   if (v.status === "aguardando_aprovacao") return { ok: false, erro: MSG_AGUARDANDO_DIRETOR };
   if (v.status !== "aprovado" || !v.versaoAprovadaId) {

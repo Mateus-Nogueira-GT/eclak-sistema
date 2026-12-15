@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db, sql } from "@/server/db/client";
-import { chatAcoes, chatAnexos, clientes, viagens } from "@/server/db/schema";
+import { chatAcoes, chatAnexos, clientes, tarefas, viagens } from "@/server/db/schema";
 import { criarUsuarioTeste, limparBanco } from "../helpers/db";
 
 describe("schema chat_acoes e chat_anexos", () => {
@@ -139,5 +139,20 @@ describe("schema chat_acoes e chat_anexos", () => {
         expiraEm,
       }),
     ).rejects.toThrow();
+  });
+
+  it("tarefas_viagem_ordem_ativa_unica recusa duas tarefas ativas com mesma ordem na viagem", async () => {
+    await db.insert(tarefas).values({ viagemId, categoria: "conferir", item: "Primeira", ordem: 1 });
+    await expect(
+      db.insert(tarefas).values({ viagemId, categoria: "conferir", item: "Duplicada", ordem: 1 }),
+    ).rejects.toThrow();
+    // Tarefa excluída não colide no índice parcial
+    await db.insert(tarefas).values({
+      viagemId,
+      categoria: "conferir",
+      item: "Excluída",
+      ordem: 1,
+      excluidoEm: new Date(),
+    });
   });
 });

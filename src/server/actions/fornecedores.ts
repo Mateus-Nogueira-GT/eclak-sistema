@@ -42,7 +42,8 @@ async function salvar(
   try {
     r = await db.transaction(async (tx) => {
       if (id === undefined) {
-        return (await criarFornecedorNa(tx, usuarioId, p.data)).id;
+        const criado = await criarFornecedorNa(tx, usuarioId, p.data);
+        return "erro" in criado ? null : criado.id;
       }
       const [antes] = await tx
         .select()

@@ -5,6 +5,11 @@ import { registrarAuditoria } from "@/server/auditoria";
 import type { Transacao } from "@/server/db/client";
 import { tarefas, usuarios } from "@/server/db/schema";
 
+/** Serializa a numeração `ordem` das tarefas de uma viagem até o fim da transação (evita ordens duplicadas). */
+export async function travarOrdemTarefasNa(tx: Transacao, viagemId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`tarefas:ordem:${viagemId}`}))`);
+}
+
 /** Colunas do prazo a partir do `Prazo` do domínio. */
 export function colunasDoPrazo(prazo: TarefaAutomatica["prazo"]) {
   return {
@@ -41,6 +46,7 @@ export async function criarTarefasAutomaticas(
   origem: "venda" | "roteiro",
 ): Promise<number> {
   if (lista.length === 0) return 0;
+  await travarOrdemTarefasNa(tx, viagem.id);
   const [max] = await tx
     .select({ n: sql<number>`coalesce(max(${tarefas.ordem}), 0)::int` })
     .from(tarefas)

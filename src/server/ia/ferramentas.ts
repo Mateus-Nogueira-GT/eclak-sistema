@@ -369,7 +369,7 @@ export async function executarFerramenta(
   if (ehLeituraDrive(nome)) return executarLeituraDrive(nome, entrada, ctx);
   if (ehTipoAcaoChat(nome)) {
     const r = await proporAcao(ctx, nome, entrada);
-    if ("erro" in r) return { conteudo: r.erro, erro: true };
+    if ("erro" in r) return { conteudo: protegerTexto(r.erro, ctx.conhecidos), erro: true };
     return { conteudo: MSG_PROPOSTA_REGISTRADA, erro: false, proposta: r.proposta };
   }
   if (!(nome in ENTRADAS)) return { conteudo: `Ferramenta ${nome} não existe.`, erro: true };

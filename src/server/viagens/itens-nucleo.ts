@@ -8,6 +8,7 @@ import type { Transacao } from "@/server/db/client";
 import { itensViagem, vendas, versoesPrecificacao, viagens } from "@/server/db/schema";
 import { regrasDaVersao } from "@/server/queries/regras";
 import { proximaOrdem, sincronizarTaxaRoteiro } from "@/server/taxa-roteiro";
+import { travarViagem } from "@/server/trava-viagem";
 import { negociacaoEmAndamentoNa } from "@/server/vendas/negociacao";
 
 // Núcleo transacional de edição de viagem e inclusão de itens (server-only), compartilhado entre
@@ -34,14 +35,31 @@ const semControle = (x: Record<string, unknown>) => Object.fromEntries(Object.en
  * Em `aguardando_aprovacao` recusa. A `vendida` só com negociação `aberta` (§6.4): sem ela, `MSG_VIAGEM_VENDIDA`
  * (R11); com ela no Diretor, "Negociação enviada ao Diretor. Aguarde a decisão.".
  */
-export async function travarViagemEdicaoNa(tx: Transacao, viagemId: string): Promise<ViagemLinha | FalhaItemViagem> {
-  const [v] = await tx
-    .select()
-    .from(viagens)
-    .where(and(eq(viagens.id, viagemId), isNull(viagens.excluidoEm)))
-    .for("update");
+export async function travarViagemEdicaoNa(
+  tx: Transacao,
+  viagemId: string,
+  opcoes?: { somenteEdicaoOuDevolvido?: boolean },
+): Promise<ViagemLinha | FalhaItemViagem> {
+  const v = opcoes?.somenteEdicaoOuDevolvido
+    ? await travarViagem(tx, viagemId)
+    : (
+        await tx
+          .select()
+          .from(viagens)
+          .where(and(eq(viagens.id, viagemId), isNull(viagens.excluidoEm)))
+          .for("update")
+      )[0] ?? null;
   if (!v) return ORCAMENTO_NAO_ENCONTRADO;
   if (v.status === "aguardando_aprovacao") return AGUARDANDO_APROVACAO;
+  if (opcoes?.somenteEdicaoOuDevolvido) {
+    if (v.status !== "em_edicao" && v.status !== "devolvido") {
+      return {
+        ok: false,
+        erro: "Pelo chat só é possível adicionar serviços em orçamentos em edição ou devolvidos.",
+      };
+    }
+    return v;
+  }
   if (v.status === "vendida") {
     const n = await negociacaoEmAndamentoNa(tx, v.id);
     if (!n) return VIAGEM_VENDIDA_FALHA;
@@ -89,8 +107,9 @@ export async function criarItemViagemNa(
   viagemId: string,
   dados: ItemValidado,
   regras: Regras,
+  opcoes?: { somenteEdicaoOuDevolvido?: boolean },
 ): Promise<{ id: string } | FalhaItemViagem> {
-  const v = await travarViagemEdicaoNa(tx, viagemId);
+  const v = await travarViagemEdicaoNa(tx, viagemId, opcoes);
   if (ehFalhaItem(v)) return v;
   const agora = new Date();
   const [linha] = await tx

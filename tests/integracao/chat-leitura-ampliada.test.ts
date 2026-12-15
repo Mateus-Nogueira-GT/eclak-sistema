@@ -1,16 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
-import { formatarCodigoCliente } from "@/domain/clientes";
+import { formatarCodigoCliente, hojeEmCuiaba } from "@/domain/clientes";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { criarComunicado } from "@/server/actions/avisos";
 import { conversar } from "@/server/actions/chat";
+import { gerarDaily, marcarEnviado } from "@/server/actions/dailies";
+import { cancelarFatura, emitirFatura } from "@/server/actions/faturas";
 import { salvarFornecedor } from "@/server/actions/fornecedores";
-import { criarRoteiro } from "@/server/actions/roteiros";
+import { criarRoteiro, salvarRoteiro } from "@/server/actions/roteiros";
 import { criarTarefa } from "@/server/actions/tarefas";
 import { usuarioAtivoPorId } from "@/server/auth";
 import { db } from "@/server/db/client";
-import { clientes, pessoas, viagens } from "@/server/db/schema";
+import { clientes, dailies, faturas, parcelasReceber, pessoas, roteiros, viagens } from "@/server/db/schema";
 import { conhecidosDoSistema } from "@/server/ia/alcance";
 import { executarFerramenta, ferramentasDoChat } from "@/server/ia/ferramentas";
 import { FERRAMENTAS_DIRETOR, FERRAMENTAS_FINANCEIRO, FERRAMENTAS_GESTAO } from "@/server/ia/ferramentas-financeiro";
@@ -222,10 +224,204 @@ describe("leituras ampliadas, guia, zero UUID e zero PII (R-A5, R-A6, R-A8)", ()
     expect(av.comunicados.some((c: { texto: string }) => c.texto.includes("janela"))).toBe(true);
     expect(av.comunicados.some((c: { texto: string }) => c.texto.includes("boleto"))).toBe(false);
 
-    // Propostas
-    const props = JSON.parse(resultadoDe(pedidos[1], 8).content);
+    // Propostas (Consultor não recebe dados financeiros: sem valorAoCliente, forma nem conferidaPeloFinanceiro)
+    const propRes = resultadoDe(pedidos[1], 8);
+    const props = JSON.parse(propRes.content);
     expect(props.total).toBe(1);
     expect(props.propostas[0].codigo).toBe(codigoViagem);
+    expect(props.propostas[0].valorAoCliente).toBeUndefined();
+    expect(props.propostas[0].forma).toBeUndefined();
+    expect(props.propostas[0].conferidaPeloFinanceiro).toBeUndefined();
+    expect(propRes.content).not.toMatch(/valorAoCliente|conferidaPeloFinanceiro|R\$|Boleto/i);
+  });
+
+  it("listar_propostas: Consultor e Operacional não recebem dados financeiros; Diretor e Financeiro recebem", async () => {
+    const op = await criarUsuarioTeste("operacional");
+    for (const u of [f.u, op]) {
+      const pedidos = provedorFalso([
+        { parada: "tool_use", conteudo: [usoDe("p1", "listar_propostas", {})] },
+        { parada: "end_turn", texto: "Ok.", conteudo: [textoDe("Ok.")] },
+      ]);
+      await comSessao(u.id, () => conversar([{ de: "eu", texto: "Liste as propostas" }]));
+      const r = resultadoDe(pedidos[1], 0);
+      expect(r.is_error).toBeUndefined();
+      const dados = JSON.parse(r.content);
+      expect(dados.total).toBe(1);
+      expect(Object.keys(dados.propostas[0]).sort()).toEqual([
+        "cliente",
+        "codigo",
+        "consultor",
+        "destino",
+        "estado",
+        "fim",
+        "inicio",
+        "notaCliente",
+        "passageiros",
+        "versao",
+      ]);
+      expect(r.content).not.toMatch(/valorAoCliente|"forma"|conferidaPeloFinanceiro|R\$|Boleto/i);
+    }
+
+    for (const u of [f.fin, f.d]) {
+      const pedidos = provedorFalso([
+        { parada: "tool_use", conteudo: [usoDe("p1", "listar_propostas", {})] },
+        { parada: "end_turn", texto: "Ok.", conteudo: [textoDe("Ok.")] },
+      ]);
+      await comSessao(u.id, () => conversar([{ de: "eu", texto: "Liste as propostas" }]));
+      const r = resultadoDe(pedidos[1], 0);
+      const dados = JSON.parse(r.content);
+      expect(dados.propostas[0]).toMatchObject({
+        codigo: codigoViagem,
+        forma: expect.stringMatching(/Boleto/i),
+        valorAoCliente: expect.stringMatching(/^R\$ /),
+        conferidaPeloFinanceiro: true,
+      });
+    }
+  });
+
+  it("consultar_lancamentos: datas parciais respeitam o intervalo do mês (não colapsam para 1 dia)", async () => {
+    const hoje = hojeEmCuiaba();
+    const [ano, mes] = hoje.split("-").map(Number);
+    const prefixoMes = hoje.slice(0, 8);
+    const fimMesAtual = new Date(Date.UTC(ano, mes, 0)).toISOString().slice(0, 10);
+
+    // Ajusta as 2 parcelas da fixture para os dias 02 e 15 do mês atual.
+    await db.update(parcelasReceber).set({ vencimento: `${prefixoMes}02` }).where(eq(parcelasReceber.id, f.parcelas[0].id));
+    await db.update(parcelasReceber).set({ vencimento: `${prefixoMes}15` }).where(eq(parcelasReceber.id, f.parcelas[1].id));
+
+    const pedidos = provedorFalso([
+      {
+        parada: "tool_use",
+        conteudo: [
+          usoDe("l1", "consultar_lancamentos", { lado: "receber", situacao: "", de: `${prefixoMes}01`, ate: "", busca: "" }),
+          usoDe("l2", "consultar_lancamentos", { lado: "receber", situacao: "", de: "", ate: `${prefixoMes}10`, busca: "" }),
+          usoDe("l3", "consultar_lancamentos", { lado: "receber", situacao: "", de: "2027-03-05", ate: "", busca: "" }),
+          usoDe("l4", "consultar_lancamentos", { lado: "receber", situacao: "", de: "2027-03-20", ate: "2027-03-10", busca: "" }),
+        ],
+      },
+      { parada: "end_turn", texto: "Ok.", conteudo: [textoDe("Ok.")] },
+    ]);
+
+    await comSessao(f.d.id, () => conversar([{ de: "eu", texto: "Confira os lançamentos" }]));
+
+    const r1 = JSON.parse(resultadoDe(pedidos[1], 0).content);
+    expect(r1.periodo).toEqual({ de: `${prefixoMes}01`, ate: fimMesAtual });
+    expect(r1.totalLinhas).toBe(2);
+    expect(r1.linhas.map((l: { vencimento: string }) => l.vencimento).sort()).toEqual([`${prefixoMes}02`, `${prefixoMes}15`]);
+
+    const r2 = JSON.parse(resultadoDe(pedidos[1], 1).content);
+    expect(r2.periodo).toEqual({ de: `${prefixoMes}01`, ate: `${prefixoMes}10` });
+    expect(r2.totalLinhas).toBe(1);
+    expect(r2.linhas[0].vencimento).toBe(`${prefixoMes}02`);
+
+    const r3 = JSON.parse(resultadoDe(pedidos[1], 2).content);
+    expect(r3.periodo).toEqual({ de: "2027-03-05", ate: "2027-03-31" });
+
+    const r4 = resultadoDe(pedidos[1], 3);
+    expect(r4.is_error).toBe(true);
+    expect(r4.content).toMatch(/anterior/i);
+  });
+
+  it("consultar_faturas_e_notas: localiza faturas canceladas por filtro situacao e por busca de número", async () => {
+    const emitida = await comSessao(f.fin.id, () => emitirFatura(f.vendaId));
+    if (!emitida.ok) throw new Error(emitida.erro);
+    const [fatDb] = await db.select().from(faturas).where(eq(faturas.numero, emitida.numero));
+    const canc = await comSessao(f.fin.id, () => cancelarFatura(fatDb.id, "Correção de razão social solicitada"));
+    if (!canc.ok) throw new Error(canc.erro);
+
+    const pedidos = provedorFalso([
+      {
+        parada: "tool_use",
+        conteudo: [
+          usoDe("f1", "consultar_faturas_e_notas", { visao: "faturas", busca: "", situacao: "canceladas" }),
+          usoDe("f2", "consultar_faturas_e_notas", { visao: "faturas", busca: String(emitida.numero), situacao: "" }),
+          usoDe("f3", "consultar_faturas_e_notas", { visao: "faturas", busca: "", situacao: "emitidas" }),
+        ],
+      },
+      { parada: "end_turn", texto: "Ok.", conteudo: [textoDe("Ok.")] },
+    ]);
+
+    await comSessao(f.fin.id, () => conversar([{ de: "eu", texto: "Cadê a fatura cancelada?" }]));
+
+    const r1Raw = resultadoDe(pedidos[1], 0);
+    expect(r1Raw.is_error).toBeUndefined();
+    expect(r1Raw.content).not.toMatch(UUID_RE);
+    expect(r1Raw.content).not.toContain("529.982.247-25");
+    const r1 = JSON.parse(r1Raw.content);
+    expect(r1.total).toBe(1);
+    expect(r1.faturas[0]).toMatchObject({
+      numero: emitida.numero,
+      cancelada: true,
+      canceladaEm: expect.stringMatching(/^\d{2}\/\d{2}\/\d{4}$/),
+      motivoCancelamento: "Correção de razão social solicitada",
+    });
+
+    // Busca por número com situacao "" encontra a fatura cancelada (histórico).
+    const r2 = JSON.parse(resultadoDe(pedidos[1], 1).content);
+    expect(r2.situacao).toBe("todas");
+    expect(r2.total).toBe(1);
+    expect(r2.faturas[0]).toMatchObject({ numero: emitida.numero, cancelada: true });
+
+    // Filtro explícito "emitidas" exclui a cancelada.
+    const r3 = JSON.parse(resultadoDe(pedidos[1], 2).content);
+    expect(r3.total).toBe(0);
+  });
+
+  it("consultar_roteiro_e_dailies: inclui cidade por dia do roteiro e distingue programadoParaEnviarEm de enviadoEm", async () => {
+    const [rotDb] = await db.select().from(roteiros).where(eq(roteiros.viagemId, f.viagemId));
+    const conteudoComHotel = {
+      ...rotDb.conteudo,
+      hoteis: [
+        {
+          cidade: "Florença",
+          nome: "Hotel Savoy",
+          entrada: "2027-08-14",
+          saida: "2027-08-17",
+          horaCheckin: "15:00",
+          horaCheckout: "11:00",
+          mapa: null,
+        },
+      ],
+    };
+    const salvou = await comSessao(f.u.id, () =>
+      salvarRoteiro(
+        rotDb.id,
+        { idioma: rotDb.idioma, fuso: rotDb.fuso, abertura: rotDb.abertura, conteudo: conteudoComHotel },
+        rotDb.atualizadoEm.toISOString(),
+      ),
+    );
+    if (!salvou.ok) throw new Error(salvou.erro);
+
+    // Gera e envia o daily do primeiro dia (2027-08-14); o segundo dia (2027-08-15) segue pendente.
+    const g = await comSessao(f.u.id, () => gerarDaily(rotDb.id, "2027-08-14"));
+    if (!g.ok) throw new Error(g.erro);
+    const [d1] = await db.select().from(dailies).where(eq(dailies.data, "2027-08-14"));
+    const env = await comSessao(f.u.id, () => marcarEnviado(d1.id));
+    if (!env.ok) throw new Error(env.erro);
+
+    const pedidos = provedorFalso([
+      { parada: "tool_use", conteudo: [usoDe("rd1", "consultar_roteiro_e_dailies", { viagem: codigoViagem })] },
+      { parada: "end_turn", texto: "Ok.", conteudo: [textoDe("Ok.")] },
+    ]);
+    await comSessao(f.u.id, () => conversar([{ de: "eu", texto: "Quando o primeiro daily foi enviado?" }]));
+
+    const rd = JSON.parse(resultadoDe(pedidos[1], 0).content);
+    expect(rd.roteiro.dias[0]).toMatchObject({ data: "2027-08-14", cidade: "Florença" });
+    expect(rd.dailies[0]).toMatchObject({
+      data: "2027-08-14",
+      cidade: "Florença",
+      programadoParaEnviarEm: "2027-08-13",
+      enviadoEm: expect.stringMatching(/^\d{2}\/\d{2}\/\d{4}$/),
+      enviadoPor: "Teste consultor",
+    });
+    expect(rd.dailies[0].enviarEm).toBeUndefined();
+    expect(rd.dailies[1]).toMatchObject({
+      data: "2027-08-15",
+      cidade: "Florença",
+      programadoParaEnviarEm: "2027-08-14",
+      enviadoEm: null,
+      enviadoPor: null,
+    });
   });
 
   it("defesa em profundidade: consultor e fin_operacional não conseguem executar ferramentas restritas diretamente", async () => {
@@ -279,7 +475,7 @@ describe("leituras ampliadas, guia, zero UUID e zero PII (R-A5, R-A6, R-A8)", ()
         conteudo: [
           usoDe("l1", "consultar_lancamentos", { lado: "todos", situacao: "", de: "", ate: "", busca: "" }),
           usoDe("cx", "consultar_caixa", {}),
-          usoDe("ft", "consultar_faturas_e_notas", { visao: "a_faturar", busca: "" }),
+          usoDe("ft", "consultar_faturas_e_notas", { visao: "a_faturar", busca: "", situacao: "" }),
           usoDe("rm", "consultar_reembolsos_e_negociacoes", { visao: "reembolsos_abertos" }),
           usoDe("es", "consultar_estoque_e_cartoes", { visao: "estoque" }),
           usoDe("vg", "visao_geral_gestao", { periodo: "ano", incluirDre: true }),

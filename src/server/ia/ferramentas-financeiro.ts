@@ -3,6 +3,7 @@ import { z } from "zod";
 import { dataEmCuiaba, hojeEmCuiaba } from "@/domain/clientes";
 import { dataReal } from "@/domain/clientes-entrada";
 import { formatarPercentual, formatarReais } from "@/domain/dinheiro";
+import { SITUACOES_FATURA } from "@/domain/faturas";
 import { rotuloForma, rotuloSituacao, SITUACOES } from "@/domain/financeiro";
 import { filtroDaUrl } from "@/domain/financeiro-entrada";
 import { protegerTexto } from "@/domain/ia-privacidade";
@@ -42,6 +43,7 @@ const pct = (p: string) => formatarPercentual(p);
 
 const ehFinanceiro = (p: Perfil) => (PERFIS_FINANCEIRO as readonly string[]).includes(p);
 const ehGestao = (p: Perfil) => p === "diretor" || p === "fin_estrategico";
+type SituacaoFatura = (typeof SITUACOES_FATURA)[number];
 
 export const FERRAMENTAS_FINANCEIRO: FerramentaIA[] = [
   {
@@ -57,8 +59,14 @@ export const FERRAMENTAS_FINANCEIRO: FerramentaIA[] = [
           enum: ["", "em_aberto", ...SITUACOES],
           description: '"" para todas, "em_aberto" (vencida, vence hoje e a vencer) ou uma situação específica.',
         },
-        de: { type: "string", description: 'Data inicial AAAA-MM-DD ou "" para início do mês atual.' },
-        ate: { type: "string", description: 'Data final AAAA-MM-DD ou "" para fim do mês atual.' },
+        de: {
+          type: "string",
+          description: 'Data inicial AAAA-MM-DD ou "" para início do mês atual (ou início do mês de ate, se ate for anterior).',
+        },
+        ate: {
+          type: "string",
+          description: 'Data final AAAA-MM-DD ou "" para fim do mês atual (ou fim do mês de de, se de for futuro).',
+        },
         busca: { type: "string", description: 'Pessoa, descrição ou código da viagem; "" para não filtrar.' },
       },
       required: ["lado", "situacao", "de", "ate", "busca"],
@@ -75,14 +83,20 @@ export const FERRAMENTAS_FINANCEIRO: FerramentaIA[] = [
   {
     name: "consultar_faturas_e_notas",
     description:
-      'Consulta vendas pendentes de faturar ("a_faturar"), faturas emitidas ("faturas") ou notas fiscais ("notas_fiscais"), até 25 itens, sem CPF/CNPJ.',
+      'Consulta vendas pendentes de faturar ("a_faturar"), faturas ("faturas", incluindo emitidas, canceladas ou todas) ou notas fiscais ("notas_fiscais"), até 25 itens, sem CPF/CNPJ.',
     input_schema: {
       type: "object",
       properties: {
         visao: { type: "string", enum: ["a_faturar", "faturas", "notas_fiscais"] },
         busca: { type: "string", description: 'Número, nome/destinatário ou código de viagem; "" para não filtrar.' },
+        situacao: {
+          type: "string",
+          enum: ["", ...SITUACOES_FATURA],
+          description:
+            'Usado na visão "faturas": "emitidas", "canceladas", "todas" ou "" (padrão: "todas" quando busca está preenchida para localizar histórico/canceladas, e "emitidas" quando busca está vazia).',
+        },
       },
-      required: ["visao", "busca"],
+      required: ["visao", "busca", "situacao"],
       additionalProperties: false,
     },
     strict: true,
@@ -165,6 +179,7 @@ const ENTRADAS = {
     .object({
       visao: z.enum(["a_faturar", "faturas", "notas_fiscais"]),
       busca: z.string().trim().max(100),
+      situacao: z.enum(["", ...SITUACOES_FATURA]).optional().default(""),
     })
     .strict(),
   consultar_reembolsos_e_negociacoes: z
@@ -206,6 +221,11 @@ function permitidoPara(nome: NomeFinGestao, perfil: Perfil): boolean {
   return ehFinanceiro(perfil);
 }
 
+function fimDoMesIso(data: string): string {
+  const [a, m] = data.split("-").map(Number);
+  return new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
+}
+
 async function executarLancamentos(e: {
   lado: "pagar" | "receber" | "todos";
   situacao: "" | "em_aberto" | (typeof SITUACOES)[number];
@@ -215,8 +235,8 @@ async function executarLancamentos(e: {
 }) {
   const hoje = hojeEmCuiaba();
   const base = filtroDaUrl({}, hoje);
-  const de = e.de || base.de;
-  const ate = e.ate || (e.de ? e.de : base.ate);
+  const de = e.de || (e.ate && e.ate < base.de ? `${e.ate.slice(0, 8)}01` : base.de);
+  const ate = e.ate || (de > base.ate ? fimDoMesIso(de) : base.ate);
   if (ate < de) return { erroMensagem: "A data final não pode ser anterior à data inicial." };
   const res = await listarLancamentos({
     ...base,
@@ -300,7 +320,11 @@ async function executarCaixa() {
   };
 }
 
-async function executarFaturasENotas(e: { visao: "a_faturar" | "faturas" | "notas_fiscais"; busca: string }) {
+async function executarFaturasENotas(e: {
+  visao: "a_faturar" | "faturas" | "notas_fiscais";
+  busca: string;
+  situacao: "" | SituacaoFatura;
+}) {
   if (e.visao === "a_faturar") {
     const fila = await vendasParaFaturar();
     const filtrada = e.busca
@@ -326,12 +350,14 @@ async function executarFaturasENotas(e: { visao: "a_faturar" | "faturas" | "nota
     };
   }
   if (e.visao === "faturas") {
+    const situacao: SituacaoFatura = e.situacao || (e.busca ? "todas" : "emitidas");
     const res = await listarFaturas({
-      situacao: "emitidas",
+      situacao,
       ...(e.busca ? { busca: e.busca } : {}),
       pagina: 1,
     });
     return {
+      situacao,
       total: res.totalLinhas,
       faturas: res.linhas.slice(0, MAX_FATURAS).map((f) => ({
         numero: f.numero,
@@ -345,6 +371,8 @@ async function executarFaturasENotas(e: { visao: "a_faturar" | "faturas" | "nota
         emitidaEm: dataBr(dataEmCuiaba(f.emitidaEm)),
         complementarDe: f.complementarDe,
         cancelada: f.canceladaEm !== null,
+        canceladaEm: f.canceladaEm ? dataBr(dataEmCuiaba(f.canceladaEm)) : null,
+        motivoCancelamento: f.motivoCancelamento,
       })),
     };
   }
@@ -576,7 +604,7 @@ export async function executarLeituraFinanceiroOuGestao(
         break;
       case "consultar_faturas_e_notas":
         saida = await executarFaturasENotas(
-          v.data as { visao: "a_faturar" | "faturas" | "notas_fiscais"; busca: string },
+          v.data as { visao: "a_faturar" | "faturas" | "notas_fiscais"; busca: string; situacao: "" | SituacaoFatura },
         );
         break;
       case "consultar_reembolsos_e_negociacoes":
