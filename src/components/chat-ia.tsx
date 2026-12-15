@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Paperclip, Send, X } from "lucide-react";
 import { ACEITA_ANEXO, tamanhoLegivel } from "@/domain/anexos";
@@ -11,7 +12,7 @@ import {
   rodapeDoChat,
   saudacaoDoChat,
 } from "@/domain/chat";
-import type { Proposta } from "@/domain/chat-acoes";
+import { linkInternoSeguro, type Proposta } from "@/domain/chat-acoes";
 import { conversar } from "@/server/actions/chat";
 import { cancelarAcaoChat, confirmarAcaoChat } from "@/server/actions/chat-acoes";
 import { anexarNoChat, removerAnexoDoChat } from "@/server/actions/chat-anexos";
@@ -90,11 +91,13 @@ function CartaoProposta({
   estado,
   onConfirmar,
   onCancelar,
+  onAbrirInterno,
 }: {
   proposta: Proposta;
   estado: EstadoProposta;
   onConfirmar: () => void;
   onCancelar: () => void;
+  onAbrirInterno: () => void;
 }) {
   const [expiradaLocal, setExpiradaLocal] = useState(false);
 
@@ -146,16 +149,31 @@ function CartaoProposta({
       {faseAtual.fase === "feita" && (
         <div className="mt-3 rounded-[5px] border border-agua/30 bg-white px-2.5 py-2 text-[13px] text-texto">
           <p className="font-medium text-agua">Feito: {faseAtual.texto}</p>
-          {faseAtual.link && (
-            <a
-              href={faseAtual.link}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-1 inline-block text-[12.5px] font-semibold text-verde hover:underline"
-            >
-              Abrir no Drive
-            </a>
-          )}
+          {faseAtual.link &&
+            (() => {
+              const interno = linkInternoSeguro(faseAtual.link);
+              if (interno) {
+                return (
+                  <Link
+                    href={interno}
+                    onClick={onAbrirInterno}
+                    className="mt-1 inline-block text-[12.5px] font-semibold text-verde hover:underline"
+                  >
+                    Abrir no sistema
+                  </Link>
+                );
+              }
+              return (
+                <a
+                  href={faseAtual.link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-1 inline-block text-[12.5px] font-semibold text-verde hover:underline"
+                >
+                  Abrir no Drive
+                </a>
+              );
+            })()}
         </div>
       )}
 
@@ -331,10 +349,7 @@ export function ChatIA({
   if (!aberto) return null;
 
   const visiveis = [{ de: "ia" as const, texto: saudacao }, ...msgs.filter((m) => !m.oculto)];
-  const placeholder =
-    driveLigado
-      ? "Pergunte ou peça uma ação"
-      : "Pergunte sobre viagens, tarefas ou dailies";
+  const placeholder = "Pergunte, tire uma dúvida ou peça uma ação";
 
   return (
     <>
@@ -390,6 +405,7 @@ export function ChatIA({
                       estado={estados[p.id] ?? { fase: "pendente" }}
                       onConfirmar={() => confirmar(p)}
                       onCancelar={() => cancelar(p)}
+                      onAbrirInterno={onFechar}
                     />
                   ))}
               </div>

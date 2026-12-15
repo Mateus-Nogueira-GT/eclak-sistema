@@ -25,16 +25,12 @@ import {
   criarItemViagemNa,
   ehFalhaItem as ehFalha,
   marcarViagemAlteradaNa as marcarAlterada,
-  NEGOCIACAO_ENVIADA_FALHA as NEGOCIACAO_ENVIADA,
   ORCAMENTO_NAO_ENCONTRADO,
   regrasDaTaxaViagemNa as regrasDaTaxaNa,
   travarViagemEdicaoNa as travarViagemEdicao,
-  VIAGEM_VENDIDA_FALHA as VENDIDA,
   type FalhaItemViagem as Falha,
-  type ViagemLinha,
 } from "@/server/viagens/itens-nucleo";
 import { regrasVigentes } from "@/server/queries/regras";
-import { negociacaoEmAndamentoNa } from "@/server/vendas/negociacao";
 import { sincronizarTaxaRoteiro } from "@/server/taxa-roteiro";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).

@@ -14,7 +14,6 @@ import { avisosDaCentral } from "@/server/avisos/central";
 import { criarComunicadoNa, resolverComunicadoNa } from "@/server/avisos/comunicados";
 import { db, type Transacao } from "@/server/db/client";
 import {
-  clientes,
   dailies,
   fornecedores,
   pessoas,

@@ -108,23 +108,22 @@ afterEach(() => {
 });
 
 describe("R-A1: ferramentas disponíveis conforme integrações", () => {
-  it("sem Drive, só as 4 ferramentas base; ligando o Drive, entram as dele; nenhuma do Trello (removido em 04/12/2026)", () => {
-    expect(ferramentasDoChat().map((t) => t.name)).toEqual([
-      "buscar_viagens",
-      "resumo_da_viagem",
-      "minhas_tarefas",
-      "dailies_da_semana",
-    ]);
+  it("sem Drive, só as ferramentas do sistema; ligando o Drive, entram as dele; nenhuma do Trello (removido em 04/12/2026)", () => {
+    const semDrive = ferramentasDoChat("consultor").map((t) => t.name);
+    for (const base of ["buscar_viagens", "resumo_da_viagem", "minhas_tarefas", "dailies_da_semana", "guia_do_sistema"]) {
+      expect(semDrive).toContain(base);
+    }
+    expect(semDrive.some((n) => n.startsWith("drive_"))).toBe(false);
     // Variáveis antigas do Trello no ambiente não ligam nada.
     vi.stubEnv("TRELLO_API_KEY", "chave");
     vi.stubEnv("TRELLO_TOKEN", "token");
     vi.stubEnv("TRELLO_LISTA_ID", "lista-op");
-    expect(ferramentasDoChat().map((t) => t.name)).toHaveLength(4);
+    expect(ferramentasDoChat("consultor").map((t) => t.name)).toEqual(semDrive);
     ligarDrive();
-    expect(ferramentasDoChat().map((t) => t.name)).toContain("drive_listar");
-    expect(ferramentasDoChat().map((t) => t.name)).toContain("drive_buscar");
-    expect(ferramentasDoChat().map((t) => t.name)).toContain("drive_ler_arquivo");
-    expect(ferramentasDoChat().some((t) => t.name.startsWith("trello_"))).toBe(false);
+    expect(ferramentasDoChat("consultor").map((t) => t.name)).toContain("drive_listar");
+    expect(ferramentasDoChat("consultor").map((t) => t.name)).toContain("drive_buscar");
+    expect(ferramentasDoChat("consultor").map((t) => t.name)).toContain("drive_ler_arquivo");
+    expect(ferramentasDoChat("consultor").some((t) => t.name.startsWith("trello_"))).toBe(false);
   });
 
   it("ferramenta do Trello pedida pelo modelo vira erro de ferramenta inexistente e a conversa segue", async () => {

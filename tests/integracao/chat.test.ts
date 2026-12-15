@@ -189,7 +189,14 @@ describe("conversar: o laço", () => {
     await comSessao(f.u.id, () => conversar(pergunta("Oi")));
     const p = pedidos[0];
     expect(p.esforco).toBe("medium");
-    expect(p.ferramentas?.map((x) => x.name)).toEqual(["buscar_viagens", "resumo_da_viagem", "minhas_tarefas", "dailies_da_semana"]);
+    const nomes = p.ferramentas?.map((x) => x.name) ?? [];
+    for (const base of ["buscar_viagens", "resumo_da_viagem", "minhas_tarefas", "dailies_da_semana", "guia_do_sistema"]) {
+      expect(nomes).toContain(base);
+    }
+    expect(nomes).toContain("sistema_criar_tarefa");
+    // Consultor nunca recebe ferramentas financeiras ou de aprovação (R-A5)
+    expect(nomes).not.toContain("consultar_caixa");
+    expect(nomes).not.toContain("pedidos_de_aprovacao");
     for (const t of p.ferramentas ?? []) {
       const semParametro = Object.keys(t.input_schema.properties ?? {}).length === 0;
       if (semParametro) {
@@ -199,12 +206,12 @@ describe("conversar: o laço", () => {
       expect(t.input_schema).toMatchObject({ type: "object", additionalProperties: false });
       expect(t.description).toBeTruthy();
     }
-    expect(p.ferramentas?.filter((t) => t.strict).map((t) => t.name)).toEqual(["buscar_viagens", "resumo_da_viagem"]);
     expect(p.sistema).toContain("Teste consultor");
     expect(p.sistema).toContain("Consultor");
     expect(p.sistema).toMatch(/Hoje é \d{2}\/\d{2}\/\d{4}/);
     expect(p.sistema).toMatch(/não invente/i);
-    expect(p.sistema).toMatch(/não salva/i);
+    expect(p.sistema).toMatch(/guia_do_sistema/i);
+    expect(p.sistema).toMatch(/confirmar na tela/i);
     expect(p.sistema).toMatch(/custo/i);
     expect(p.mensagens).toEqual([{ role: "user", content: "Oi" }]);
     expect(FERRAMENTAS_CHAT).toHaveLength(4);

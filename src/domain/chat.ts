@@ -82,7 +82,8 @@ export function saudacaoDoChat({ drive }: { drive: boolean }): string {
 }
 
 /** Rodapé do painel do chat (spec 2026-12-15 §9). */
-export function rodapeDoChat(_opcoes: { drive: boolean }): string {
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- mantém a assinatura compatível com chamadores antigos
+export function rodapeDoChat(opcoes: { drive: boolean }): string {
   return "Segue o seu nível de acesso. Nenhuma ação é executada sem a sua confirmação. A conversa some ao recarregar a página.";
 }
 
