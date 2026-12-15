@@ -21,6 +21,7 @@ import { listarOrcamentos, obterPrecificacao, type OrcamentoLista } from "@/serv
 import { ehLeituraDrive, executarLeituraDrive, FERRAMENTAS_ACAO_DRIVE, FERRAMENTAS_LEITURA_DRIVE } from "./ferramentas-drive";
 import { ehLeituraFinanceiroOuGestao, executarLeituraFinanceiroOuGestao, ferramentasFinanceiroEGestao } from "./ferramentas-financeiro";
 import { ehLeituraGeral, executarLeituraGeral, FERRAMENTAS_LEITURA_GERAIS } from "./ferramentas-leitura";
+import { FERRAMENTAS_ACAO_SISTEMA } from "./acoes-sistema";
 import { MSG_PROPOSTA_REGISTRADA, proporAcao } from "./acoes";
 
 // Ferramentas do chat: as 4 do sistema (sempre só de leitura, R-C6) + as do Drive (se configDrive), seguindo R-A1.
@@ -122,6 +123,7 @@ export function ferramentasDoChat(perfil: Perfil = "consultor"): FerramentaIA[] 
     ...FERRAMENTAS_CHAT,
     ...FERRAMENTAS_LEITURA_GERAIS,
     ...ferramentasFinanceiroEGestao(perfil),
+    ...FERRAMENTAS_ACAO_SISTEMA,
   ];
   if (configDrive()) lista.push(...FERRAMENTAS_LEITURA_DRIVE, ...FERRAMENTAS_ACAO_DRIVE);
   return lista;

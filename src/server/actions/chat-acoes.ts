@@ -1,19 +1,24 @@
 "use server";
 
 import { and, eq, gt } from "drizzle-orm";
-import { ehTipoAcaoChat, EXECUTANDO_PRESO_MIN, resumoDaAcao } from "@/domain/chat-acoes";
+import { revalidatePath } from "next/cache";
+import { ehAcaoSistema, ehTipoAcaoChat, EXECUTANDO_PRESO_MIN, resumoDaAcao } from "@/domain/chat-acoes";
 import { comPerfil, ehUuid } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
+import { invalidarCacheAvisos } from "@/server/avisos/comunicados";
 import { db } from "@/server/db/client";
 import { chatAcoes, type ChatAcao, type ResultadoChatAcao } from "@/server/db/schema";
 import { ErroAlcance, executarAcao, nomesDoAlvo, PERFIS_ACAO_CHAT } from "@/server/ia/acoes";
+import { carregarExtrasSistema, executarAcaoSistemaNa } from "@/server/ia/acoes-sistema";
 import { ERRO_DO_SERVICO } from "@/server/ia/erros-servico";
 import { buscarDoChat } from "@/server/ia/ferramentas";
 import { ErroIntegracao } from "@/server/integracoes/http";
 
 // Só as Server Actions são exportadas. Confirmação e cancelamento de propostas gravadas em `chat_acoes`:
-// nunca passam pelo modelo. A chamada externa roda fora de `db.transaction`, com fencing por `tomado_em`
-// e auditoria na mesma transação do fechamento (sem texto de comentário, descrição ou arquivo).
+// nunca passam pelo modelo.
+// - Ações do Drive (`drive_*`): chamada externa SEMPRE fora de `db.transaction`, com fencing por `tomado_em`.
+// - Ações do sistema (`sistema_*`): execução atômica em uma única `db.transaction` (trava `for update` em `chat_acoes`,
+//   núcleo transacional do domínio, fechamento de `chat_acoes` e auditoria juntos; `revalidatePath` depois do commit).
 
 type Falha = { ok: false; erro: string };
 const NAO_ENCONTRADA: Falha = { ok: false, erro: "Ação não encontrada" };
@@ -27,6 +32,80 @@ export async function confirmarAcaoChat(
 ): Promise<{ ok: true; texto: string; link: string | null; anexoConsumidoId?: string } | Falha> {
   return comPerfil([...PERFIS_ACAO_CHAT], async (usuario) => {
     if (typeof id !== "string" || !ehUuid(id)) return NAO_ENCONTRADA;
+
+    // Pré-leitura leve do tipo: ações do sistema podem precisar de `regrasVigentes()` antes da transação única.
+    const [previa] = await db
+      .select({ tipo: chatAcoes.tipo })
+      .from(chatAcoes)
+      .where(and(eq(chatAcoes.id, id), eq(chatAcoes.usuarioId, usuario.id)))
+      .limit(1);
+    if (!previa) return NAO_ENCONTRADA;
+
+    if (ehAcaoSistema(previa.tipo)) {
+      const extras = await carregarExtrasSistema(previa.tipo);
+      const agora = new Date();
+      type SaidaSistema =
+        | { ok: true; texto: string; link: string | null; caminhosRevalidar: string[]; invalidarAvisos?: boolean }
+        | Falha;
+
+      const saida: SaidaSistema = await db.transaction(async (tx): Promise<SaidaSistema> => {
+        const [atual] = await tx
+          .select()
+          .from(chatAcoes)
+          .where(and(eq(chatAcoes.id, id), eq(chatAcoes.usuarioId, usuario.id)))
+          .for("update");
+        if (!atual) return NAO_ENCONTRADA;
+
+        if (atual.situacao === "pendente" && atual.expiraEm <= agora) {
+          await tx.update(chatAcoes).set({ situacao: "expirada" }).where(eq(chatAcoes.id, atual.id));
+          return EXPIRADA;
+        }
+        if (atual.situacao === "expirada") return EXPIRADA;
+        if (atual.situacao === "feita") return { ok: false, erro: "Esta ação já foi executada." };
+        if (atual.situacao === "cancelada") return { ok: false, erro: "Esta ação foi cancelada." };
+        if (atual.situacao === "falhou") return { ok: false, erro: "Esta ação falhou. Peça de novo." };
+        if (atual.situacao === "executando") return { ok: false, erro: "Esta ação está em execução." };
+
+        const r = await executarAcaoSistemaNa(tx, usuario, atual, extras);
+        const alvoBase = nomesDoAlvo((atual.alvo ?? {}) as Record<string, unknown>);
+        const alvoNomes = r.ok && r.alvoAtualizado ? { ...alvoBase, ...r.alvoAtualizado } : alvoBase;
+        const situacaoFinal = r.ok ? "feita" : "falhou";
+        const resultado: ResultadoChatAcao = r.ok
+          ? { link: r.link }
+          : { classe: "alcance", status: null };
+
+        await tx
+          .update(chatAcoes)
+          .set({ situacao: situacaoFinal, decididoEm: agora, resultado })
+          .where(eq(chatAcoes.id, atual.id));
+        await registrarAuditoria(tx, {
+          usuarioId: usuario.id,
+          tabela: "chat_acoes",
+          registroId: atual.id,
+          acao: "criar",
+          depois: {
+            tipo: atual.tipo,
+            viagem: alvoNomes.viagem ?? null,
+            alvo: alvoNomes,
+            resultado,
+          },
+        });
+
+        if (!r.ok) return { ok: false, erro: r.erro };
+        return {
+          ok: true,
+          texto: resumoDaAcao(atual.tipo as typeof previa.tipo, alvoNomes),
+          link: r.link,
+          caminhosRevalidar: r.caminhosRevalidar,
+          invalidarAvisos: r.invalidarAvisos,
+        };
+      });
+
+      if (!saida.ok) return saida;
+      if (saida.invalidarAvisos) invalidarCacheAvisos();
+      for (const caminho of saida.caminhosRevalidar) revalidatePath(caminho);
+      return { ok: true, texto: saida.texto, link: saida.link };
+    }
 
     const agora = new Date();
     const tomada = await db.transaction(async (tx): Promise<{ ok: true; acao: ChatAcao } | Falha> => {

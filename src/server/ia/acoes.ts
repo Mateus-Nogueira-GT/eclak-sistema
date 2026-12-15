@@ -2,6 +2,7 @@ import "server-only";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import { tamanhoLegivel } from "@/domain/anexos";
 import {
+  ehAcaoSistema,
   ehTipoAcaoChat,
   ENTRADAS_ACAO,
   linhasDaAcao,
@@ -24,6 +25,7 @@ import { clienteDrive, MIME_PASTA, type ClienteDrive, type ItemDrive } from "@/s
 import { ErroIntegracao, type Buscar } from "@/server/integracoes/http";
 import { baixarObjeto, removerObjeto } from "@/server/storage";
 import { descendeDe, refsDaViagem, refsDaViagemPorId, viagemDoItem, type RefsDaViagem } from "./alcance";
+import { prepararPropostaSistema } from "./acoes-sistema";
 import { ERRO_DO_SERVICO } from "./erros-servico";
 import type { ContextoFerramenta } from "./ferramentas";
 
@@ -116,102 +118,110 @@ export async function proporAcao(
     let alvo: Record<string, unknown> = {};
     let dados: Record<string, unknown> = {};
 
-    const cfg = configDrive();
-    if (!cfg) return { erro: "O Google Drive não está configurado." };
-    const drive = clienteDrive(cfg, ctx.buscar, { prazoAte: ctx.prazoAte });
-    const cache = new Map<string, ItemDrive | null>();
+    if (ehAcaoSistema(tipo)) {
+      const prep = await prepararPropostaSistema(ctx, tipo, v.data);
+      if ("erro" in prep) return prep;
+      viagemId = prep.viagemId;
+      alvo = prep.alvo;
+      dados = prep.dados;
+    } else {
+      const cfg = configDrive();
+      if (!cfg) return { erro: "O Google Drive não está configurado." };
+      const drive = clienteDrive(cfg, ctx.buscar, { prazoAte: ctx.prazoAte });
+      const cache = new Map<string, ItemDrive | null>();
 
-    if (tipo === "drive_enviar_arquivo") {
-      const d = v.data as { viagem: string; anexo: string; destino: string; nome?: string };
-      const refs = await refsDaViagem(d.viagem);
-      if (!refs) return { erro: "Viagem não encontrada." };
-      if (!ehUuid(d.anexo)) return { erro: "Anexo não encontrado ou expirado." };
-      const [anexo] = await db
-        .select()
-        .from(chatAnexos)
-        .where(
-          and(
-            eq(chatAnexos.id, d.anexo),
-            eq(chatAnexos.usuarioId, ctx.usuario.id),
-            isNull(chatAnexos.usadoEm),
-            gt(chatAnexos.expiraEm, new Date()),
-          ),
-        )
-        .limit(1);
-      if (!anexo) return { erro: "Anexo não encontrado ou expirado." };
-      const pasta = await resolverPastaDaViagem(drive, cfg.pastaRaizId, refs, d.destino, false, cache);
-      if ("erro" in pasta) return pasta;
-      const baseBruta = d.nome && d.nome.trim() !== "" ? nomeNoDrive(d.nome) : nomeNoDrive(anexo.nome);
-      const nomeProtegido = nomeNoDrive(prot(baseBruta ?? "arquivo"));
-      if (!nomeProtegido) return { erro: "Nome de arquivo inválido." };
-      const nomeFinal = garantirExtensao(nomeProtegido, anexo.mime);
-      viagemId = refs.viagemId;
-      alvo = {
-        viagem: refs.codigo,
-        pastaId: pasta.id,
-        pasta: prot(pasta.nome),
-        anexoId: anexo.id,
-        arquivo: nomeFinal,
-        tamanho: tamanhoLegivel(anexo.tamanho),
-      };
-      dados = { anexoId: anexo.id, pastaId: pasta.id, nome: nomeFinal, mime: anexo.mime, tamanho: anexo.tamanho };
-    } else if (tipo === "drive_criar_pasta") {
-      const d = v.data as { viagem: string; dentroDe: string; nome: string };
-      const refs = await refsDaViagem(d.viagem);
-      if (!refs) return { erro: "Viagem não encontrada." };
-      const dentro = await resolverPastaDaViagem(drive, cfg.pastaRaizId, refs, d.dentroDe, true, cache);
-      if ("erro" in dentro) return dentro;
-      const nomePasta = nomeNoDrive(prot(d.nome));
-      if (!nomePasta) return { erro: "Nome de pasta inválido." };
-      viagemId = refs.viagemId;
-      alvo = { viagem: refs.codigo, dentroDeId: dentro.id, dentroDe: prot(dentro.nome) };
-      dados = { paiId: dentro.id, nome: nomePasta };
-    } else if (tipo === "drive_renomear") {
-      const d = v.data as { arquivo: string; nome: string };
-      const item = await drive.obter(d.arquivo);
-      cache.set(d.arquivo, item);
-      if (!item || !(await descendeDe(drive, item.id, cfg.pastaRaizId, cache))) {
-        return { erro: "Arquivo ou pasta não encontrado." };
+      if (tipo === "drive_enviar_arquivo") {
+        const d = v.data as { viagem: string; anexo: string; destino: string; nome?: string };
+        const refs = await refsDaViagem(d.viagem);
+        if (!refs) return { erro: "Viagem não encontrada." };
+        if (!ehUuid(d.anexo)) return { erro: "Anexo não encontrado ou expirado." };
+        const [anexo] = await db
+          .select()
+          .from(chatAnexos)
+          .where(
+            and(
+              eq(chatAnexos.id, d.anexo),
+              eq(chatAnexos.usuarioId, ctx.usuario.id),
+              isNull(chatAnexos.usadoEm),
+              gt(chatAnexos.expiraEm, new Date()),
+            ),
+          )
+          .limit(1);
+        if (!anexo) return { erro: "Anexo não encontrado ou expirado." };
+        const pasta = await resolverPastaDaViagem(drive, cfg.pastaRaizId, refs, d.destino, false, cache);
+        if ("erro" in pasta) return pasta;
+        const baseBruta = d.nome && d.nome.trim() !== "" ? nomeNoDrive(d.nome) : nomeNoDrive(anexo.nome);
+        const nomeProtegido = nomeNoDrive(prot(baseBruta ?? "arquivo"));
+        if (!nomeProtegido) return { erro: "Nome de arquivo inválido." };
+        const nomeFinal = garantirExtensao(nomeProtegido, anexo.mime);
+        viagemId = refs.viagemId;
+        alvo = {
+          viagem: refs.codigo,
+          pastaId: pasta.id,
+          pasta: prot(pasta.nome),
+          anexoId: anexo.id,
+          arquivo: nomeFinal,
+          tamanho: tamanhoLegivel(anexo.tamanho),
+        };
+        dados = { anexoId: anexo.id, pastaId: pasta.id, nome: nomeFinal, mime: anexo.mime, tamanho: anexo.tamanho };
+      } else if (tipo === "drive_criar_pasta") {
+        const d = v.data as { viagem: string; dentroDe: string; nome: string };
+        const refs = await refsDaViagem(d.viagem);
+        if (!refs) return { erro: "Viagem não encontrada." };
+        const dentro = await resolverPastaDaViagem(drive, cfg.pastaRaizId, refs, d.dentroDe, true, cache);
+        if ("erro" in dentro) return dentro;
+        const nomePasta = nomeNoDrive(prot(d.nome));
+        if (!nomePasta) return { erro: "Nome de pasta inválido." };
+        viagemId = refs.viagemId;
+        alvo = { viagem: refs.codigo, dentroDeId: dentro.id, dentroDe: prot(dentro.nome) };
+        dados = { paiId: dentro.id, nome: nomePasta };
+      } else if (tipo === "drive_renomear") {
+        const d = v.data as { arquivo: string; nome: string };
+        const item = await drive.obter(d.arquivo);
+        cache.set(d.arquivo, item);
+        if (!item || !(await descendeDe(drive, item.id, cfg.pastaRaizId, cache))) {
+          return { erro: "Arquivo ou pasta não encontrado." };
+        }
+        const refs = await viagemDoItem(drive, item.id, cache);
+        if (!refs) return { erro: "Só altero arquivos dentro da pasta de uma viagem do sistema." };
+        if (ehPastaDoSistema(refs, item.id)) return { erro: "As pastas padrão da viagem não podem ser renomeadas." };
+        const novoNome = nomeNoDrive(prot(d.nome));
+        if (!novoNome) return { erro: "Nome inválido." };
+        viagemId = refs.viagemId;
+        alvo = { viagem: refs.codigo, arquivoId: item.id, arquivo: prot(item.nome), link: item.link };
+        dados = { arquivoId: item.id, nome: novoNome };
+      } else if (tipo === "drive_mover") {
+        const d = v.data as { arquivo: string; destino: string };
+        const item = await drive.obter(d.arquivo);
+        cache.set(d.arquivo, item);
+        if (!item || !(await descendeDe(drive, item.id, cfg.pastaRaizId, cache))) {
+          return { erro: "Arquivo ou pasta não encontrado." };
+        }
+        const refs = await viagemDoItem(drive, item.id, cache);
+        if (!refs) return { erro: "Só movo arquivos dentro da pasta de uma viagem do sistema." };
+        if (ehPastaDoSistema(refs, item.id)) return { erro: "As pastas padrão da viagem não podem ser movidas." };
+        const destino = await resolverPastaDaViagem(drive, cfg.pastaRaizId, refs, d.destino, false, cache);
+        if ("erro" in destino) return destino;
+        if (item.mime === MIME_PASTA && (await descendeDe(drive, destino.id, item.id, cache))) {
+          return { erro: "Não é possível mover uma pasta para dentro dela mesma." };
+        }
+        const deId = item.pais[0];
+        if (!deId) return { erro: "Não foi possível identificar a pasta atual do item." };
+        const paiAtual = cache.get(deId) ?? (await drive.obter(deId));
+        cache.set(deId, paiAtual);
+        viagemId = refs.viagemId;
+        alvo = {
+          viagem: refs.codigo,
+          arquivoId: item.id,
+          arquivo: prot(item.nome),
+          deId,
+          de: prot(paiAtual?.nome ?? ""),
+          paraId: destino.id,
+          para: prot(destino.nome),
+          link: item.link,
+        };
+        dados = { arquivoId: item.id, deId, paraId: destino.id };
       }
-      const refs = await viagemDoItem(drive, item.id, cache);
-      if (!refs) return { erro: "Só altero arquivos dentro da pasta de uma viagem do sistema." };
-      if (ehPastaDoSistema(refs, item.id)) return { erro: "As pastas padrão da viagem não podem ser renomeadas." };
-      const novoNome = nomeNoDrive(prot(d.nome));
-      if (!novoNome) return { erro: "Nome inválido." };
-      viagemId = refs.viagemId;
-      alvo = { viagem: refs.codigo, arquivoId: item.id, arquivo: prot(item.nome), link: item.link };
-      dados = { arquivoId: item.id, nome: novoNome };
-    } else if (tipo === "drive_mover") {
-      const d = v.data as { arquivo: string; destino: string };
-      const item = await drive.obter(d.arquivo);
-      cache.set(d.arquivo, item);
-      if (!item || !(await descendeDe(drive, item.id, cfg.pastaRaizId, cache))) {
-        return { erro: "Arquivo ou pasta não encontrado." };
-      }
-      const refs = await viagemDoItem(drive, item.id, cache);
-      if (!refs) return { erro: "Só movo arquivos dentro da pasta de uma viagem do sistema." };
-      if (ehPastaDoSistema(refs, item.id)) return { erro: "As pastas padrão da viagem não podem ser movidas." };
-      const destino = await resolverPastaDaViagem(drive, cfg.pastaRaizId, refs, d.destino, false, cache);
-      if ("erro" in destino) return destino;
-      if (item.mime === MIME_PASTA && (await descendeDe(drive, destino.id, item.id, cache))) {
-        return { erro: "Não é possível mover uma pasta para dentro dela mesma." };
-      }
-      const deId = item.pais[0];
-      if (!deId) return { erro: "Não foi possível identificar a pasta atual do item." };
-      const paiAtual = cache.get(deId) ?? (await drive.obter(deId));
-      cache.set(deId, paiAtual);
-      viagemId = refs.viagemId;
-      alvo = {
-        viagem: refs.codigo,
-        arquivoId: item.id,
-        arquivo: prot(item.nome),
-        deId,
-        de: prot(paiAtual?.nome ?? ""),
-        paraId: destino.id,
-        para: prot(destino.nome),
-        link: item.link,
-      };
-      dados = { arquivoId: item.id, deId, paraId: destino.id };
     }
 
     const expiraEm = new Date(Date.now() + VALIDADE_PROPOSTA_MIN * 60_000);
@@ -245,7 +255,7 @@ export async function proporAcao(
       return { erro: ERRO_DO_SERVICO.drive[e.classe] };
     }
     console.error("Erro ao propor ação no chat", { tipo, code: (e as { code?: string } | null)?.code });
-    return { erro: ERRO_DO_SERVICO.drive.servidor };
+    return { erro: ehAcaoSistema(tipo) ? "Não foi possível preparar esta ação agora." : ERRO_DO_SERVICO.drive.servidor };
   }
 }
 
@@ -262,7 +272,28 @@ const strCampo = (obj: Record<string, unknown>, k: string): string | null => {
   return typeof v === "string" && v !== "" ? v : null;
 };
 
-const CHAVES_ALVO_AUDITORIA = ["de", "para", "viagem", "pasta", "dentroDe", "arquivo", "tamanho"] as const;
+const CHAVES_ALVO_AUDITORIA = [
+  "de",
+  "para",
+  "viagem",
+  "pasta",
+  "dentroDe",
+  "arquivo",
+  "tamanho",
+  "tarefa",
+  "categoria",
+  "prazo",
+  "responsavel",
+  "novoResponsavel",
+  "novoPrazo",
+  "data",
+  "cidade",
+  "setor",
+  "cliente",
+  "periodo",
+  "servico",
+  "fornecedor",
+] as const;
 
 /** Extrai só os nomes seguros do alvo para auditoria e montagem do resumo (nunca texto livre de dados). */
 export function nomesDoAlvo(alvo: Record<string, unknown>): Record<string, string> {
