@@ -4,8 +4,9 @@ import { ehTipoAcaoChat, type Proposta } from "@/domain/chat-acoes";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import { formatarPercentual, formatarReais } from "@/domain/dinheiro";
 import { protegerTexto } from "@/domain/ia-privacidade";
-import { veCamadaEstrategica } from "@/domain/perfis";
+import { veCamadaEstrategica, type Perfil } from "@/domain/perfis";
 import { FORMA_REFERENCIA } from "@/domain/precificacao";
+import { ROTULO_IDIOMA } from "@/domain/roteiro";
 import { ROTULO_CATEGORIA, ROTULO_SITUACAO_TAREFA } from "@/domain/tarefas";
 import { somarDias } from "@/domain/venda";
 import { ROTULOS_STATUS_ORCAMENTO, STATUS_ORCAMENTO } from "@/domain/viagens";
@@ -13,10 +14,13 @@ import { ErroAcesso, type UsuarioAtual } from "@/server/auth";
 import { configDrive } from "@/server/integracoes/config";
 import type { Buscar } from "@/server/integracoes/http";
 import type { FerramentaIA } from "@/server/integracoes/ia";
-import { cabecalhoDaViagem, listarDailies, listarTarefas, tarefasDaViagem } from "@/server/queries/operacao";
+import { caixaDaViagem } from "@/server/queries/caixa-experiencia";
+import { cabecalhoDaViagem, listarDailies, listarTarefas, roteiroDaViagem, tarefasDaViagem } from "@/server/queries/operacao";
 import { obterVendaOperacional, obterViagemVendida } from "@/server/queries/vendas";
 import { listarOrcamentos, obterPrecificacao, type OrcamentoLista } from "@/server/queries/viagens";
 import { ehLeituraDrive, executarLeituraDrive, FERRAMENTAS_ACAO_DRIVE, FERRAMENTAS_LEITURA_DRIVE } from "./ferramentas-drive";
+import { ehLeituraFinanceiroOuGestao, executarLeituraFinanceiroOuGestao, ferramentasFinanceiroEGestao } from "./ferramentas-financeiro";
+import { ehLeituraGeral, executarLeituraGeral, FERRAMENTAS_LEITURA_GERAIS } from "./ferramentas-leitura";
 import { MSG_PROPOSTA_REGISTRADA, proporAcao } from "./acoes";
 
 // Ferramentas do chat: as 4 do sistema (sempre só de leitura, R-C6) + as do Drive (se configDrive), seguindo R-A1.
@@ -112,9 +116,13 @@ export const FERRAMENTAS_CHAT: FerramentaIA[] = [
   },
 ];
 
-/** Lista de ferramentas enviadas ao modelo na pergunta atual (R-A1: as do Drive só entram se configurado). */
-export function ferramentasDoChat(): FerramentaIA[] {
-  const lista: FerramentaIA[] = [...FERRAMENTAS_CHAT];
+/** Lista de ferramentas enviadas ao modelo na pergunta atual (R-A1 Drive + R-A5 perfil). */
+export function ferramentasDoChat(perfil: Perfil = "consultor"): FerramentaIA[] {
+  const lista: FerramentaIA[] = [
+    ...FERRAMENTAS_CHAT,
+    ...FERRAMENTAS_LEITURA_GERAIS,
+    ...ferramentasFinanceiroEGestao(perfil),
+  ];
   if (configDrive()) lista.push(...FERRAMENTAS_LEITURA_DRIVE, ...FERRAMENTAS_ACAO_DRIVE);
   return lista;
 }
@@ -198,12 +206,14 @@ async function resumoDaViagem(usuario: UsuarioAtual, { codigo }: { codigo: strin
   }
   const vendida = l.status === "vendida";
   const estrategico = veCamadaEstrategica(usuario.perfil);
-  const [ficha, cab, venda, operacional, tarefas] = await Promise.all([
+  const [ficha, cab, venda, operacional, tarefas, rot, caixa] = await Promise.all([
     obterPrecificacao(l.id),
     cabecalhoDaViagem(l.id),
     vendida && estrategico ? obterViagemVendida(l.id) : null,
     vendida && !estrategico ? obterVendaOperacional(l.id) : null,
     vendida ? tarefasDaViagem(l.id) : null,
+    vendida ? roteiroDaViagem(l.id) : null,
+    vendida ? caixaDaViagem(l.id) : null,
   ]);
   if (!ficha || !cab) throw new ErroFerramenta(`Viagem ${codigo} não encontrada (ou excluída).`);
   const resumo: Record<string, unknown> = {
@@ -262,6 +272,24 @@ async function resumoDaViagem(usuario: UsuarioAtual, { codigo }: { codigo: strin
       concluidas: tarefas.tarefas.filter((t) => t.situacao === "concluida").length,
     };
   }
+  if (rot?.roteiro) {
+    resumo.roteiro = {
+      status: rot.roteiro.status,
+      idioma: ROTULO_IDIOMA[rot.roteiro.idioma],
+      dias: rot.roteiro.conteudo.dias.length,
+    };
+  }
+  if (caixa) {
+    resumo.caixaExperiencia = {
+      situacao: caixa.situacao,
+      itens: caixa.itens.map((i) => ({
+        nome: i.nome,
+        quantidade: i.quantidade,
+        ...(estrategico && i.custoUnitario !== undefined ? { custoUnitario: reais(i.custoUnitario) } : {}),
+      })),
+      ...(estrategico && caixa.total !== undefined ? { custoTotal: reais(caixa.total) } : {}),
+    };
+  }
   if (estrategico) {
     const e = ficha.estrategico;
     if (e && "erro" in e) resumo.camadaEstrategica = { erroDeCalculo: e.erro };
@@ -291,6 +319,7 @@ async function minhasTarefas() {
     total: lista.length,
     tarefas: lista.slice(0, MAX_TAREFAS).map((t) => ({
       viagem: t.viagem.codigo,
+      ordem: t.ordem,
       destino: t.viagem.destino,
       categoria: ROTULO_CATEGORIA[t.categoria],
       dia: t.dia,
@@ -333,6 +362,8 @@ export async function executarFerramenta(
   entrada: unknown,
   ctx: ContextoFerramenta,
 ): Promise<ResultadoExecucaoFerramenta> {
+  if (ehLeituraGeral(nome)) return executarLeituraGeral(nome, entrada, ctx);
+  if (ehLeituraFinanceiroOuGestao(nome)) return executarLeituraFinanceiroOuGestao(nome, entrada, ctx);
   if (ehLeituraDrive(nome)) return executarLeituraDrive(nome, entrada, ctx);
   if (ehTipoAcaoChat(nome)) {
     const r = await proporAcao(ctx, nome, entrada);

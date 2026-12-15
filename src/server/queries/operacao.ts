@@ -196,6 +196,7 @@ export type ResponsavelTarefa = { tipo: "usuario"; id: string; nome: string } | 
 
 export type TarefaLinha = {
   id: string;
+  ordem: number;
   categoria: CategoriaTarefa;
   /** null = "Geral". */
   dia: string | null;
@@ -275,6 +276,7 @@ function tarefaLinha(l: LinhaDb, inicio: string, hoje: string): TarefaLinha {
   const efetivo = prazoEfetivo(prazo, inicio);
   return {
     id: l.id,
+    ordem: l.ordem,
     categoria: l.categoria,
     dia: l.dia,
     item: l.item,

@@ -149,7 +149,7 @@ export async function conversar(
 
     const conhecidos = await conhecidosDoSistema();
     const drive = configDrive() !== null;
-    const ferramentas = ferramentasDoChat();
+    const ferramentas = ferramentasDoChat(usuario.perfil);
     const conversa: MensagemIA[] = remontar(validadas, conhecidos);
 
     if (anexoIds.length > 0) {
