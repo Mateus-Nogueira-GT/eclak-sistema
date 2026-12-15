@@ -30,29 +30,59 @@ describe("schema chat_acoes e chat_anexos", () => {
     viagemId = v.id;
   });
 
-  it("recusa tipo fora da lista de 10 ferramentas", async () => {
+  it("recusa tipo fora da lista de ferramentas permitidas", async () => {
     await expect(
       sql`insert into chat_acoes (usuario_id, tipo, viagem_id, alvo, dados, expira_em)
           values (${usuarioId}, 'trello_apagar', ${viagemId}, '{}', '{}', now() + interval '15 minutes')`,
     ).rejects.toThrow();
+    await expect(
+      sql`insert into chat_acoes (usuario_id, tipo, viagem_id, alvo, dados, expira_em)
+          values (${usuarioId}, 'financeiro_baixar', ${viagemId}, '{}', '{}', now() + interval '15 minutes')`,
+    ).rejects.toThrow();
   });
 
-  // Os checks do banco ainda listam os tipos do Trello (removido em 04/12/2026; sem migração): o banco os aceita, o código
-  // não os executa (ver chat-execucao.test.ts).
-  it("aceita viagem_id nulo só com trello_criar_cartao e exige viagem_id nas demais", async () => {
-    const [criada] = await db
-      .insert(chatAcoes)
-      .values({
-        usuarioId,
-        tipo: "trello_criar_cartao",
-        viagemId: null,
-        alvo: { listaId: "l1", lista: "Emissão" },
-        dados: { nome: "Cartão avulso", descricao: "" },
-        expiraEm: new Date(Date.now() + 15 * 60_000),
-      })
-      .returning();
-    expect(criada.situacao).toBe("pendente");
-    expect(criada.viagemId).toBeNull();
+  // Os checks do banco ainda listam os tipos do Trello (removido em 04/12/2026) + Drive + as 11 ações do sistema (0077).
+  it("aceita viagem_id nulo só nos tipos sem viagem e exige viagem_id nas demais", async () => {
+    const expiraEm = new Date(Date.now() + 15 * 60_000);
+    for (const tipoSemViagem of [
+      "trello_criar_cartao",
+      "sistema_criar_comunicado",
+      "sistema_resolver_comunicado",
+      "sistema_criar_viagem",
+      "sistema_criar_fornecedor",
+    ]) {
+      const [criada] = await db
+        .insert(chatAcoes)
+        .values({ usuarioId, tipo: tipoSemViagem, viagemId: null, alvo: {}, dados: {}, expiraEm })
+        .returning();
+      expect(criada.situacao).toBe("pendente");
+      expect(criada.viagemId).toBeNull();
+
+      await expect(
+        db.insert(chatAcoes).values({ usuarioId, tipo: tipoSemViagem, viagemId, alvo: {}, dados: {}, expiraEm }),
+      ).rejects.toThrow();
+    }
+
+    for (const tipoComViagem of [
+      "drive_criar_pasta",
+      "sistema_criar_tarefa",
+      "sistema_concluir_tarefa",
+      "sistema_atribuir_tarefa",
+      "sistema_gerar_daily",
+      "sistema_marcar_daily",
+      "sistema_adicionar_servico",
+      "sistema_registrar_negociacao",
+    ]) {
+      const [criada] = await db
+        .insert(chatAcoes)
+        .values({ usuarioId, tipo: tipoComViagem, viagemId, alvo: {}, dados: {}, expiraEm })
+        .returning();
+      expect(criada.viagemId).toBe(viagemId);
+
+      await expect(
+        db.insert(chatAcoes).values({ usuarioId, tipo: tipoComViagem, viagemId: null, alvo: {}, dados: {}, expiraEm }),
+      ).rejects.toThrow();
+    }
 
     await expect(
       db.insert(chatAcoes).values({
@@ -61,18 +91,7 @@ describe("schema chat_acoes e chat_anexos", () => {
         viagemId: null,
         alvo: { cartaoId: "c1", cartao: "ECL-0001-01" },
         dados: { texto: "Oi" },
-        expiraEm: new Date(Date.now() + 15 * 60_000),
-      }),
-    ).rejects.toThrow();
-
-    await expect(
-      db.insert(chatAcoes).values({
-        usuarioId,
-        tipo: "trello_criar_cartao",
-        viagemId,
-        alvo: { listaId: "l1", lista: "Emissão" },
-        dados: { nome: "Cartão avulso", descricao: "" },
-        expiraEm: new Date(Date.now() + 15 * 60_000),
+        expiraEm,
       }),
     ).rejects.toThrow();
   });

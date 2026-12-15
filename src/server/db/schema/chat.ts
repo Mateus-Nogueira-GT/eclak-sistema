@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
-import { SITUACOES_ACAO_CHAT, TAMANHO_MAXIMO_ANEXO_CHAT } from "@/domain/chat-acoes";
+import { SITUACOES_ACAO_CHAT, TAMANHO_MAXIMO_ANEXO_CHAT, TIPOS_ACAO_CHAT, TIPOS_ACAO_SEM_VIAGEM } from "@/domain/chat-acoes";
 import type { ClasseErro } from "@/domain/integracoes";
 import { usuarios } from "./usuarios";
 import { viagens } from "./viagens";
@@ -12,9 +12,8 @@ export type ResultadoChatAcao =
   | { classe: ClasseErro | "desconhecido" | "alcance"; status?: number | null };
 
 /**
- * Tipos aceitos pelo check `chat_acoes_tipo` do banco, na ordem da migração. Os `trello_*` estão sem uso desde a
- * remoção do Trello (04/12/2026) e ficam só para o schema bater com o banco (sem migração). O código usa
- * `TIPOS_ACAO_CHAT` (só Drive); linhas antigas com tipo do Trello são recusadas na confirmação.
+ * Tipos aceitos pelo check `chat_acoes_tipo` do banco. Os `trello_*` estão sem uso desde a remoção do Trello
+ * (04/12/2026) e ficam só para manter compatibilidade com linhas antigas. O código usa `TIPOS_ACAO_CHAT`.
  */
 const TIPOS_ACAO_CHAT_NO_BANCO = [
   "trello_comentar",
@@ -23,15 +22,14 @@ const TIPOS_ACAO_CHAT_NO_BANCO = [
   "trello_mover_cartao",
   "trello_definir_prazo",
   "trello_criar_cartao",
-  "drive_enviar_arquivo",
-  "drive_criar_pasta",
-  "drive_renomear",
-  "drive_mover",
+  ...TIPOS_ACAO_CHAT,
 ] as const;
 
-// Propostas de ação do agente do chat (Drive). O modelo propõe (linha `pendente`); só quem pediu pode confirmar ou
-// cancelar em até 15 min. `tomado_em` faz o fencing da execução. RLS na migração custom 0048. `tipo` é texto: pode
-// trazer um tipo antigo do Trello (ver `ehTipoAcaoChat`).
+const TIPOS_SEM_VIAGEM_NO_BANCO = ["trello_criar_cartao", ...TIPOS_ACAO_SEM_VIAGEM] as const;
+
+// Propostas de ação do agente do chat (Drive e Sistema). O modelo propõe (linha `pendente`); só quem pediu pode
+// confirmar ou cancelar em até 15 min. `tomado_em` faz o fencing da execução do Drive. RLS na migração custom 0048.
+// `tipo` é texto: pode trazer um tipo antigo do Trello (ver `ehTipoAcaoChat`).
 export const chatAcoes = pgTable(
   "chat_acoes",
   {
@@ -54,8 +52,10 @@ export const chatAcoes = pgTable(
     index("chat_acoes_usuario_situacao_idx").on(t.usuarioId, t.situacao),
     index("chat_acoes_situacao_expira_idx").on(t.situacao, t.expiraEm),
     check("chat_acoes_tipo", sql`${t.tipo} IN (${sql.raw(TIPOS_ACAO_CHAT_NO_BANCO.map((x) => `'${x}'`).join(", "))})`),
-    // Sem uso desde a remoção do Trello (04/12/2026): toda ação do Drive tem viagem; fica para bater com o banco.
-    check("chat_acoes_viagem_coerente", sql`(${t.tipo} = 'trello_criar_cartao') = (${t.viagemId} IS NULL)`),
+    check(
+      "chat_acoes_viagem_coerente",
+      sql`(${t.tipo} IN (${sql.raw(TIPOS_SEM_VIAGEM_NO_BANCO.map((x) => `'${x}'`).join(", "))})) = (${t.viagemId} IS NULL)`,
+    ),
     check("chat_acoes_executando_coerente", sql`${t.situacao} <> 'executando' OR ${t.tomadoEm} IS NOT NULL`),
   ],
 );
