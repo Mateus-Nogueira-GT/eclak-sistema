@@ -170,13 +170,22 @@ export function BlocoNegociacao({
   );
 
   if (!n) {
-    if (somenteLeitura) return avisoEl || null;
+    if (somenteLeitura) {
+      return (
+        <div className="mb-6">
+          {avisoEl}
+          <p className="rounded-[6px] border border-linha bg-white px-5 py-3 text-[14px] text-texto">
+            Esta viagem está conciliada. O Financeiro precisa desfazer a conciliação antes de abrir uma negociação para alterar cotações.
+          </p>
+        </div>
+      );
+    }
     return (
       <div className="mb-6">
         {avisoEl}
         <div className="flex flex-wrap items-center gap-3 rounded-[6px] border border-linha bg-white px-5 py-3">
           <p className="mr-auto text-[14px] text-texto">
-            <span className="font-semibold">Negociação.</span> Itens, fornecedores, preço, forma de pagamento e passageiros mudam depois da venda por uma negociação com o cliente.
+            <span className="font-semibold">Negociação.</span> Para adicionar ou alterar cotações após a venda, clique em Registrar negociação. O editor de itens fica disponível quando a negociação estiver aberta.
           </p>
           <RegistrarNegociacao viagemId={ficha.id} />
         </div>
@@ -195,6 +204,7 @@ export function BlocoNegociacao({
             <span className="font-semibold">Negociação enviada ao Diretor{enviada ? ` em ${diaMes(enviada.enviadoEm)}` : ""}</span>
           </p>
           <p className="mt-1">{n.motivo}</p>
+          <p className="mt-2 text-[13px]">As cotações ficam bloqueadas até a decisão sobre a negociação.</p>
         </div>
         {previa}
       </div>

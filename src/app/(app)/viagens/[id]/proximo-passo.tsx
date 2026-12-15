@@ -52,7 +52,7 @@ export function ProximoPasso({
   } else if (temCotados) {
     texto = "Confira os itens e clique em \"Enviar para aprovação\" (abaixo, ao lado das abas).";
   } else {
-    texto = "Na aba \"Itens\", adicione os itens e informe o valor e o fornecedor de cada um (botão \"Cotação\" na linha do item).";
+    texto = "Na aba \"Itens\", adicione os itens e informe o valor e o fornecedor de cada um (botão \"Nova cotação\" na linha do item).";
   }
 
   return (

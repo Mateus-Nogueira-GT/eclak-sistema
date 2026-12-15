@@ -84,9 +84,9 @@ export function Envio({
     cotados === 0
       ? semItens
         ? "Para enviar, adicione os itens da viagem e informe o valor e o fornecedor de cada um."
-        : `${MSG_SEM_ITEM_COTADO}: informe o valor e o fornecedor de cada item (botão "Cotação" na linha do item).`
+        : `${MSG_SEM_ITEM_COTADO}: informe o valor e o fornecedor de cada item (botão "Nova cotação" na linha do item).`
       : ficha.itensSemCotacao.length > 0
-        ? `${msgSemCotacao(ficha.itensSemCotacao[0].servico)}: informe o valor e o fornecedor (botão "Cotação" na linha do item) ou remova o item.`
+        ? `${msgSemCotacao(ficha.itensSemCotacao[0].servico)}: informe o valor e o fornecedor (botão "Nova cotação" na linha do item) ou remova o item.`
         : null;
   const bloqueio = bloqueioItens ?? bloqueioExtra;
 

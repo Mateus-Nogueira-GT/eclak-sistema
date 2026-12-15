@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ChevronDown, ChevronUp, FileText, History, Lock, Pencil, Send } from "lucide-react";
+import { ChevronDown, ChevronUp, FileText, History, Lock, Pencil, Plus, Send } from "lucide-react";
 import { Bilhete } from "@/components/bilhete";
 import { StatusOrcamentoBadge } from "@/components/status-orcamento";
 import { SoGestao, Semaforo } from "@/components/kit";
@@ -67,14 +67,17 @@ export function Painel({
   /** Resposta do último envio de negociação ("Negociação aprovada: V3" / "A negociação foi para o Diretor"). */
   const [aviso, setAviso] = useState<string | null>(null);
   const negociacao = modo === "negociacao";
-  /** Cotação, na barra de etapas: abre a comparação de fornecedores e rola até as abas. */
-  function irParaCotacao() {
-    setAba("comparacao");
-    document.getElementById("cotacao")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  function irParaAba(destino: "vendas" | "comparacao") {
+    setAba(destino);
+    setEnviando(false);
+    const abas = document.getElementById("cotacao");
+    abas?.focus({ preventScroll: true });
+    abas?.scrollIntoView({ block: "start" });
   }
 
   const aguardando = ficha.status === "aguardando_aprovacao";
   const editavel = !aguardando;
+  const versaoAguardandoId = ficha.versoes.find((v) => v.status === "aguardando")?.id ?? null;
   const idsRemovidos = new Set(removidos.map((r) => r.id));
   const temCotados = ficha.itens.some((i) => !i.automatico && i.cotacoes.length > 0);
   const ref = est?.precificacao.porForma[FORMA_REFERENCIA];
@@ -123,10 +126,13 @@ export function Painel({
         consultor={ficha.consultor.nome}
         etapa={ficha.status === "aguardando_aprovacao" || ficha.status === "aprovado" ? "aprovacao" : "precificacao"}
         href={`/viagens/${ficha.id}`}
-        aoIrParaCotacao={irParaCotacao}
+        aoIrParaCotacao={() => irParaAba("comparacao")}
         right={
           <>
             <StatusOrcamentoBadge status={ficha.status} />
+            {editavel && (
+              <Botao variante="secundario" onClick={() => irParaAba("vendas")}><Plus size={15} /> Lançar cotação</Botao>
+            )}
             <Botao variante="secundario" onClick={() => setVersoes((x) => !x)} aria-expanded={versoes}><History size={15} /> Versões</Botao>
             <Botao variante="secundario" onClick={() => setEditando((x) => !x)} disabled={aguardando} title={aguardando ? "Aguardando aprovação: a viagem só pode ser alterada depois que o Diretor decidir." : undefined}>
               <Pencil size={15} /> Alterar viagem
@@ -159,7 +165,7 @@ export function Painel({
         status={ficha.status}
         temCotados={temCotados}
         podeAprovar={podeAprovar}
-        versaoAguardandoId={ficha.versoes.find((v) => v.status === "aguardando")?.id ?? null}
+        versaoAguardandoId={versaoAguardandoId}
         podeFecharVenda={podeFecharVenda}
       />
       {aviso && (
@@ -279,7 +285,17 @@ export function Painel({
         )}
       </div>
 
-      <div id="cotacao" className="mb-4 flex scroll-mt-28 flex-wrap items-center justify-between gap-x-4 gap-y-3">
+      {aguardando && (
+        <p className="mb-3 rounded-[5px] border border-ouro bg-ouro/15 px-4 py-3 text-[14px] text-texto">
+          Você pode comparar as cotações existentes.{" "}
+          {podeAprovar ? (
+            <>Para liberar a edição, abra o pedido em{" "}<Link className="font-semibold underline" href={versaoAguardandoId ? `/aprovacoes?v=${versaoAguardandoId}` : "/aprovacoes"}>Aprovações</Link> e decida se aprova ou devolve o orçamento.</>
+          ) : (
+            "Para adicionar ou editar, aguarde a decisão do Diretor."
+          )}
+        </p>
+      )}
+      <div id="cotacao" tabIndex={-1} role="region" aria-label="Abas de itens e cotações" className="mb-4 flex scroll-mt-40 flex-wrap items-center justify-between gap-x-4 gap-y-3">
         {/* Trocar de aba fecha o painel de envio, para ele não aparecer em cima do conteúdo da aba. */}
         <Tabs value={aba} onChange={(x) => { setAba(x); setEnviando(false); }} options={abas} />
         {!negociacao && <div className="flex flex-wrap gap-2">

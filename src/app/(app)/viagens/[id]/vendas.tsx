@@ -120,7 +120,7 @@ export function Vendas({
     <div className="space-y-5">
       <Card>
         <CardHeader
-          eyebrow="Uma linha por item, com as cotações de cada um"
+          eyebrow={editavel ? "Para lançar, clique em Nova cotação na linha do item" : undefined}
           title="Itens da viagem"
           right={
             <div className="flex flex-wrap items-center gap-3">
@@ -266,7 +266,7 @@ function TabelaItens({
                   <td className={`${td} whitespace-nowrap text-right`}>
                     {editavel && !i.automatico && (
                       <span className="inline-flex items-center gap-1">
-                        <Botao variante="fantasma" className="!px-2 !py-1 !text-[12.5px]" onClick={() => setForm({ tipo: "cotacao", item: i })}><Plus size={13} /> Cotação</Botao>
+                        <Botao variante="fantasma" className="!px-2 !py-1 !text-[12.5px]" onClick={() => setForm({ tipo: "cotacao", item: i })}><Plus size={13} /> Nova cotação</Botao>
                         <button type="button" aria-label={`Editar ${i.servico}`} title="Editar item" onClick={() => setForm({ tipo: "item", item: i })} className="cursor-pointer rounded-[5px] p-1.5 text-cinza hover:bg-fundo hover:text-texto"><Pencil size={15} /></button>
                         <BotaoRemover rotulo={`Remover ${i.servico}`} desabilitado={a.pendente} aoConfirmar={() => a.executar(() => removerItem(i.id))} />
                       </span>

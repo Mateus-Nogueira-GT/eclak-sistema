@@ -119,7 +119,7 @@ async function adicionarItem(tipo, servico, cidade, data1, data2) {
 
 /** Cotação em BRL; o fornecedor é criado na hora se não existir ("TESTE …"). */
 async function cotar(servico, valor, fornecedor, modalidade = "Net") {
-  await page.locator("tr", { hasText: servico }).first().getByRole("button", { name: "Cotação" }).click();
+  await page.locator("tr", { hasText: servico }).first().getByRole("button", { name: "Nova cotação", exact: true }).click();
   await esperar(500);
   await page.getByLabel(/^Valor em/).pressSequentially(valor);
   const campo = page.locator('label:has(> span:text-is("Fornecedor")) input').first();
