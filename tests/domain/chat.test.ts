@@ -83,19 +83,18 @@ describe("partesComLink", () => {
 });
 
 describe("saudação, rodapé e nota de decisão", () => {
-  it("saudação e rodapé acompanham o Drive", () => {
-    expect(saudacaoDoChat({ drive: false })).toContain("Por enquanto eu só leio");
+  it("saudação e rodapé refletem dúvidas, consultas e ações com confirmação", () => {
+    expect(saudacaoDoChat({ drive: false })).toBe(
+      "Posso tirar dúvidas sobre como usar o sistema, consultar informações do seu nível de acesso e propor ações de operação e comercial. Nada é alterado sem a sua confirmação.",
+    );
     expect(saudacaoDoChat({ drive: true })).toBe(
-      "Posso responder sobre viagens, tarefas, dailies e os arquivos do Drive, e fazer ações nele. Nada é alterado sem a sua confirmação.",
+      "Posso tirar dúvidas sobre como usar o sistema, consultar dados e arquivos do Drive no seu nível de acesso e propor ações. Nada é alterado sem a sua confirmação.",
     );
     expect(saudacaoDoChat({ drive: true })).not.toContain("Trello");
 
-    expect(rodapeDoChat({ drive: true })).toBe(
-      "Segue o seu nível de acesso. Ações no Drive pedem a sua confirmação. A conversa some ao recarregar a página.",
-    );
-    expect(rodapeDoChat({ drive: false })).toBe(
-      "Segue o seu nível de acesso. A conversa some ao recarregar a página.",
-    );
+    const rodapeEsperado = "Segue o seu nível de acesso. Nenhuma ação é executada sem a sua confirmação. A conversa some ao recarregar a página.";
+    expect(rodapeDoChat({ drive: true })).toBe(rodapeEsperado);
+    expect(rodapeDoChat({ drive: false })).toBe(rodapeEsperado);
   });
 
   it("notaDeDecisao", () => {

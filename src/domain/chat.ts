@@ -70,23 +70,20 @@ export function partesComLink(texto: string): ParteTextoChat[] {
   return partes;
 }
 
-const SAUDACAO_SO_SISTEMA =
-  "Posso responder perguntas sobre viagens, tarefas e dailies com o que o seu perfil pode ver. Por enquanto eu só leio: nada é salvo pelo chat.";
+const SAUDACAO_SISTEMA =
+  "Posso tirar dúvidas sobre como usar o sistema, consultar informações do seu nível de acesso e propor ações de operação e comercial. Nada é alterado sem a sua confirmação.";
 
-/** Saudação inicial do chat conforme as integrações ligadas (spec §8). */
+/** Saudação inicial do chat conforme as integrações ligadas (spec 2026-12-15 §9). */
 export function saudacaoDoChat({ drive }: { drive: boolean }): string {
   if (drive) {
-    return "Posso responder sobre viagens, tarefas, dailies e os arquivos do Drive, e fazer ações nele. Nada é alterado sem a sua confirmação.";
+    return "Posso tirar dúvidas sobre como usar o sistema, consultar dados e arquivos do Drive no seu nível de acesso e propor ações. Nada é alterado sem a sua confirmação.";
   }
-  return SAUDACAO_SO_SISTEMA;
+  return SAUDACAO_SISTEMA;
 }
 
-/** Rodapé do painel do chat conforme as integrações ligadas (spec §8). */
-export function rodapeDoChat({ drive }: { drive: boolean }): string {
-  if (drive) {
-    return "Segue o seu nível de acesso. Ações no Drive pedem a sua confirmação. A conversa some ao recarregar a página.";
-  }
-  return "Segue o seu nível de acesso. A conversa some ao recarregar a página.";
+/** Rodapé do painel do chat (spec 2026-12-15 §9). */
+export function rodapeDoChat(_opcoes: { drive: boolean }): string {
+  return "Segue o seu nível de acesso. Nenhuma ação é executada sem a sua confirmação. A conversa some ao recarregar a página.";
 }
 
 /** Linha fixa acrescentada ao histórico enviado ao modelo depois de confirmar ou cancelar uma proposta (spec §6.4). */
