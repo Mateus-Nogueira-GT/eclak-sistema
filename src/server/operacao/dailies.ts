@@ -1,6 +1,6 @@
 import "server-only";
 import { and, asc, eq, gte, isNull, lte } from "drizzle-orm";
-import { nomesDaSaudacao, textoDoDaily } from "@/domain/daily";
+import { nomesDaSaudacao, textoDoDaily, type EstadoDaily } from "@/domain/daily";
 import { ehUuid } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { db, type Transacao } from "@/server/db/client";
@@ -218,10 +218,17 @@ export async function mudarEstadoDailyNa(
   usuarioId: string,
   dailyId: string,
   para: "revisado" | "enviado" | "desfazer_envio",
+  esperado?: { estado?: EstadoDaily; atualizadoEm?: string },
 ): Promise<{ viagemId: string } | Falha> {
   const t = await travarDailyPorIdNa(tx, dailyId);
   if (ehFalha(t)) return t;
   const d = t.d;
+  if (esperado?.atualizadoEm !== undefined && !conferirVersao(d, esperado.atualizadoEm)) {
+    return { ok: false, erro: "Este daily foi alterado desde a proposta. Revise o texto e peça de novo.", conflito: true };
+  }
+  if (esperado?.estado !== undefined && d.estado !== esperado.estado) {
+    return { ok: false, erro: "O estado deste daily mudou desde a proposta. Peça de novo.", conflito: true };
+  }
   let colunas: Partial<DailyDb>;
   if (para === "revisado") {
     if (d.estado === "pendente") return { ok: false, erro: "Gere o texto antes de marcar como revisado" };

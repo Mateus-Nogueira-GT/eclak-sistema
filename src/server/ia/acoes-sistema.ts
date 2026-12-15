@@ -1,13 +1,14 @@
 import "server-only";
 import { and, asc, eq, isNull, ne } from "drizzle-orm";
-import { SETORES, type Setor } from "@/domain/avisos";
+import { comunicadoSchema, SETORES, type Setor } from "@/domain/avisos";
 import { normalizarBusca } from "@/domain/busca";
 import { linkInternoSeguro, type TipoAcaoSistema } from "@/domain/chat-acoes";
 import { FornecedorSchema, MODALIDADES, ROTULO_MODALIDADE, TIPOS_SERVICO, type Modalidade, type TipoServico } from "@/domain/fornecedores";
 import { protegerTexto } from "@/domain/ia-privacidade";
 import type { Regras } from "@/domain/regras";
-import { CATEGORIAS_TAREFA, dataBr, ROTULO_CATEGORIA, rotuloPrazo, type CategoriaTarefa, type Prazo } from "@/domain/tarefas";
-import { itemSchema, TIPOS_ITEM_ENTRADA } from "@/domain/viagens-entrada";
+import { CATEGORIAS_TAREFA, dataBr, ROTULO_CATEGORIA, rotuloPrazo, tarefaSchema, type CategoriaTarefa, type Prazo } from "@/domain/tarefas";
+import { motivoNegociacaoSchema } from "@/domain/venda-entrada";
+import { itemSchema, novoOrcamentoSchema, TIPOS_ITEM_ENTRADA } from "@/domain/viagens-entrada";
 import { ROTULOS_STATUS_ORCAMENTO } from "@/domain/viagens";
 import type { UsuarioAtual } from "@/server/auth";
 import { avisosDaCentral } from "@/server/avisos/central";
@@ -222,7 +223,7 @@ export const FERRAMENTAS_ACAO_SISTEMA: FerramentaIA[] = [
       type: "object",
       properties: {
         viagem: { type: "string", description: "Código da viagem (ex.: ECL-0001-01)." },
-        motivo: { type: "string", description: "Motivo/pedido do cliente (5 a 1.000 caracteres)." },
+        motivo: { type: "string", description: "Motivo/pedido do cliente (10 a 1.000 caracteres)." },
       },
       required: ["viagem", "motivo"],
       additionalProperties: false,
@@ -407,6 +408,21 @@ export async function prepararPropostaSistema(
     const item = prot(d.item);
     const fazer = d.fazer ? prot(d.fazer) : "";
     const observacao = d.observacao ? prot(d.observacao) : null;
+    const responsavelDados = resp.valor
+      ? resp.valor.tipo === "customer_care"
+        ? ({ tipo: "customer_care" } as const)
+        : ({ tipo: "usuario", id: resp.valor.id } as const)
+      : null;
+    const validada = tarefaSchema.safeParse({
+      categoria: d.categoria,
+      dia: d.dia || null,
+      item,
+      fazer,
+      prazo,
+      responsavel: responsavelDados,
+      observacao,
+    });
+    if (!validada.success) return { erro: validada.error.issues[0].message };
     return {
       viagemId: v.id,
       alvo: {
@@ -417,17 +433,13 @@ export async function prepararPropostaSistema(
         responsavel: resp.rotulo,
       },
       dados: {
-        categoria: d.categoria,
-        item,
-        fazer,
-        prazo,
-        dia: d.dia || null,
-        responsavel: resp.valor
-          ? resp.valor.tipo === "customer_care"
-            ? { tipo: "customer_care" }
-            : { tipo: "usuario", id: resp.valor.id }
-          : null,
-        observacao,
+        categoria: validada.data.categoria,
+        item: validada.data.item,
+        fazer: validada.data.fazer,
+        prazo: validada.data.prazo,
+        dia: validada.data.dia,
+        responsavel: validada.data.responsavel,
+        observacao: validada.data.observacao,
       },
     };
   }
@@ -537,7 +549,7 @@ export async function prepararPropostaSistema(
     const [rot] = await db.select({ id: roteiros.id }).from(roteiros).where(eq(roteiros.viagemId, v.id)).limit(1);
     if (!rot) return { erro: "Esta viagem ainda não tem roteiro criado." };
     const [daily] = await db
-      .select({ id: dailies.id, estado: dailies.estado })
+      .select({ id: dailies.id, estado: dailies.estado, atualizadoEm: dailies.atualizadoEm })
       .from(dailies)
       .where(and(eq(dailies.roteiroId, rot.id), eq(dailies.data, d.data)))
       .limit(1);
@@ -552,18 +564,25 @@ export async function prepararPropostaSistema(
         de: ROTULO_ESTADO_DAILY[daily.estado] ?? daily.estado,
         para: ROTULO_ESTADO_DAILY[d.estado],
       },
-      dados: { dailyId: daily.id, para: d.estado },
+      dados: {
+        dailyId: daily.id,
+        para: d.estado,
+        estadoEsperado: daily.estado,
+        atualizadoEmEsperado: daily.atualizadoEm.toISOString(),
+      },
     };
   }
 
   if (tipo === "sistema_criar_comunicado") {
     const d = entrada as { setor: Setor; texto: string; passo: string };
     const texto = prot(d.texto);
-    const passo = d.passo ? prot(d.passo) : null;
+    const passo = d.passo ? prot(d.passo) : "";
+    const validado = comunicadoSchema.safeParse({ setor: d.setor, texto, passo });
+    if (!validado.success) return { erro: validado.error.issues[0].message };
     return {
       viagemId: null,
-      alvo: { setor: d.setor },
-      dados: { setor: d.setor, texto, passo },
+      alvo: { setor: validado.data.setor },
+      dados: { setor: validado.data.setor, texto: validado.data.texto, passo: validado.data.passo },
     };
   }
 
@@ -644,6 +663,16 @@ export async function prepararPropostaSistema(
 
     const destino = prot(d.destino);
     const observacoes = d.observacoes ? prot(d.observacoes) : null;
+    const validada = novoOrcamentoSchema.safeParse({
+      clienteId: cli.id,
+      destino,
+      inicio: d.inicio,
+      fim: d.fim,
+      passageiros: escolhidos.map((p) => p.id),
+      internacional: d.internacional,
+      observacoes,
+    });
+    if (!validada.success) return { erro: validada.error.issues[0].message };
     return {
       viagemId: null,
       alvo: {
@@ -653,13 +682,13 @@ export async function prepararPropostaSistema(
         internacional: d.internacional ? "Sim" : "Não",
       },
       dados: {
-        clienteId: cli.id,
-        destino,
-        inicio: d.inicio,
-        fim: d.fim,
-        passageiros: escolhidos.map((p) => p.id),
-        internacional: d.internacional,
-        observacoes,
+        clienteId: validada.data.clienteId,
+        destino: validada.data.destino,
+        inicio: validada.data.inicio,
+        fim: validada.data.fim,
+        passageiros: validada.data.passageiros,
+        internacional: Boolean(validada.data.internacional),
+        observacoes: validada.data.observacoes,
       },
     };
   }
@@ -738,7 +767,10 @@ export async function prepararPropostaSistema(
       const emAndamento = await db.transaction((tx) => negociacaoEmAndamentoNa(tx, v.id));
       if (emAndamento) return { erro: "Já existe uma negociação em andamento para esta viagem." };
     }
-    const motivo = prot(d.motivo);
+    const motivoBruto = prot(d.motivo);
+    const motivoValidado = motivoNegociacaoSchema.safeParse(motivoBruto);
+    if (!motivoValidado.success) return { erro: motivoValidado.error.issues[0].message };
+    const motivo = motivoValidado.data;
     const modoEsperado = v.status === "vendida" ? "pos_venda" : "pre_venda";
     return {
       viagemId: v.id,
@@ -914,7 +946,16 @@ export async function executarAcaoSistemaNa(
   if (tipo === "sistema_marcar_daily") {
     const dailyId = typeof dados.dailyId === "string" ? dados.dailyId : "";
     const para = dados.para === "enviado" ? "enviado" : "revisado";
-    const r = await mudarEstadoDailyNa(tx, usuario.id, dailyId, para);
+    const estadoEsperado = dados.estadoEsperado === "gerado" || dados.estadoEsperado === "revisado" ? dados.estadoEsperado : null;
+    const atualizadoEmEsperado =
+      typeof dados.atualizadoEmEsperado === "string" && dados.atualizadoEmEsperado !== "" ? dados.atualizadoEmEsperado : null;
+    if (!estadoEsperado || !atualizadoEmEsperado) {
+      return { ok: false, erro: "Os dados desta proposta não são mais válidos. Peça de novo." };
+    }
+    const r = await mudarEstadoDailyNa(tx, usuario.id, dailyId, para, {
+      estado: estadoEsperado,
+      atualizadoEm: atualizadoEmEsperado,
+    });
     if (ehFalhaDaily(r)) return { ok: false, erro: r.erro };
     return {
       ok: true,
@@ -924,11 +965,13 @@ export async function executarAcaoSistemaNa(
   }
 
   if (tipo === "sistema_criar_comunicado") {
-    await criarComunicadoNa(tx, usuario.id, {
-      setor: dados.setor as Setor,
-      texto: String(dados.texto ?? ""),
-      passo: (dados.passo as string | null) ?? null,
+    const validado = comunicadoSchema.safeParse({
+      setor: dados.setor,
+      texto: dados.texto,
+      passo: (dados.passo as string | null) ?? "",
     });
+    if (!validado.success) return { ok: false, erro: validado.error.issues[0].message };
+    await criarComunicadoNa(tx, usuario.id, validado.data);
     return {
       ok: true,
       link: linkInternoSeguro("/avisos"),
@@ -1001,11 +1044,12 @@ export async function executarAcaoSistemaNa(
 
   if (tipo === "sistema_registrar_negociacao") {
     if (!acao.viagemId) return { ok: false, erro: "Viagem não encontrada." };
-    const motivo = typeof dados.motivo === "string" ? dados.motivo : "";
+    const motivoValidado = motivoNegociacaoSchema.safeParse(dados.motivo);
+    if (!motivoValidado.success) return { ok: false, erro: motivoValidado.error.issues[0].message };
     const modoEsperado =
       dados.modoEsperado === "pre_venda" || dados.modoEsperado === "pos_venda" ? dados.modoEsperado : null;
     if (!modoEsperado) return { ok: false, erro: "Os dados desta proposta não são mais válidos. Peça de novo." };
-    const r = await registrarNegociacaoNa(tx, usuario.id, acao.viagemId, motivo, modoEsperado);
+    const r = await registrarNegociacaoNa(tx, usuario.id, acao.viagemId, motivoValidado.data, modoEsperado);
     if ("erro" in r) return { ok: false, erro: r.erro };
     return {
       ok: true,

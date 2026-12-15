@@ -8,7 +8,7 @@ import { enviarParaAprovacao, aprovar } from "@/server/actions/aprovacoes";
 import { criarComunicado, resolverComunicado } from "@/server/actions/avisos";
 import { conversar } from "@/server/actions/chat";
 import { cancelarAcaoChat, confirmarAcaoChat } from "@/server/actions/chat-acoes";
-import { marcarEnviado } from "@/server/actions/dailies";
+import { gerarDaily, marcarEnviado, marcarRevisado, salvarTextoDaily } from "@/server/actions/dailies";
 import { criarRoteiro } from "@/server/actions/roteiros";
 import { concluirTarefa, criarTarefa } from "@/server/actions/tarefas";
 import { fecharVenda, registrarNegociacao } from "@/server/actions/vendas";
@@ -807,5 +807,150 @@ describe("ações do sistema pelo chat (11 ações, atomicidade, concorrência e
       .from(itensViagem)
       .where(and(eq(itensViagem.viagemId, orc.id), eq(itensViagem.servico, "Museu do Prado privado")));
     expect(itensDepois).toHaveLength(0);
+  });
+
+  it("daily: cartão antigo recusa marcar como enviado se o daily perdeu a revisão, mudou de texto ou mudou de estado", async () => {
+    const rot = await comSessao(f.u.id, () => criarRoteiro(f.viagemId, { idioma: "italiano", fuso: "Europe/Rome" }));
+    if (!rot.ok) throw new Error(rot.erro);
+
+    // 1) Gera e revisa o daily, abre proposta de envio e gera novamente (perde a revisão)
+    const g1 = await comSessao(f.u.id, () => gerarDaily(rot.id, inicioVendida));
+    if (!g1.ok) throw new Error(g1.erro);
+    const rev1 = await comSessao(f.u.id, () => marcarRevisado(g1.id));
+    if (!rev1.ok) throw new Error(rev1.erro);
+
+    const pEnv1 = await proporViaChat(f.u.id, "sistema_marcar_daily", {
+      viagem: codigoVendida,
+      data: inicioVendida,
+      estado: "enviado",
+    });
+    const idEnv1 = idDaProposta(pEnv1.res);
+
+    // Regenera o daily (atualizadoEm muda e estado volta para 'gerado')
+    const g2 = await comSessao(f.u.id, () => gerarDaily(rot.id, inicioVendida, g1.atualizadoEm));
+    if (!g2.ok) throw new Error(g2.erro);
+
+    const exec1 = await comSessao(f.u.id, () => confirmarAcaoChat(idEnv1));
+    expect(exec1.ok).toBe(false);
+    expect((await db.select().from(chatAcoes).where(eq(chatAcoes.id, idEnv1)))[0].situacao).toBe("falhou");
+    expect((await db.select().from(dailies).where(eq(dailies.id, g1.id)))[0].estado).toBe("gerado");
+
+    // 2) Abre proposta de envio com estado 'gerado', mas alguém edita o texto antes da confirmação
+    const pEnv2 = await proporViaChat(f.u.id, "sistema_marcar_daily", {
+      viagem: codigoVendida,
+      data: inicioVendida,
+      estado: "enviado",
+    });
+    const idEnv2 = idDaProposta(pEnv2.res);
+    const ed = await comSessao(f.u.id, () => salvarTextoDaily(g1.id, "Texto ajustado antes de enviar", g2.atualizadoEm));
+    if (!ed.ok) throw new Error(ed.erro);
+
+    const exec2 = await comSessao(f.u.id, () => confirmarAcaoChat(idEnv2));
+    expect(exec2.ok).toBe(false);
+    expect((await db.select().from(dailies).where(eq(dailies.id, g1.id)))[0].estado).toBe("gerado");
+
+    // 3) Abre proposta de envio com estado 'gerado', mas alguém marca como 'revisado' antes da confirmação
+    const pEnv3 = await proporViaChat(f.u.id, "sistema_marcar_daily", {
+      viagem: codigoVendida,
+      data: inicioVendida,
+      estado: "enviado",
+    });
+    const idEnv3 = idDaProposta(pEnv3.res);
+    const rev2 = await comSessao(f.u.id, () => marcarRevisado(g1.id));
+    if (!rev2.ok) throw new Error(rev2.erro);
+
+    const exec3 = await comSessao(f.u.id, () => confirmarAcaoChat(idEnv3));
+    expect(exec3.ok).toBe(false);
+    expect((await db.select().from(dailies).where(eq(dailies.id, g1.id)))[0].estado).toBe("revisado");
+  });
+
+  it("tarefas: recusa na confirmação se o responsável mudou para perfil 'roteiros' enquanto o cartão estava aberto", async () => {
+    const op = await criarUsuarioTeste("operacional");
+    await db.update(usuarios).set({ nome: "Mariana Operacao" }).where(eq(usuarios.id, op.id));
+
+    const tBase = await comSessao(f.u.id, () =>
+      criarTarefa(f.viagemId, { categoria: "conferir", item: "Tarefa para reatribuir", fazer: "", prazo: null, responsavel: null }),
+    );
+    if (!tBase.ok) throw new Error(tBase.erro);
+    const [tDb] = await db.select().from(tarefas).where(eq(tarefas.id, tBase.id));
+
+    const pCriar = await proporViaChat(f.u.id, "sistema_criar_tarefa", {
+      viagem: codigoVendida,
+      categoria: "conferir",
+      item: "Tarefa com responsável que vira roteiros",
+      fazer: "",
+      prazoData: "",
+      prazoDiasAntes: null,
+      dia: "",
+      responsavel: "Mariana Operacao",
+      observacao: "",
+    });
+    const idCriar = idDaProposta(pCriar.res);
+
+    const pAtrib = await proporViaChat(f.u.id, "sistema_atribuir_tarefa", {
+      viagem: codigoVendida,
+      ordem: tDb.ordem,
+      alterarResponsavel: true,
+      responsavel: "Mariana Operacao",
+      alterarPrazo: false,
+      prazoData: "",
+      prazoDiasAntes: null,
+    });
+    const idAtrib = idDaProposta(pAtrib.res);
+
+    // Antes de confirmar, o perfil da usuária muda para 'roteiros' (sem acesso à tela de tarefas)
+    await db.update(usuarios).set({ perfil: "roteiros" }).where(eq(usuarios.id, op.id));
+
+    const rCriar = await comSessao(f.u.id, () => confirmarAcaoChat(idCriar));
+    expect(rCriar.ok).toBe(false);
+    expect((await db.select().from(chatAcoes).where(eq(chatAcoes.id, idCriar)))[0].situacao).toBe("falhou");
+    expect(
+      await db.select().from(tarefas).where(eq(tarefas.item, "Tarefa com responsável que vira roteiros")),
+    ).toHaveLength(0);
+
+    const rAtrib = await comSessao(f.u.id, () => confirmarAcaoChat(idAtrib));
+    expect(rAtrib.ok).toBe(false);
+    expect((await db.select().from(chatAcoes).where(eq(chatAcoes.id, idAtrib)))[0].situacao).toBe("falhou");
+    expect((await db.select().from(tarefas).where(eq(tarefas.id, tDb.id)))[0].responsavelId).toBeNull();
+  });
+
+  it("comunicado e negociação: revalida limites de tamanho após protegerTexto (não estoura nem viola CHECK do banco)", async () => {
+    // Passaporte "AB123456" (8 chars) vira "[PASSAPORTE]" (12 chars: +4 chars) → 497 + 4 = 501 > 500
+    const textoEstoura = `${"a".repeat(488)} AB123456`;
+    expect(textoEstoura.length).toBe(497);
+    const pComTexto = await proporViaChat(f.u.id, "sistema_criar_comunicado", {
+      setor: "Geral",
+      texto: textoEstoura,
+      passo: "",
+    });
+    expect(pComTexto.res.ok && pComTexto.res.propostas.length === 0).toBe(true);
+    expect(resultadoDe(pComTexto.pedidos[1]).is_error).toBe(true);
+
+    // Passo de 197 chars com passaporte → 201 > 200
+    const passoEstoura = `${"p".repeat(188)} AB123456`;
+    expect(passoEstoura.length).toBe(197);
+    const pComPasso = await proporViaChat(f.u.id, "sistema_criar_comunicado", {
+      setor: "Geral",
+      texto: "Comunicado com passo no limite",
+      passo: passoEstoura,
+    });
+    expect(pComPasso.res.ok && pComPasso.res.propostas.length === 0).toBe(true);
+    expect(resultadoDe(pComPasso.pedidos[1]).is_error).toBe(true);
+
+    // Negociação: CPF de 11 dígitos vira "[CPF]" (5 chars < 10 exigidos pelo CHECK do banco)
+    const pNegCurto = await proporViaChat(f.u.id, "sistema_registrar_negociacao", {
+      viagem: codigoVendida,
+      motivo: "12345678909",
+    });
+    expect(pNegCurto.res.ok && pNegCurto.res.propostas.length === 0).toBe(true);
+    expect(resultadoDe(pNegCurto.pedidos[1]).is_error).toBe(true);
+
+    // Negociação: motivo de 997 chars com passaporte → 1001 > 1000
+    const pNegLongo = await proporViaChat(f.u.id, "sistema_registrar_negociacao", {
+      viagem: codigoVendida,
+      motivo: `${"m".repeat(988)} AB123456`,
+    });
+    expect(pNegLongo.res.ok && pNegLongo.res.propostas.length === 0).toBe(true);
+    expect(resultadoDe(pNegLongo.pedidos[1]).is_error).toBe(true);
   });
 });

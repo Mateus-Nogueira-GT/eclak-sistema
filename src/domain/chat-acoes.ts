@@ -243,7 +243,7 @@ export const ENTRADAS_ACAO: Record<TipoAcaoChat, z.ZodType> = {
   sistema_registrar_negociacao: z
     .object({
       viagem: idCurto,
-      motivo: textoCurto(5, 1000),
+      motivo: textoCurto(10, 1000),
     })
     .strict(),
 

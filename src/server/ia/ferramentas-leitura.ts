@@ -15,6 +15,7 @@ import { ErroAcesso, exigirPerfil, type UsuarioAtual } from "@/server/auth";
 import { avisosDaCentral } from "@/server/avisos/central";
 import { db } from "@/server/db/client";
 import { fornecedores } from "@/server/db/schema";
+import { configDrive } from "@/server/integracoes/config";
 import type { FerramentaIA } from "@/server/integracoes/ia";
 import { listarClientes, obterCliente } from "@/server/queries/clientes";
 import { dailiesDaViagem, listarTarefas, responsaveisPossiveis, roteiroDaViagem, viagemPorCodigo } from "@/server/queries/operacao";
@@ -497,7 +498,9 @@ export async function executarLeituraGeral(
     let saida: unknown;
     switch (nome) {
       case "guia_do_sistema":
-        saida = consultarGuia(ctx.usuario.perfil, v.data as { topico: TopicoGuia; busca: string });
+        saida = consultarGuia(ctx.usuario.perfil, v.data as { topico: TopicoGuia; busca: string }, {
+          driveAtivo: configDrive() !== null,
+        });
         break;
       case "buscar_tarefas":
         saida = await executarBuscarTarefas(

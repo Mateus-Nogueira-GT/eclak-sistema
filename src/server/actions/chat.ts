@@ -68,7 +68,9 @@ function sistema(usuario: UsuarioAtual, integracoes: { drive: boolean }): string
     "- Quando perguntarem 'como faço...', 'onde fica...', 'como funciona...' ou sobre regras do sistema, consulte a ferramenta guia_do_sistema antes de responder.",
     "- Quando a ferramenta não traz o dado, ou ele não existe, diga que não pode ver ou não encontrou.",
     `- ${camada}`,
-    "- Ações no sistema e no Drive: chamar uma ferramenta de ação (sistema_* ou drive_*) só registra uma proposta para a pessoa confirmar na tela; nada foi executado ainda. Nunca diga que já foi feito ou concluído.",
+    integracoes.drive
+      ? "- Ações no sistema e no Drive: chamar uma ferramenta de ação (sistema_* ou drive_*) só registra uma proposta para a pessoa confirmar na tela; nada foi executado ainda. Nunca diga que já foi feito ou concluído."
+      : "- Ações no sistema: chamar uma ferramenta de ação (sistema_*) só registra uma proposta para a pessoa confirmar na tela; nada foi executado ainda. Nunca diga que já foi feito ou concluído.",
     "- Você pode propor ações de operação (tarefas, dailies, comunicados) e comercial/cadastros (nova viagem para cliente já cadastrado, adicionar serviço, registrar negociação, cadastrar fornecedor sem telefone), até 3 ações por pergunta.",
     "- Alterações financeiras, aprovações de precificação, cadastro de cliente novo (por exigir telefone/documentos) e exclusões não são feitas pelo chat: oriente o caminho correto na tela usando guia_do_sistema.",
     ...(integracoes.drive

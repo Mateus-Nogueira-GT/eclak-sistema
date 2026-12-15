@@ -73,6 +73,24 @@ describe("guia de uso do sistema (ia-guia)", () => {
     }
   });
 
+  it("guia de faturas orienta 'Corrigir nome ou documento' em vez de cancelar manualmente", () => {
+    const r = consultarGuia("diretor", { topico: "financeiro", busca: "fatura" });
+    const texto = r.entradas.map((e) => [...e.passos, ...e.regras].join(" ")).join(" ");
+    expect(texto).toContain("Corrigir nome ou documento");
+    expect(texto).toMatch(/NÃO use 'Cancelar fatura'/i);
+  });
+
+  it("drive_chat só orienta uso do clipe/Drive quando driveAtivo está ligado", () => {
+    const semDrive = consultarGuia("consultor", { topico: "drive_chat" });
+    const textoSem = semDrive.entradas.map((e) => [e.titulo, e.resumo, ...e.passos, ...e.regras].join(" ")).join(" ");
+    expect(textoSem).not.toContain("clique no ícone de clipe");
+    expect(textoSem).toMatch(/quando a integração do Google Drive está ativada/i);
+
+    const comDrive = consultarGuia("consultor", { topico: "drive_chat" }, { driveAtivo: true });
+    const textoCom = comDrive.entradas.map((e) => [e.titulo, e.resumo, ...e.passos, ...e.regras].join(" ")).join(" ");
+    expect(textoCom).toContain("clique no ícone de clipe");
+  });
+
   it("perfil somente roteiros não recebe entradas", () => {
     expect(consultarGuia("roteiros", { topico: "todos" }).entradas).toEqual([]);
   });

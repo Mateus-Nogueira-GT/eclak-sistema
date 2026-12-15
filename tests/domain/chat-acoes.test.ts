@@ -294,6 +294,7 @@ describe("ENTRADAS_ACAO", () => {
       }).success,
     ).toBe(true);
     expect(ENTRADAS_ACAO.sistema_registrar_negociacao.safeParse({ viagem: "ECL-0001-01", motivo: "Oi" }).success).toBe(false);
+    expect(ENTRADAS_ACAO.sistema_registrar_negociacao.safeParse({ viagem: "ECL-0001-01", motivo: "Curto!" }).success).toBe(false);
 
     // sistema_criar_fornecedor
     expect(

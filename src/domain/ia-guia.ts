@@ -238,12 +238,13 @@ export const ENTRADAS_GUIA: readonly EntradaGuia[] = [
       "Emissão e controle de faturas de venda (incluindo faturas complementares após negociação V2) e registro de notas fiscais.",
     passos: [
       "Acesse Financeiro > Faturas (/financeiro/faturas) para ver vendas pendentes de faturar e faturas emitidas.",
-      "Para corrigir nome ou CPF/CNPJ de uma fatura já emitida: cancele a fatura atual e emita uma nova (a fatura é imutável e o número cancelado nunca volta).",
+      "Para corrigir nome ou CPF/CNPJ de uma fatura já emitida: NÃO use 'Cancelar fatura' (isso devolve os itens para Vendas para faturar). Abra o detalhe da fatura e clique em 'Corrigir nome ou documento', que substitui a fatura gerando novo número e preservando exatamente os mesmos itens, parcelas e valores.",
+      "Use 'Cancelar fatura' (com motivo de 5 a 500 caracteres) somente quando quiser cancelar a emissão e devolver o que ela cobria para Vendas para faturar (o número cancelado nunca volta).",
       "Quando uma negociação V2 adiciona itens/parcelas novos a uma venda já faturada, emita uma fatura complementar cobrindo apenas os itens/parcelas novos.",
       "Acompanhe notas fiscais em Financeiro > Notas fiscais (/financeiro/notas-fiscais).",
     ],
     regras: [
-      "Faturas emitidas nunca são editadas nem reemitidas com o mesmo número.",
+      "Toda fatura emitida é imutável: nunca é editada no mesmo número; correções de nome ou documento usam o botão 'Corrigir nome ou documento', que já emite a fatura substituta.",
       "Acesso restrito a Diretor e perfis Financeiros.",
     ],
     noChat:
@@ -288,26 +289,48 @@ export const ENTRADAS_GUIA: readonly EntradaGuia[] = [
   },
   {
     topico: "drive_chat",
-    titulo: "Como usar o Chat com IA e o Google Drive",
+    titulo: "Como usar o Chat com IA",
     caminho: "/viagens",
     perfis: TODOS_GERAIS,
     resumo:
-      "O chat responde com dados reais do seu nível de acesso, tira dúvidas sobre como usar o sistema e propõe ações de Operação, Comercial e Google Drive que só executam quando você confirma.",
+      "O chat responde com dados reais do seu nível de acesso, tira dúvidas sobre como usar o sistema e propõe ações de Operação e Comercial que só executam quando você confirma.",
     passos: [
       "Abra o botão flutuante 'Chat com IA' no canto inferior direito de qualquer tela.",
       "Pergunte sobre viagens, clientes, fornecedores, tarefas, roteiros, dailies, avisos (e financeiro/gestão se o seu perfil tiver acesso), ou pergunte 'como faço...' para receber o passo a passo.",
-      "Ao pedir uma ação (ex.: criar tarefa, concluir tarefa, gerar daily, criar comunicado, criar viagem para cliente existente, adicionar serviço, registrar negociação, criar fornecedor ou organizar arquivos no Drive), confira o cartão de proposta e clique em 'Confirmar e executar' ou 'Cancelar'.",
-      "Para enviar um PDF, PNG ou JPEG (até 5 MB) ao Drive de uma viagem, clique no ícone de clipe no chat e informe a viagem e a pasta (Público, Uso interno ou subpasta).",
+      "Ao pedir uma ação (ex.: criar tarefa, concluir tarefa, gerar daily, criar comunicado, criar viagem para cliente existente, adicionar serviço, registrar negociação ou criar fornecedor), confira o cartão de proposta e clique em 'Confirmar e executar' ou 'Cancelar'.",
     ],
     regras: [
-      "Nada é gravado no sistema ou no Drive sem você clicar em 'Confirmar e executar'.",
+      "Nada é gravado no sistema sem você clicar em 'Confirmar e executar'.",
       "Cada proposta vale por 15 minutos (máximo de 3 ações por pergunta). A conversa não é salva no banco e some ao recarregar a página.",
       "Dados pessoais (CPF, passaporte, RG, telefone e nascimento) são mascarados automaticamente e nunca chegam à IA; por isso, cadastro de cliente novo é feito nas telas /clientes/novo ou /viagens/novo.",
       "Ações financeiras, aprovações de precificação e exclusões sempre são feitas diretamente nas telas.",
+      "O envio de anexos e ações no Google Drive só ficam disponíveis quando a integração do Google Drive está ativada.",
     ],
     noChat: "Você já está no chat: basta perguntar ou pedir a ação desejada.",
   },
 ];
+
+const ENTRADA_CHAT_COM_DRIVE: EntradaGuia = {
+  topico: "drive_chat",
+  titulo: "Como usar o Chat com IA e o Google Drive",
+  caminho: "/viagens",
+  perfis: TODOS_GERAIS,
+  resumo:
+    "O chat responde com dados reais do seu nível de acesso, tira dúvidas sobre como usar o sistema e propõe ações de Operação, Comercial e Google Drive que só executam quando você confirma.",
+  passos: [
+    "Abra o botão flutuante 'Chat com IA' no canto inferior direito de qualquer tela.",
+    "Pergunte sobre viagens, clientes, fornecedores, tarefas, roteiros, dailies, avisos (e financeiro/gestão se o seu perfil tiver acesso), ou pergunte 'como faço...' para receber o passo a passo.",
+    "Ao pedir uma ação (ex.: criar tarefa, concluir tarefa, gerar daily, criar comunicado, criar viagem para cliente existente, adicionar serviço, registrar negociação, criar fornecedor ou organizar arquivos no Drive), confira o cartão de proposta e clique em 'Confirmar e executar' ou 'Cancelar'.",
+    "Para enviar um PDF, PNG ou JPEG (até 5 MB) ao Drive de uma viagem, clique no ícone de clipe no chat e informe a viagem e a pasta (Público, Uso interno ou subpasta).",
+  ],
+  regras: [
+    "Nada é gravado no sistema ou no Drive sem você clicar em 'Confirmar e executar'.",
+    "Cada proposta vale por 15 minutos (máximo de 3 ações por pergunta). A conversa não é salva no banco e some ao recarregar a página.",
+    "Dados pessoais (CPF, passaporte, RG, telefone e nascimento) são mascarados automaticamente e nunca chegam à IA; por isso, cadastro de cliente novo é feito nas telas /clientes/novo ou /viagens/novo.",
+    "Ações financeiras, aprovações de precificação e exclusões sempre são feitas diretamente nas telas.",
+  ],
+  noChat: "Você já está no chat: basta perguntar ou pedir a ação desejada.",
+};
 
 const MSG_SEM_ACESSO = "O seu perfil não tem acesso a esse módulo no sistema.";
 
@@ -316,14 +339,19 @@ function textoEntrada(e: EntradaGuia): string {
 }
 
 /**
- * Consulta o guia de uso filtrado estritamente pelo perfil logado (R-A5).
+ * Consulta o guia de uso filtrado estritamente pelo perfil logado (R-A5) e pelo estado do Drive.
  * Nunca retorna entradas de módulos inacessíveis ao perfil.
  */
 export function consultarGuia(
   perfil: Perfil,
   filtro: { topico: TopicoGuia; busca?: string },
+  opcoes?: { driveAtivo?: boolean },
 ): { entradas: Omit<EntradaGuia, "perfis">[]; aviso?: string } {
-  const permitidas = ENTRADAS_GUIA.filter(
+  const catalogo = opcoes?.driveAtivo
+    ? ENTRADAS_GUIA.map((e) => (e.topico === "drive_chat" ? ENTRADA_CHAT_COM_DRIVE : e))
+    : ENTRADAS_GUIA;
+
+  const permitidas = catalogo.filter(
     (e) => e.perfis.includes(perfil) && (!e.caminho.startsWith("/") || podeAcessar(perfil, e.caminho)),
   );
 

@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { dataEmCuiaba } from "@/domain/clientes";
 import { dataBr, type Prazo, type tarefaSchema } from "@/domain/tarefas";
 import { registrarAuditoria } from "@/server/auditoria";
@@ -59,7 +59,7 @@ async function validarResponsavelAtivo(tx: Transacao, responsavel: TarefaValidad
   const [u] = await tx
     .select({ id: usuarios.id })
     .from(usuarios)
-    .where(and(eq(usuarios.id, responsavel.id), eq(usuarios.ativo, true)));
+    .where(and(eq(usuarios.id, responsavel.id), eq(usuarios.ativo, true), ne(usuarios.perfil, "roteiros")));
   return u ? null : RESPONSAVEL_INATIVO;
 }
 

@@ -13,7 +13,7 @@ export const idiomaDestino = pgEnum("idioma_destino", IDIOMAS);
 export const estadoDaily = pgEnum("estado_daily", ESTADOS_DAILY);
 
 // RLS das três tabelas, os índices parciais (tarefas_viagem_chave_unica, tarefas_abertas_responsavel_idx,
-// tarefas_viagem_idx, tarefas_viagem_ordem_ativa_unica em 0077) e os CHECKs estão nas migrações SQL custom (o drizzle não os conhece).
+// tarefas_viagem_idx, tarefas_viagem_ordem_ativa_unica em 0078) e os CHECKs estão nas migrações SQL custom (o drizzle não os conhece).
 export const tarefas = pgTable("tarefas", {
   id: uuid("id").primaryKey().defaultRandom(),
   viagemId: uuid("viagem_id").notNull().references(() => viagens.id, { onDelete: "restrict" }),

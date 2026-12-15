@@ -506,6 +506,27 @@ describe("leituras ampliadas, guia, zero UUID e zero PII (R-A5, R-A6, R-A8)", ()
     expect(ap.totalDecididos30d).toBeGreaterThanOrEqual(1);
   });
 
+  it("guia_do_sistema adapta drive_chat ao estado do Google Drive (sem clipe quando desativado)", async () => {
+    const pSem = provedorFalso([
+      { parada: "tool_use", conteudo: [usoDe("g1", "guia_do_sistema", { topico: "drive_chat", busca: "" })] },
+      { parada: "end_turn", texto: "Ok.", conteudo: [textoDe("Ok.")] },
+    ]);
+    await comSessao(f.u.id, () => conversar([{ de: "eu", texto: "Como uso o chat?" }]));
+    const semDrive = resultadoDe(pSem[1], 0).content;
+    expect(semDrive).not.toContain("clique no ícone de clipe");
+    expect(semDrive).toMatch(/quando a integração do Google Drive está ativada/i);
+
+    vi.stubEnv("GOOGLE_SA_EMAIL", "bot@teste.iam.gserviceaccount.com");
+    vi.stubEnv("GOOGLE_SA_CHAVE", "chave-falsa");
+    vi.stubEnv("GOOGLE_DRIVE_PASTA_RAIZ_ID", "pasta-raiz-teste");
+    const pCom = provedorFalso([
+      { parada: "tool_use", conteudo: [usoDe("g1", "guia_do_sistema", { topico: "drive_chat", busca: "" })] },
+      { parada: "end_turn", texto: "Ok.", conteudo: [textoDe("Ok.")] },
+    ]);
+    await comSessao(f.u.id, () => conversar([{ de: "eu", texto: "Como envio arquivo?" }]));
+    expect(resultadoDe(pCom[1], 0).content).toContain("clique no ícone de clipe");
+  });
+
   it("perfil somente roteiros continua bloqueado no chat", async () => {
     const rot = await criarUsuarioTeste("roteiros");
     provedorFalso([{ parada: "end_turn", texto: "Oi", conteudo: [textoDe("Oi")] }]);
