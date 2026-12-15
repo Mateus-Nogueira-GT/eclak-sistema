@@ -1,12 +1,12 @@
 "use server";
 
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { comPerfil, ehUuid } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
-import { db, type Transacao } from "@/server/db/client";
-import { dailies, roteiros, usuarios, viagens } from "@/server/db/schema";
+import { db } from "@/server/db/client";
+import { dailies, usuarios } from "@/server/db/schema";
 import {
   CONCORRENCIA,
   conferirVersao,
@@ -14,10 +14,11 @@ import {
   gerarDailyNaTransacao,
   inserirDoDia,
   JA_ENVIADO,
+  mudarEstadoDailyNa,
   NAO_ENCONTRADO,
-  NAO_VENDIDA,
   roteiroDoDia,
   semId,
+  travarDailyPorIdNa,
   travarDoDia,
   type DailyDb,
   type Falha,
@@ -74,20 +75,6 @@ export async function gerarDaily(roteiroId: string, data: string, atualizadoEmEs
   });
 }
 
-/** Linha travada pelo id e a viagem dela, vendida. */
-async function travarPorId(tx: Transacao, dailyId: string): Promise<{ d: DailyDb; viagemId: string } | Falha> {
-  const [d] = await tx.select().from(dailies).where(eq(dailies.id, dailyId)).for("update");
-  if (!d) return NAO_ENCONTRADO;
-  const [v] = await tx
-    .select({ id: viagens.id, status: viagens.status })
-    .from(roteiros)
-    .innerJoin(viagens, eq(viagens.id, roteiros.viagemId))
-    .where(and(eq(roteiros.id, d.roteiroId), isNull(viagens.excluidoEm)));
-  if (!v) return NAO_ENCONTRADO;
-  if (v.status !== "vendida") return NAO_VENDIDA;
-  return { d, viagemId: v.id };
-}
-
 /** Edita a mensagem ao cliente; o estado não muda (revisado continua "Pronto para enviar", D17). */
 export async function salvarTextoDaily(dailyId: string, texto: string, atualizadoEmEsperado: string): Promise<Gravado | Falha> {
   return comPerfil([], async (usuario) => {
@@ -97,7 +84,7 @@ export async function salvarTextoDaily(dailyId: string, texto: string, atualizad
     let r: { viagemId: string; d: DailyDb } | Falha;
     try {
       r = await db.transaction(async (tx) => {
-        const t = await travarPorId(tx, dailyId);
+        const t = await travarDailyPorIdNa(tx, dailyId);
         if (ehFalha(t)) return t;
         if (t.d.estado === "enviado") return JA_ENVIADO;
         if (t.d.estado === "pendente") return { ok: false, erro: "Gere o texto antes de editar" } as Falha;
@@ -122,26 +109,16 @@ export async function salvarTextoDaily(dailyId: string, texto: string, atualizad
   });
 }
 
-/** Mudança de estado: trava, confere, grava só as colunas de `fn` (sem `atualizado_em`) e audita só elas. */
 async function mudarEstado(
   dailyId: string,
   mensagem: string,
-  fn: (d: DailyDb, usuarioId: string) => Partial<DailyDb> | Falha,
+  para: "revisado" | "enviado" | "desfazer_envio",
 ): Promise<{ ok: true } | Falha> {
   return comPerfil([], async (usuario) => {
     if (!ehUuid(dailyId)) return NAO_ENCONTRADO;
     let r: { viagemId: string } | Falha;
     try {
-      r = await db.transaction(async (tx) => {
-        const t = await travarPorId(tx, dailyId);
-        if (ehFalha(t)) return t;
-        const colunas = fn(t.d, usuario.id);
-        if (ehFalha(colunas)) return colunas;
-        await tx.update(dailies).set(colunas).where(eq(dailies.id, dailyId));
-        const antes = Object.fromEntries(Object.keys(colunas).map((k) => [k, t.d[k as keyof DailyDb]]));
-        await registrarAuditoria(tx, { usuarioId: usuario.id, tabela: "dailies", registroId: dailyId, acao: "alterar", antes, depois: colunas });
-        return { viagemId: t.viagemId };
-      });
+      r = await db.transaction((tx) => mudarEstadoDailyNa(tx, usuario.id, dailyId, para));
     } catch (e) {
       throw erroDeBanco(mensagem, e);
     }
@@ -153,29 +130,17 @@ async function mudarEstado(
 
 /** `gerado` → `revisado` ("Pronto para enviar", D27). */
 export async function marcarRevisado(dailyId: string): Promise<{ ok: true } | Falha> {
-  return mudarEstado(dailyId, "Erro ao marcar o daily como revisado", (d, usuarioId) => {
-    if (d.estado === "pendente") return { ok: false, erro: "Gere o texto antes de marcar como revisado" };
-    if (d.estado === "enviado") return JA_ENVIADO;
-    if (d.estado === "revisado") return { ok: false, erro: "Daily já revisado" };
-    return { estado: "revisado", revisadoEm: new Date(), revisadoPor: usuarioId };
-  });
+  return mudarEstado(dailyId, "Erro ao marcar o daily como revisado", "revisado");
 }
 
 /** De `gerado` ou `revisado` → `enviado`, com quem e quando. */
 export async function marcarEnviado(dailyId: string): Promise<{ ok: true } | Falha> {
-  return mudarEstado(dailyId, "Erro ao marcar o daily como enviado", (d, usuarioId) => {
-    if (d.estado === "pendente") return { ok: false, erro: "Gere o texto antes de marcar como enviado" };
-    if (d.estado === "enviado") return { ok: false, erro: "Daily já marcado como enviado" };
-    return { estado: "enviado", enviadoEm: new Date(), enviadoPor: usuarioId };
-  });
+  return mudarEstado(dailyId, "Erro ao marcar o daily como enviado", "enviado");
 }
 
 /** `enviado` → `revisado`; limpa quem e quando enviou. */
 export async function desfazerEnvio(dailyId: string): Promise<{ ok: true } | Falha> {
-  return mudarEstado(dailyId, "Erro ao desfazer o envio do daily", (d) => {
-    if (d.estado !== "enviado") return { ok: false, erro: "O daily não está marcado como enviado" };
-    return { estado: "revisado", enviadoEm: null, enviadoPor: null };
-  });
+  return mudarEstado(dailyId, "Erro ao desfazer o envio do daily", "desfazer_envio");
 }
 
 /**

@@ -196,3 +196,55 @@ export async function gerarDailiesDoDia(data: string): Promise<{ gerados: number
   }
   return { gerados, pulados };
 }
+
+/** Linha do daily travada pelo id e a viagem dela, vendida. */
+export async function travarDailyPorIdNa(tx: Transacao, dailyId: string): Promise<{ d: DailyDb; viagemId: string } | Falha> {
+  if (!ehUuid(dailyId)) return NAO_ENCONTRADO;
+  const [d] = await tx.select().from(dailies).where(eq(dailies.id, dailyId)).for("update");
+  if (!d) return NAO_ENCONTRADO;
+  const [v] = await tx
+    .select({ id: viagens.id, status: viagens.status })
+    .from(roteiros)
+    .innerJoin(viagens, eq(viagens.id, roteiros.viagemId))
+    .where(and(eq(roteiros.id, d.roteiroId), isNull(viagens.excluidoEm)));
+  if (!v) return NAO_ENCONTRADO;
+  if (v.status !== "vendida") return NAO_VENDIDA;
+  return { d, viagemId: v.id };
+}
+
+/** Mudança de estado do daily (`revisado`, `enviado`, `desfazer_envio`): trava, confere, grava e audita só as colunas mudadas. */
+export async function mudarEstadoDailyNa(
+  tx: Transacao,
+  usuarioId: string,
+  dailyId: string,
+  para: "revisado" | "enviado" | "desfazer_envio",
+): Promise<{ viagemId: string } | Falha> {
+  const t = await travarDailyPorIdNa(tx, dailyId);
+  if (ehFalha(t)) return t;
+  const d = t.d;
+  let colunas: Partial<DailyDb>;
+  if (para === "revisado") {
+    if (d.estado === "pendente") return { ok: false, erro: "Gere o texto antes de marcar como revisado" };
+    if (d.estado === "enviado") return JA_ENVIADO;
+    if (d.estado === "revisado") return { ok: false, erro: "Daily já revisado" };
+    colunas = { estado: "revisado", revisadoEm: new Date(), revisadoPor: usuarioId };
+  } else if (para === "enviado") {
+    if (d.estado === "pendente") return { ok: false, erro: "Gere o texto antes de marcar como enviado" };
+    if (d.estado === "enviado") return { ok: false, erro: "Daily já marcado como enviado" };
+    colunas = { estado: "enviado", enviadoEm: new Date(), enviadoPor: usuarioId };
+  } else {
+    if (d.estado !== "enviado") return { ok: false, erro: "O daily não está marcado como enviado" };
+    colunas = { estado: "revisado", enviadoEm: null, enviadoPor: null };
+  }
+  await tx.update(dailies).set(colunas).where(eq(dailies.id, dailyId));
+  const antes = Object.fromEntries(Object.keys(colunas).map((k) => [k, d[k as keyof DailyDb]]));
+  await registrarAuditoria(tx, {
+    usuarioId,
+    tabela: "dailies",
+    registroId: dailyId,
+    acao: "alterar",
+    antes,
+    depois: colunas,
+  });
+  return { viagemId: t.viagemId };
+}

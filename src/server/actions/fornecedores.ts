@@ -7,6 +7,7 @@ import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { db } from "@/server/db/client";
 import { fornecedores } from "@/server/db/schema";
+import { criarFornecedorNa, dadosFornecedorAuditoria as dadosDe } from "@/server/fornecedores/nucleo";
 
 type Falha = { ok: false; erro: string; campos?: Record<string, string> };
 const NAO_ENCONTRADO: Falha = { ok: false, erro: "Fornecedor não encontrado" };
@@ -16,11 +17,6 @@ function erroDeBanco(mensagem: string, e: unknown): Error {
   const x = e as { code?: string; cause?: { code?: string } } | null;
   console.error(mensagem, { code: x?.cause?.code ?? x?.code });
   return new Error(mensagem);
-}
-
-function dadosDe(f: typeof fornecedores.$inferSelect) {
-  const omitidos = new Set(["id", "criadoEm", "atualizadoEm", "excluidoEm"]);
-  return Object.fromEntries(Object.entries(f).filter(([k]) => !omitidos.has(k)));
 }
 
 /** Cria (sem `id`) ou edita (com `id`). Qualquer usuário ativo. */
@@ -46,15 +42,7 @@ async function salvar(
   try {
     r = await db.transaction(async (tx) => {
       if (id === undefined) {
-        const [novo] = await tx.insert(fornecedores).values(p.data).returning();
-        await registrarAuditoria(tx, {
-          usuarioId,
-          tabela: "fornecedores",
-          registroId: novo.id,
-          acao: "criar",
-          depois: dadosDe(novo),
-        });
-        return novo.id;
+        return (await criarFornecedorNa(tx, usuarioId, p.data)).id;
       }
       const [antes] = await tx
         .select()

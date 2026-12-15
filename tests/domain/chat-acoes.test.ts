@@ -271,7 +271,6 @@ describe("ENTRADAS_ACAO", () => {
         checkin: "2027-08-14",
         checkout: "2027-08-18",
         diarias: 4,
-        observacoes: "",
       }).success,
     ).toBe(true);
     // checkout antes de checkin
@@ -284,7 +283,6 @@ describe("ENTRADAS_ACAO", () => {
         checkin: "2027-08-18",
         checkout: "2027-08-14",
         diarias: 4,
-        observacoes: "",
       }).success,
     ).toBe(false);
 

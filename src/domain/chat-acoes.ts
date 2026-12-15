@@ -236,7 +236,6 @@ export const ENTRADAS_ACAO: Record<TipoAcaoChat, z.ZodType> = {
       checkin: dataIsoOpcional,
       checkout: dataIsoOpcional,
       diarias: z.number().int().min(1).max(365).nullable(),
-      observacoes: textoOpcional(2000),
     })
     .strict()
     .refine((d) => !d.checkin || !d.checkout || d.checkout >= d.checkin, "Check-out não pode ser antes do check-in"),
@@ -390,7 +389,6 @@ export function linhasDaAcao(
         ["Serviço", str(dados.servico)],
         ["Cidade", str(dados.cidade)],
         ["Datas", alvo.datas ?? ""],
-        ["Observações", str(dados.observacoes)],
       ]);
     case "sistema_registrar_negociacao":
       return compactar([

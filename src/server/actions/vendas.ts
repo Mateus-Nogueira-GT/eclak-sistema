@@ -47,7 +47,7 @@ import { agendarEnvios, enfileirarPastaDaViagem } from "@/server/integracoes/eve
 import { criarTarefasAutomaticas } from "@/server/operacao/tarefas-automaticas";
 import { lerRegrasDaVersao, regrasDaVersao, regrasVigentes } from "@/server/queries/regras";
 import { travarViagem } from "@/server/trava-viagem";
-import { abrirNegociacaoNa } from "@/server/vendas/negociacao";
+import { registrarNegociacaoNa } from "@/server/vendas/negociacao";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
 //
@@ -462,24 +462,13 @@ export async function registrarNegociacao(viagemId: string, motivo: string): Pro
     const p = motivoNegociacaoSchema.safeParse(motivo);
     if (!p.success) return { ok: false, erro: p.error.issues[0].message, campos: { motivo: p.error.issues[0].message } };
 
-    let r: Falha | null;
+    let r: { modo: "pre_venda" | "pos_venda" } | Falha;
     try {
-      r = await db.transaction(async (tx) => {
-        const v = await travarViagem(tx, viagemId);
-        if (!v) return ORCAMENTO_NAO_ENCONTRADO;
-        if (v.status === "vendida") {
-          const a = await abrirNegociacaoNa(tx, usuario.id, v, p.data);
-          return ehFalha(a) ? a : null;
-        }
-        const t = await aprovadaTravada(tx, v, VENDIDA);
-        if (ehFalha(t)) return t;
-        await mudarViagem(tx, usuario.id, t.v, { status: "em_edicao", notaCliente: p.data }, new Date());
-        return null;
-      });
+      r = await db.transaction((tx) => registrarNegociacaoNa(tx, usuario.id, viagemId, p.data));
     } catch (x) {
       throw erroDeBanco("Erro ao registrar a negociação", x);
     }
-    if (r) return r;
+    if (ehFalha(r)) return r;
     revalidar(viagemId);
     return { ok: true };
   });

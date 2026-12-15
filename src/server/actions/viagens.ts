@@ -6,7 +6,7 @@ import type { Filial } from "@/domain/perfis";
 import { cambioAplicado, converter, type Moeda } from "@/domain/cambio";
 import type { TipoItem } from "@/domain/precificacao";
 import type { Regras } from "@/domain/regras";
-import { MSG_DATAS_DEPOIS_DA_VENDA, MSG_NEGOCIACAO_ENVIADA, MSG_VIAGEM_VENDIDA } from "@/domain/venda-entrada";
+import { MSG_DATAS_DEPOIS_DA_VENDA } from "@/domain/venda-entrada";
 import {
   cotacaoSchema,
   itemSchema,
@@ -18,11 +18,24 @@ import {
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { db, type Transacao } from "@/server/db/client";
-import { cotacoes, fornecedores, itensViagem, vendas, versoesPrecificacao, viagemPassageiros, viagens } from "@/server/db/schema";
+import { cotacoes, fornecedores, itensViagem, viagemPassageiros, viagens } from "@/server/db/schema";
 import { agregadoViagem, conferirPassageiros, criarViagemComClienteNovoNa, criarViagemNa, type TelefoneEmUso } from "@/server/viagens/criar";
-import { regrasDaVersao, regrasVigentes } from "@/server/queries/regras";
+import {
+  AGUARDANDO_APROVACAO as AGUARDANDO,
+  criarItemViagemNa,
+  ehFalhaItem as ehFalha,
+  marcarViagemAlteradaNa as marcarAlterada,
+  NEGOCIACAO_ENVIADA_FALHA as NEGOCIACAO_ENVIADA,
+  ORCAMENTO_NAO_ENCONTRADO,
+  regrasDaTaxaViagemNa as regrasDaTaxaNa,
+  travarViagemEdicaoNa as travarViagemEdicao,
+  VIAGEM_VENDIDA_FALHA as VENDIDA,
+  type FalhaItemViagem as Falha,
+  type ViagemLinha,
+} from "@/server/viagens/itens-nucleo";
+import { regrasVigentes } from "@/server/queries/regras";
 import { negociacaoEmAndamentoNa } from "@/server/vendas/negociacao";
-import { proximaOrdem, sincronizarTaxaRoteiro } from "@/server/taxa-roteiro";
+import { sincronizarTaxaRoteiro } from "@/server/taxa-roteiro";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
 
@@ -62,30 +75,19 @@ export type CotacaoEntrada = {
   tarifaFixa?: string | null;
 };
 
-type Falha = { ok: false; erro: string; campos?: Record<string, string>; conflito?: true };
-const ORCAMENTO_NAO_ENCONTRADO: Falha = { ok: false, erro: "Orçamento não encontrado" };
 const ITEM_NAO_ENCONTRADO: Falha = { ok: false, erro: "Item não encontrado" };
 const COTACAO_NAO_ENCONTRADA: Falha = { ok: false, erro: "Cotação não encontrada" };
 const FORNECEDOR_NAO_ENCONTRADO: Falha = { ok: false, erro: "Fornecedor não encontrado" };
 const TAXA_AUTOMATICA: Falha = { ok: false, erro: MSG_TAXA_AUTOMATICA };
-const AGUARDANDO: Falha = {
-  ok: false,
-  erro: "Orçamento aguardando aprovação. Peça ao Diretor para devolver antes de alterar.",
-};
-const VENDIDA: Falha = { ok: false, erro: MSG_VIAGEM_VENDIDA };
 const DATAS_DEPOIS_DA_VENDA: Falha = { ok: false, erro: MSG_DATAS_DEPOIS_DA_VENDA };
-const NEGOCIACAO_ENVIADA: Falha = { ok: false, erro: MSG_NEGOCIACAO_ENVIADA };
 const CONCORRENCIA: Falha = {
   ok: false,
   erro: "Este orçamento foi alterado por outra pessoa. Recarregue a página.",
   conflito: true,
 };
 
-type ViagemLinha = typeof viagens.$inferSelect;
 type ItemLinha = typeof itensViagem.$inferSelect;
 type CotacaoLinha = typeof cotacoes.$inferSelect;
-
-const ehFalha = (x: unknown): x is Falha => typeof x === "object" && x !== null && "ok" in x;
 
 /** Erro de banco inesperado: loga só o código (sem parâmetros) e relança genérico. */
 function erroDeBanco(mensagem: string, e: unknown): Error {
@@ -100,57 +102,6 @@ function falhaDeValidacao(erro: import("zod").ZodError): Falha {
 
 /** Linha auditada sem o id (que já é o `registroId`). */
 const semControle = (x: Record<string, unknown>) => Object.fromEntries(Object.entries(x).filter(([k]) => k !== "id"));
-
-/**
- * Trava a viagem (`for update`) para uma alteração de item/cotação.
- * Em `aguardando_aprovacao` recusa. A `vendida` só com negociação `aberta` (§6.4): sem ela, `MSG_VIAGEM_VENDIDA`
- * (R11); com ela no Diretor, "Negociação enviada ao Diretor. Aguarde a decisão.".
- */
-async function travarViagemEdicao(tx: Transacao, viagemId: string): Promise<ViagemLinha | Falha> {
-  const [v] = await tx
-    .select()
-    .from(viagens)
-    .where(and(eq(viagens.id, viagemId), isNull(viagens.excluidoEm)))
-    .for("update");
-  if (!v) return ORCAMENTO_NAO_ENCONTRADO;
-  if (v.status === "aguardando_aprovacao") return AGUARDANDO;
-  if (v.status === "vendida") {
-    const n = await negociacaoEmAndamentoNa(tx, v.id);
-    if (!n) return VENDIDA;
-    if (n.situacao !== "aberta") return NEGOCIACAO_ENVIADA;
-  }
-  return v;
-}
-
-/**
- * Regras da taxa de roteiro na edição: na vendida (negociação aberta), as da versão da venda (§6.2), como na montagem
- * da versão e na desistência; senão, as vigentes. O câmbio de cotação nova continua o dos Parâmetros vigentes.
- */
-async function regrasDaTaxaNa(tx: Transacao, v: ViagemLinha, vigentes: Regras): Promise<Regras> {
-  if (v.status !== "vendida") return vigentes;
-  const [x] = await tx
-    .select({ regrasVersaoId: versoesPrecificacao.regrasVersaoId })
-    .from(vendas)
-    .innerJoin(versoesPrecificacao, eq(versoesPrecificacao.id, vendas.versaoId))
-    .where(eq(vendas.viagemId, v.id));
-  return x ? regrasDaVersao(x.regrasVersaoId, tx) : vigentes;
-}
-
-/** Toca `atualizado_em`; aprovado/devolvido volta a `em_edicao` (a versão aprovada fica). */
-async function marcarAlterada(tx: Transacao, v: ViagemLinha, usuarioId: string, agora: Date): Promise<void> {
-  const status = v.status === "aprovado" || v.status === "devolvido" ? "em_edicao" : v.status;
-  await tx.update(viagens).set({ status, atualizadoEm: agora }).where(eq(viagens.id, v.id));
-  if (status !== v.status) {
-    await registrarAuditoria(tx, {
-      usuarioId,
-      tabela: "viagens",
-      registroId: v.id,
-      acao: "alterar",
-      antes: { status: v.status },
-      depois: { status },
-    });
-  }
-}
 
 function revalidar(viagemId: string) {
   revalidatePath("/viagens");
@@ -311,32 +262,24 @@ export async function salvarItem(
     let r: { id: string } | Falha;
     try {
       r = await db.transaction(async (tx) => {
+        if (itemId === undefined) return criarItemViagemNa(tx, usuario.id, viagemId, p.data, regras);
         const v = await travarViagemEdicao(tx, viagemId);
         if (ehFalha(v)) return v;
         const agora = new Date();
-        let linha: ItemLinha;
-        let antes: ItemLinha | null = null;
-        if (itemId !== undefined) {
-          [antes] = await tx
-            .select()
-            .from(itensViagem)
-            .where(and(eq(itensViagem.id, itemId), eq(itensViagem.viagemId, viagemId), isNull(itensViagem.excluidoEm)))
-            .for("update");
-          if (!antes) return ITEM_NAO_ENCONTRADO;
-          if (antes.automatico) return TAXA_AUTOMATICA;
-          [linha] = await tx.update(itensViagem).set(p.data).where(eq(itensViagem.id, itemId)).returning();
-        } else {
-          [linha] = await tx
-            .insert(itensViagem)
-            .values({ ...p.data, viagemId, ordem: await proximaOrdem(tx, viagemId) })
-            .returning();
-        }
+        const [antes] = await tx
+          .select()
+          .from(itensViagem)
+          .where(and(eq(itensViagem.id, itemId), eq(itensViagem.viagemId, viagemId), isNull(itensViagem.excluidoEm)))
+          .for("update");
+        if (!antes) return ITEM_NAO_ENCONTRADO;
+        if (antes.automatico) return TAXA_AUTOMATICA;
+        const [linha] = await tx.update(itensViagem).set(p.data).where(eq(itensViagem.id, itemId)).returning();
         await registrarAuditoria(tx, {
           usuarioId: usuario.id,
           tabela: "itens_viagem",
           registroId: linha.id,
-          acao: antes ? "alterar" : "criar",
-          ...(antes ? { antes: semControle(antes) } : {}),
+          acao: "alterar",
+          antes: semControle(antes),
           depois: semControle(linha),
         });
         await sincronizarTaxaRoteiro(tx, viagemId, await regrasDaTaxaNa(tx, v, regras), usuario.id, agora);

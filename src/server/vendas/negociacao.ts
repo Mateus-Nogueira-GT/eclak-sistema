@@ -3,12 +3,13 @@ import { and, eq, inArray, isNotNull, isNull, lte, or, type SQL } from "drizzle-
 import { dataEmCuiaba } from "@/domain/clientes";
 import { mensagemDaRecusa, type FotoNegociacao } from "@/domain/negociacao";
 import { veCamadaEstrategica } from "@/domain/perfis";
-import { MSG_AGUARDANDO_DIRETOR, msgNegociacaoEmAndamento } from "@/domain/venda-entrada";
+import { MSG_AGUARDANDO_DIRETOR, MSG_MUDOU_DEPOIS_DA_APROVACAO, MSG_NAO_APROVADO, msgNegociacaoEmAndamento } from "@/domain/venda-entrada";
 import { registrarAuditoria } from "@/server/auditoria";
 import type { Transacao } from "@/server/db/client";
 import { cotacoes, itensViagem, negociacoes, usuarios, vendas, versoesPrecificacao, viagens, type NegociacaoLinha } from "@/server/db/schema";
 import { lerRegrasDaVersao } from "@/server/queries/regras";
 import { sincronizarTaxaRoteiro } from "@/server/taxa-roteiro";
+import { travarViagem } from "@/server/trava-viagem";
 import { lerItens } from "@/server/viagens/itens";
 import { versaoVigenteNa } from "@/server/viagens/versoes";
 
@@ -227,4 +228,40 @@ export async function desistirNegociacaoNa(
     antes: { notaCliente: v.notaCliente },
     depois: { notaCliente: null },
   });
+}
+
+/**
+ * Registra negociação com o cliente numa transação (trava a viagem com `travarViagem`):
+ * - `aprovado`: volta a `em_edicao` com `notaCliente = motivo` (mantém a versão aprovada);
+ * - `vendida`: abre negociação pós-venda (`abrirNegociacaoNa`).
+ */
+export async function registrarNegociacaoNa(
+  tx: Transacao,
+  usuarioId: string,
+  viagemId: string,
+  motivo: string,
+): Promise<{ modo: "pre_venda" | "pos_venda" } | Falha> {
+  const v = await travarViagem(tx, viagemId);
+  if (!v) return { ok: false, erro: "Orçamento não encontrado" };
+  if (v.status === "vendida") {
+    const a = await abrirNegociacaoNa(tx, usuarioId, v, motivo);
+    return "erro" in a ? a : { modo: "pos_venda" };
+  }
+  if (v.status === "aguardando_aprovacao") return { ok: false, erro: MSG_AGUARDANDO_DIRETOR };
+  if (v.status !== "aprovado" || !v.versaoAprovadaId) {
+    return { ok: false, erro: v.versaoAprovadaId ? MSG_MUDOU_DEPOIS_DA_APROVACAO : MSG_NAO_APROVADO };
+  }
+  const [ver] = await tx.select().from(versoesPrecificacao).where(eq(versoesPrecificacao.id, v.versaoAprovadaId)).for("update");
+  if (!ver) return { ok: false, erro: MSG_NAO_APROVADO };
+  const agora = new Date();
+  await tx.update(viagens).set({ status: "em_edicao", notaCliente: motivo, atualizadoEm: agora }).where(eq(viagens.id, v.id));
+  await registrarAuditoria(tx, {
+    usuarioId,
+    tabela: "viagens",
+    registroId: v.id,
+    acao: "alterar",
+    antes: { status: v.status, notaCliente: v.notaCliente },
+    depois: { status: "em_edicao", notaCliente: motivo },
+  });
+  return { modo: "pre_venda" };
 }

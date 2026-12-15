@@ -3,12 +3,20 @@
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import type { ZodError } from "zod";
-import { comunicadoSchema, justificativaSchema, recebe, SETOR_DO_TIPO, type Setor, type TipoAviso } from "@/domain/avisos";
+import { comunicadoSchema, justificativaSchema, recebe, SETOR_DO_TIPO, type TipoAviso } from "@/domain/avisos";
 import { comPerfil, ehUuid, errosDeCampo } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { avisosDaCentral } from "@/server/avisos/central";
+import {
+  criarComunicadoNa,
+  geracaoCacheAvisos,
+  gravarCacheAvisos,
+  invalidarCacheAvisos,
+  lerCacheAvisos,
+  resolverComunicadoNa,
+} from "@/server/avisos/comunicados";
 import { db, type Transacao } from "@/server/db/client";
-import { avisosComunicados, avisosDispensados } from "@/server/db/schema";
+import { avisosDispensados } from "@/server/db/schema";
 import { falha, type Falha, type Ok } from "@/server/financeiro/baixas-viagem";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
@@ -21,23 +29,13 @@ const AVISO_NAO_ENCONTRADO = falha("Aviso não encontrado");
 const NAO_DISPENSAVEL = falha("Este aviso não pode ser dispensado");
 const DISPENSA_NAO_ENCONTRADA = falha("Dispensa não encontrada");
 const SO_QUEM_DISPENSOU = falha("Só quem dispensou ou o Diretor pode desfazer a dispensa");
-const JA_RESOLVIDO = falha("Este aviso já foi resolvido");
-
-/**
- * Contador do topo: o resultado por pessoa vale 60 s (spec §14). Qualquer gravação limpa tudo (a dispensa e o comunicado
- * valem para todos do setor) e avança a geração: um cálculo começado antes da limpeza não é guardado.
- */
-const CACHE_MS = 60_000;
-const contagens = new Map<string, { valor: number; ate: number }>();
-let geracao = 0;
 
 function falhaDeValidacao(erro: ZodError): Falha {
   return { ok: false, erro: erro.issues[0].message, campos: errosDeCampo(erro) };
 }
 
 function aposGravar() {
-  geracao += 1;
-  contagens.clear();
+  invalidarCacheAvisos();
   revalidatePath("/avisos");
 }
 
@@ -100,8 +98,7 @@ export async function criarComunicado(dados: unknown): Promise<Ok | Falha> {
     const p = comunicadoSchema.safeParse(dados);
     if (!p.success) return falhaDeValidacao(p.error);
     const r = await transacao("Erro ao criar o aviso", async (tx) => {
-      const [c] = await tx.insert(avisosComunicados).values({ ...p.data, criadoPor: usuario.id }).returning();
-      await registrarAuditoria(tx, { usuarioId: usuario.id, tabela: "avisos_comunicados", registroId: c.id, acao: "criar", depois: c });
+      await criarComunicadoNa(tx, usuario.id, p.data);
       return OK;
     });
     aposGravar();
@@ -113,18 +110,7 @@ export async function criarComunicado(dados: unknown): Promise<Ok | Falha> {
 export async function resolverComunicado(id: string): Promise<Ok | Falha> {
   return comPerfil([], async (usuario) => {
     if (typeof id !== "string" || !ehUuid(id)) return AVISO_NAO_ENCONTRADO;
-    const r = await transacao("Erro ao resolver o aviso", async (tx): Promise<Ok | Falha> => {
-      const [c] = await tx.select().from(avisosComunicados).where(eq(avisosComunicados.id, id)).for("update");
-      if (!c || (c.criadoPor !== usuario.id && !recebe(usuario.perfil, c.setor as Setor))) return AVISO_NAO_ENCONTRADO;
-      if (c.resolvidoEm) return JA_RESOLVIDO;
-      const [depois] = await tx
-        .update(avisosComunicados)
-        .set({ resolvidoPor: usuario.id, resolvidoEm: new Date() })
-        .where(eq(avisosComunicados.id, id))
-        .returning();
-      await registrarAuditoria(tx, { usuarioId: usuario.id, tabela: "avisos_comunicados", registroId: c.id, acao: "alterar", antes: c, depois });
-      return OK;
-    });
+    const r = await transacao("Erro ao resolver o aviso", (tx) => resolverComunicadoNa(tx, usuario, id));
     if (r.ok) aposGravar();
     return r;
   });
@@ -134,13 +120,12 @@ export async function resolverComunicado(id: string): Promise<Ok | Falha> {
 export async function contarAvisos(): Promise<number> {
   const r = await comPerfil([], async (usuario) => {
     const agora = Date.now();
-    const guardado = contagens.get(usuario.id);
-    if (guardado && guardado.ate > agora) return guardado.valor;
-    if (guardado) contagens.delete(usuario.id);
-    const inicio = geracao;
+    const guardado = lerCacheAvisos(usuario.id, agora);
+    if (guardado !== null) return guardado;
+    const inicio = geracaoCacheAvisos();
     const { abertos, comunicados } = await avisosDaCentral({});
     const valor = abertos.length + comunicados.length;
-    if (geracao === inicio) contagens.set(usuario.id, { valor, ate: agora + CACHE_MS });
+    gravarCacheAvisos(usuario.id, valor, inicio, agora);
     return valor;
   });
   return typeof r === "number" ? r : 0;
