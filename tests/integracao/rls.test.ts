@@ -233,6 +233,9 @@ describe("RLS: anon não lê nada", () => {
     "chat_acoes",
     "chat_anexos",
     "negociacoes",
+    "reservas_operadora",
+    "reservas_operadora_servicos",
+    "reservas_operadora_arquivos",
   ]) {
     it(`anon não enxerga linhas de ${tabela}`, async () => {
       const { data, error } = await anon().from(tabela).select("*");
@@ -261,7 +264,7 @@ describe("RLS: anon não lê nada", () => {
   });
 
   it("tabelas das integrações com RLS ligado", async () => {
-    const tabelas = ["integracao_envios", "ia_usos", "chat_acoes", "chat_anexos"];
+    const tabelas = ["integracao_envios", "ia_usos", "chat_acoes", "chat_anexos", "reservas_operadora", "reservas_operadora_servicos", "reservas_operadora_arquivos"];
     const rs = await sql<{ relname: string; relrowsecurity: boolean }[]>`
       select relname, relrowsecurity from pg_class where relnamespace = 'public'::regnamespace and relname in ${sql(tabelas)}`;
     expect(rs.map((r) => [r.relname, r.relrowsecurity]).sort()).toEqual(tabelas.map((t) => [t, true]).sort());
@@ -308,6 +311,25 @@ describe("RLS: anon não lê nada", () => {
       expira_em: new Date(Date.now() + 60_000).toISOString(),
     });
     expect(insAnexo.error).not.toBeNull();
+  });
+
+  it("reservas da operadora: authenticated não lê nem grava", async () => {
+    const u = await criarUsuarioTeste("consultor");
+    const aut = anon();
+    const login = await aut.auth.signInWithPassword({ email: u.email, password: u.senha });
+    expect(login.error).toBeNull();
+    for (const tabela of ["reservas_operadora", "reservas_operadora_servicos", "reservas_operadora_arquivos"] as const) {
+      const sel = await aut.from(tabela).select("*");
+      expect(sel.error ? [] : sel.data).toEqual([]);
+    }
+    const ins = await aut.from("reservas_operadora").insert({
+      operadora: "newage",
+      reserva_id: "123",
+      viagem_id: "00000000-0000-0000-0000-000000000000",
+      status: "CONFIRMED",
+      vinculada_por: u.id,
+    });
+    expect(ins.error).not.toBeNull();
   });
 
   it("view lancamentos_financeiros: security_invoker e sem privilégio para anon/authenticated", async () => {

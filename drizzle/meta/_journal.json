@@ -554,6 +554,20 @@
       "when": 1797344417466,
       "tag": "0078_tarefas_ordem_unica",
       "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1797540818552,
+      "tag": "0079_reservas_operadora",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1797540819277,
+      "tag": "0080_reservas_operadora_rls",
+      "breakpoints": true
     }
   ]
 }

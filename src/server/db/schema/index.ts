@@ -18,3 +18,4 @@ export * from "./estoque";
 export * from "./reembolsos";
 export * from "./avisos";
 export * from "./chat";
+export * from "./reservas-operadora";
