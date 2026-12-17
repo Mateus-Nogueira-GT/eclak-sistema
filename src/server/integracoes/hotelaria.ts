@@ -1,6 +1,6 @@
 import "server-only";
 
-// Expedia TAAP e Infotera (New Age): sem contrato e sem documentação da API, então só a forma da busca (R-C7).
+// Expedia TAAP: sem contrato e sem documentação da API, então só a forma da busca (R-C7).
 // Nenhuma URL, nenhuma variável de ambiente: quando houver documentação, um adaptador implementa `ProvedorHotelaria`
 // e `provedorHotelaria()` passa a devolvê-lo quando estiver configurado. Até lá, Admin › Integrações mostra a
 // integração desligada, aguardando o contrato e a documentação da API.
@@ -51,7 +51,7 @@ export type HotelEncontrado = {
 };
 
 export interface ProvedorHotelaria {
-  /** Nome para a tela ("Expedia TAAP", "Infotera"). */
+  /** Nome para a tela ("Expedia TAAP"). */
   readonly nome: string;
   buscar(busca: BuscaHotelaria, opcoes?: { signal?: AbortSignal }): Promise<HotelEncontrado[]>;
 }

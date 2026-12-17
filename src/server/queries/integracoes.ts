@@ -32,8 +32,8 @@ const NOMES: Record<Integracao, { nome: string; descricao: string }> = {
     descricao: "Reescreve textos do roteiro e responde no chat, respeitando o nível de acesso de quem pergunta.",
   },
   hotelaria: {
-    nome: "Expedia TAAP e Infotera (New Age)",
-    descricao: "Busca de hotelaria direto nas plataformas.",
+    nome: "Expedia TAAP: busca de hotelaria",
+    descricao: "Busca de hotelaria direto na plataforma.",
   },
   wooba_aereo: {
     nome: "Sakura (Wooba): busca de voos",
@@ -42,6 +42,10 @@ const NOMES: Record<Integracao, { nome: string; descricao: string }> = {
   wooba_vendas: {
     nome: "Sakura (Wooba): vendas",
     descricao: "Lê as vendas feitas no SakuraClick pela API Sales da Wooba e recebe os avisos de mudança.",
+  },
+  infotera_newage: {
+    nome: "Infotera: reservas da New Age",
+    descricao: "Vincula às viagens as reservas feitas no portal da New Age (Infotravel). Só leitura.",
   },
   agendador: {
     nome: "Agendador",

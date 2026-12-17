@@ -82,7 +82,7 @@ function CorpoDoCartao({ c, site }: { c: CartaoIntegracao; site: string }) {
   if (c.integracao === "hotelaria") {
     return (
       <p className="text-[14px] leading-relaxed text-texto">
-        Desligada. Aguardando o contrato e a documentação da API da Expedia TAAP e da Infotera.
+        Desligada. Aguardando o contrato e a documentação da API da Expedia TAAP.
       </p>
     );
   }
@@ -139,6 +139,7 @@ function CorpoDoCartao({ c, site }: { c: CartaoIntegracao; site: string }) {
 const SO_LEITURA: Partial<Record<CartaoIntegracao["integracao"], string>> = {
   wooba_aereo: "O teste só pergunta quais sistemas aéreos atendem São Paulo → Rio. Nada é reservado nem emitido.",
   wooba_vendas: "O teste só lista as vendas das últimas 24 horas. Nada é alterado na Sakura.",
+  infotera_newage: "O teste só faz o login na Infotravel. Nada é lido nem alterado nas reservas.",
   drive:
     "O teste só lê a pasta raiz. Para os envios e ações pelo chat, a conta de serviço precisa ser Editor (ou Gerente de conteúdo) do drive compartilhado.",
 };

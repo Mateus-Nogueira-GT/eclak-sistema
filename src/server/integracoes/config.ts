@@ -1,5 +1,6 @@
 import "server-only";
 import type { Integracao } from "@/domain/integracoes";
+import type { OperadoraInfotera } from "@/domain/infotera";
 import { urlDeTeste } from "./http";
 
 // Configuração das integrações. O ambiente é lido na chamada (nunca no import) e só os NOMES das variáveis que
@@ -18,6 +19,14 @@ export const VARIAVEIS: Record<Integracao, readonly string[]> = {
   agendador: ["CRON_SECRET"],
   wooba_aereo: [...WOOBA_COMUM, "WOOBA_AEREO_URL", "WOOBA_AEREO_LOGIN", "WOOBA_AEREO_SENHA"],
   wooba_vendas: [...WOOBA_COMUM, "WOOBA_VENDAS_URL", "WOOBA_VENDAS_IDENTIFICADOR", "WOOBA_VENDAS_SENHA"],
+  infotera_newage: [
+    "INFOTERA_NEWAGE_URL",
+    "INFOTERA_NEWAGE_USUARIO",
+    "INFOTERA_NEWAGE_SENHA",
+    "INFOTERA_NEWAGE_CLIENT",
+    "INFOTERA_NEWAGE_AGENCIA",
+    "INFOTERA_NEWAGE_FORNECEDOR_ID",
+  ],
 };
 
 export const IA_MODELO_PADRAO = "openai/gpt-6.2-sol";
@@ -65,7 +74,7 @@ export type ConfigWoobaAereo = ConfigWoobaComum & { url: string; login: string; 
 export type ConfigWoobaVendas = ConfigWoobaComum & { url: string; identificador: string; senha: string };
 
 /** Base de endereço aceita (sem barra no fim) ou null. */
-export function urlWooba(valor: string | null): string | null {
+export function urlBaseIntegracao(valor: string | null): string | null {
   if (!valor) return null;
   try {
     const u = new URL(valor);
@@ -78,6 +87,9 @@ export function urlWooba(valor: string | null): string | null {
   return teste === "" ? null : teste;
 }
 
+/** Nome antigo, mantido para quem já importa. */
+export const urlWooba = urlBaseIntegracao;
+
 function woobaComum(env: Ambiente): ConfigWoobaComum | null {
   const developerToken = ler(env, "WOOBA_DEVELOPER_TOKEN");
   const accessCode = ler(env, "WOOBA_DEVELOPER_ACCESS_CODE");
@@ -87,7 +99,7 @@ function woobaComum(env: Ambiente): ConfigWoobaComum | null {
 
 export function configWoobaAereo(env: Ambiente = process.env): ConfigWoobaAereo | null {
   const comum = woobaComum(env);
-  const url = urlWooba(ler(env, "WOOBA_AEREO_URL"));
+  const url = urlBaseIntegracao(ler(env, "WOOBA_AEREO_URL"));
   const login = ler(env, "WOOBA_AEREO_LOGIN");
   const senha = ler(env, "WOOBA_AEREO_SENHA");
   return comum && url && login && senha ? { ...comum, url, login, senha } : null;
@@ -95,7 +107,7 @@ export function configWoobaAereo(env: Ambiente = process.env): ConfigWoobaAereo 
 
 export function configWoobaVendas(env: Ambiente = process.env): ConfigWoobaVendas | null {
   const comum = woobaComum(env);
-  const url = urlWooba(ler(env, "WOOBA_VENDAS_URL"));
+  const url = urlBaseIntegracao(ler(env, "WOOBA_VENDAS_URL"));
   const identificador = ler(env, "WOOBA_VENDAS_IDENTIFICADOR");
   const senha = ler(env, "WOOBA_VENDAS_SENHA");
   return comum && url && identificador && senha ? { ...comum, url, identificador, senha } : null;
@@ -107,4 +119,49 @@ export const SEGREDO_WEBHOOK_MIN = 32;
 export function segredoWebhookWooba(env: Ambiente = process.env): string | null {
   const s = ler(env, "WOOBA_WEBHOOK_SEGREDO");
   return s && s.length >= SEGREDO_WEBHOOK_MIN ? s : null;
+}
+
+export function segredoWebhookInfotera(env: Ambiente = process.env): string | null {
+  const s = ler(env, "INFOTERA_WEBHOOK_SEGREDO");
+  return s && s.length >= SEGREDO_WEBHOOK_MIN ? s : null;
+}
+
+// Infotera/Infotravel (spec 2026-12-17-integracao-infotera). Só leitura. Agência só dígitos e fornecedor uuid; o
+// resto desliga a integração.
+
+export type ConfigInfotera = {
+  operadora: OperadoraInfotera;
+  base: string;
+  usuario: string;
+  senha: string;
+  client: string;
+  agencia: string;
+  fornecedorId: string;
+  /** Mostra a divergência de valores (só com `INFOTERA_NEWAGE_COMPARAR_VALORES=1`). */
+  compararValores: boolean;
+};
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function configInfotera(op: OperadoraInfotera, env: Ambiente = process.env): ConfigInfotera | null {
+  // Uma operadora hoje (newage); o prefixo das variáveis acompanha a operadora.
+  const p = `INFOTERA_${op.toUpperCase()}_`;
+  const url = urlBaseIntegracao(ler(env, `${p}URL`));
+  const usuario = ler(env, `${p}USUARIO`);
+  const senha = ler(env, `${p}SENHA`);
+  const client = ler(env, `${p}CLIENT`);
+  const agencia = ler(env, `${p}AGENCIA`);
+  const fornecedorId = ler(env, `${p}FORNECEDOR_ID`);
+  if (!url || !usuario || !senha || !client || !agencia || !fornecedorId) return null;
+  if (!/^\d+$/.test(agencia) || !UUID.test(fornecedorId)) return null;
+  return {
+    operadora: op,
+    base: `${url}/infotravel/api/v1`,
+    usuario,
+    senha,
+    client,
+    agencia,
+    fornecedorId,
+    compararValores: ler(env, `${p}COMPARAR_VALORES`) === "1",
+  };
 }
