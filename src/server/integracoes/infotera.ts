@@ -17,11 +17,15 @@ const tokens = new Map<OperadoraInfotera, { token: string; expiraEm: number }>()
 /** Para os testes. */
 export function esquecerTokensInfotera(): void {
   tokens.clear();
+  logins.clear();
 }
+
+/** Login em andamento por operadora: chamadas simultâneas esperam o mesmo login. */
+const logins = new Map<OperadoraInfotera, Promise<{ ok: true; token: string } | Falha>>();
 
 const FOLGA_MS = 60_000;
 
-async function autenticar(cfg: ConfigInfotera, buscar: Buscar): Promise<{ ok: true; token: string } | Falha> {
+async function autenticarUmaVez(cfg: ConfigInfotera, buscar: Buscar): Promise<{ ok: true; token: string } | Falha> {
   const r = await chamar(buscar, `${cfg.base}/authenticate`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -34,9 +38,25 @@ async function autenticar(cfg: ConfigInfotera, buscar: Buscar): Promise<{ ok: tr
   const j = r.json as { accessToken?: unknown; expire_seconds?: unknown } | null;
   const token = typeof j?.accessToken === "string" && j.accessToken ? j.accessToken : null;
   if (!token) return { ok: false, classe: "servidor" };
-  const seg = typeof j?.expire_seconds === "number" && Number.isFinite(j.expire_seconds) ? j.expire_seconds : 0;
+  const bruto = j?.expire_seconds;
+  const seg =
+    typeof bruto === "number" && Number.isFinite(bruto)
+      ? bruto
+      : typeof bruto === "string" && /^\d+$/.test(bruto)
+        ? Number(bruto)
+        : 0;
   tokens.set(cfg.operadora, { token, expiraEm: Date.now() + seg * 1000 - FOLGA_MS });
   return { ok: true, token };
+}
+
+function autenticar(cfg: ConfigInfotera, buscar: Buscar): Promise<{ ok: true; token: string } | Falha> {
+  const em = logins.get(cfg.operadora);
+  if (em) return em;
+  const p = autenticarUmaVez(cfg, buscar).finally(() => {
+    if (logins.get(cfg.operadora) === p) logins.delete(cfg.operadora);
+  });
+  logins.set(cfg.operadora, p);
+  return p;
 }
 
 async function tokenValido(cfg: ConfigInfotera, buscar: Buscar): Promise<{ ok: true; token: string } | Falha> {
@@ -56,7 +76,8 @@ async function ler(cfg: ConfigInfotera, buscar: Buscar, caminho: string): Promis
     });
     if (r.ok) return { ok: true, json: r.json };
     if (r.status === 401 && tentativa === 0) {
-      tokens.delete(cfg.operadora);
+      // Só descarta se ainda é o token que levou o 401 (outra chamada pode já ter renovado).
+      if (tokens.get(cfg.operadora)?.token === t.token) tokens.delete(cfg.operadora);
       continue;
     }
     return { ok: false, classe: r.classe };
@@ -117,7 +138,7 @@ export function clienteInfotera(cfg: ConfigInfotera, buscar: Buscar = fetch) {
         if (!t.ok) return { ok: false, classe: t.classe, status: null };
         headers.Authorization = `Bearer ${t.token}`;
       }
-      return baixar(buscar, url, { method: "GET", headers, maxBytes: TAMANHO_MAXIMO_ANEXO });
+      return baixar(buscar, url, { method: "GET", headers, redirect: "manual", maxBytes: TAMANHO_MAXIMO_ANEXO });
     },
   };
 }

@@ -16,7 +16,7 @@ const cfg = {
   compararValores: false,
 };
 
-type Pedido = { url: string; metodo: string; headers: Record<string, string>; corpo: string | null };
+type Pedido = { url: string; metodo: string; redirect?: RequestRedirect; headers: Record<string, string>; corpo: string | null };
 type Resposta = { status: number; corpo?: string; tipo?: string };
 const login = (token = "tok-1", expire = 86400): Resposta => ({
   status: 200,
@@ -31,6 +31,7 @@ function falso(...respostas: Resposta[]) {
     pedidos.push({
       url: String(url),
       metodo: init?.method ?? "GET",
+      redirect: init?.redirect,
       headers: (init?.headers ?? {}) as Record<string, string>,
       corpo: typeof init?.body === "string" ? init.body : null,
     });
@@ -71,6 +72,25 @@ describe("token em cache", () => {
     const c = clienteInfotera(cfg, buscar);
     expect((await c.detalhe("778213")).ok).toBe(true);
     expect((await c.detalhe("778213")).ok).toBe(true);
+    expect(pedidos.filter((p) => p.url.endsWith("/authenticate"))).toHaveLength(1);
+  });
+
+  it("duas leituras simultâneas na primeira vez fazem 1 login", async () => {
+    const { buscar, pedidos } = falso(login(), ok(reserva));
+    const c = clienteInfotera(cfg, buscar);
+    const r = await Promise.all([c.detalhe("778213"), c.detalhe("778213")]);
+    expect(r.every((x) => x.ok)).toBe(true);
+    expect(pedidos.filter((p) => p.url.endsWith("/authenticate"))).toHaveLength(1);
+  });
+
+  it("expire_seconds como texto numérico vale", async () => {
+    const { buscar, pedidos } = falso(
+      { status: 200, corpo: JSON.stringify({ accessToken: "t", expire_seconds: "86400" }) },
+      ok(reserva),
+    );
+    const c = clienteInfotera(cfg, buscar);
+    await c.detalhe("778213");
+    await c.detalhe("778213");
     expect(pedidos.filter((p) => p.url.endsWith("/authenticate"))).toHaveLength(1);
   });
 
@@ -159,6 +179,16 @@ describe("baixarArquivo", () => {
     const p = pedidos[pedidos.length - 1];
     expect(p.url).toBe("https://outro.com/v.pdf");
     expect(p.headers.Authorization).toBeUndefined();
+  });
+
+  it("não segue redirecionamento: 3xx é recusado e o fetch recebe redirect manual", async () => {
+    const { buscar, pedidos } = falso(login(), { status: 302 });
+    expect(await clienteInfotera(cfg, buscar).baixarArquivo("https://api.exemplo.com.br/files/v.pdf")).toEqual({
+      ok: false,
+      classe: "recusado",
+      status: 302,
+    });
+    expect(pedidos[pedidos.length - 1].redirect).toBe("manual");
   });
 
   it("http fora do loopback é recusado sem chamar o fetch", async () => {
