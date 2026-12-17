@@ -99,6 +99,19 @@ describe("normalizarReserva", () => {
       { tipo: "voucher", url: "https://a.test/v.pdf" },
     ]);
   });
+  it("anexo com tipo de protótipo é ignorado", () => {
+    const x = normalizarReserva({ id: 5, status: "CONFIRMED", attachments: [{ type: "constructor", url: "https://a.test/x" }, { type: "toString", url: "https://a.test/y" }] });
+    expect(x?.arquivos).toEqual([]);
+  });
+  it("lê bookingBusList dentro do pacote", () => {
+    const x = normalizarReserva({
+      id: 6,
+      status: "CONFIRMED",
+      bookingBuses: [{ locators: [{ code: "B1" }] }],
+      bookingPackages: [{ bookingBusList: [{ locators: [{ code: "B2" }] }] }],
+    });
+    expect(x?.servicos.map((s) => s.chave)).toEqual(["outro|B1", "outro|B2"]);
+  });
   it("soma tarifas; hotel junta quartos e tarifas do topo; ignora valores inválidos", () => {
     const x = normalizarReserva({
       id: 2,
@@ -165,6 +178,7 @@ describe("status", () => {
     expect(rotuloStatus("CONFIRMED")).toBe("Confirmada");
     expect(rotuloStatus("XPTO")).toBe("Situação XPTO");
     expect(rotuloStatus("REMOVIDO")).toBe("Removido da reserva");
+    expect(rotuloStatus("constructor")).toBe("Situação constructor");
   });
   it("todo status conhecido tem rótulo", () => {
     expect(STATUS_INFOTERA).toHaveLength(21);
@@ -198,6 +212,8 @@ describe("sugerirItem", () => {
   it("item único do tipo", () => expect(sugerirItem(servico(), [item("a", "Hotelaria", null), item("t", "Taxa", null)])).toBe("a"));
   it("vários: o de mesmo checkin", () =>
     expect(sugerirItem(servico(), [item("a", "Hotelaria", "2027-01-01"), item("b", "Hotelaria", "2027-06-10")])).toBe("b"));
+  it("vários com o mesmo checkin: ambíguo", () =>
+    expect(sugerirItem(servico(), [item("a", "Hotelaria", "2027-06-10"), item("b", "Hotelaria", "2027-06-10")])).toBeNull());
   it("vários sem checkin igual", () => expect(sugerirItem(servico(), [item("a", "Hotelaria", "2027-01-01"), item("b", "Hotelaria", null)])).toBeNull());
   it("ignora automático", () => expect(sugerirItem(servico(), [item("a", "Hotelaria", null, true)])).toBeNull());
   it("sem candidato", () => expect(sugerirItem(servico(), [])).toBeNull());

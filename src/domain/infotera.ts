@@ -61,7 +61,7 @@ export const ROTULO_STATUS_INFOTERA: Record<string, string> = {
 };
 
 export function rotuloStatus(codigo: string): string {
-  return ROTULO_STATUS_INFOTERA[codigo] ?? `Situação ${codigo}`;
+  return Object.hasOwn(ROTULO_STATUS_INFOTERA, codigo) ? ROTULO_STATUS_INFOTERA[codigo] : `Situação ${codigo}`;
 }
 
 export const STATUS_FINAIS = ["CANCELED", "EXPIRED", "DENIED"] as const;
@@ -216,7 +216,7 @@ function nomesDe(v: unknown, saida: Set<string>): void {
 }
 
 type Extraido = { descricao: string | null; inicio: string | null; fim: string | null };
-type Tipo = { chave: string; categoria: CategoriaServico; rotulo: string; extrair: (s: Obj) => Extraido };
+type Tipo = { chave: string; alias?: string; categoria: CategoriaServico; rotulo: string; extrair: (s: Obj) => Extraido };
 
 const detalhe = (s: Obj, campo: string): Obj => obj(s[campo]) ?? {};
 const nomeDe = (o: Obj): string | null => texto(o.name) ?? texto(o.description);
@@ -271,12 +271,12 @@ const TIPOS: Tipo[] = [
   simples("bookingVipLounges", "outro", "Sala VIP", "vipLounge"),
   simples("bookingVisaAndPassports", "outro", "Visto e passaporte", "visaAndPassport"),
   simples("bookingCircuits", "outro", "Circuito", "circuit", (s) => [s.date ?? s.dateSelected, s.endDate]),
-  { chave: "bookingBuses", categoria: "outro", rotulo: "Ônibus", extrair: () => ({ descricao: null, inicio: null, fim: null }) },
+  { chave: "bookingBuses", alias: "bookingBusList", categoria: "outro", rotulo: "Ônibus", extrair: () => ({ descricao: null, inicio: null, fim: null }) },
 ];
 
 function coletar(container: Obj, servicos: ServicoNormalizado[], nomes: Set<string>): void {
   for (const tipo of TIPOS) {
-    for (const bruto of lista(container[tipo.chave])) {
+    for (const bruto of [...lista(container[tipo.chave]), ...(tipo.alias ? lista(container[tipo.alias]) : [])]) {
       const s = obj(bruto);
       if (!s) continue;
       const e = tipo.extrair(s);
@@ -352,7 +352,7 @@ export function normalizarReserva(json: unknown): ReservaNormalizada | null {
     const arquivos: ReservaNormalizada["arquivos"] = [];
     for (const a of lista(r.attachments)) {
       const o = obj(a);
-      const tipo = typeof o?.type === "string" ? TIPO_ARQUIVO[o.type] : undefined;
+      const tipo = typeof o?.type === "string" && Object.hasOwn(TIPO_ARQUIVO, o.type) ? TIPO_ARQUIVO[o.type] : undefined;
       const url = texto(o?.url);
       if (tipo && url && ehHttps(url)) arquivos.push({ tipo, url });
     }
@@ -385,7 +385,10 @@ export function sugerirItem(
   const tipo = CATEGORIA_PARA_ITEM[s.categoria];
   const candidatos = itens.filter((i) => i.tipo === tipo && !i.automatico);
   if (candidatos.length === 1) return candidatos[0].id;
-  if (candidatos.length > 1 && s.inicio) return candidatos.find((i) => i.checkin === s.inicio)?.id ?? null;
+  if (candidatos.length > 1 && s.inicio) {
+    const iguais = candidatos.filter((i) => i.checkin === s.inicio);
+    return iguais.length === 1 ? iguais[0].id : null;
+  }
   return null;
 }
 
