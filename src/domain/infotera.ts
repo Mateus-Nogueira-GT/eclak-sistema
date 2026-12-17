@@ -340,6 +340,15 @@ export function normalizarReserva(json: unknown): ReservaNormalizada | null {
       if (pacote) coletar(pacote, servicos, nomes);
     }
 
+    // A chave é única por reserva (o banco upserta por ela): repetidas ganham #2, #3... na ordem.
+    const usadas = new Set<string>();
+    for (const sv of servicos) {
+      let chave = sv.chave;
+      for (let n = 2; usadas.has(chave); n++) chave = `${sv.chave}#${n}`;
+      usadas.add(chave);
+      sv.chave = chave;
+    }
+
     const arquivos: ReservaNormalizada["arquivos"] = [];
     for (const a of lista(r.attachments)) {
       const o = obj(a);

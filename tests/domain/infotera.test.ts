@@ -119,6 +119,15 @@ describe("normalizarReserva", () => {
     expect(h.valorNet).toBeNull();
     expect(h.moeda).toBe("BRL");
   });
+  it("chaves repetidas na reserva ganham #2, #3 na ordem", () => {
+    const tour = { dateSelected: "2027-06-12", tour: { name: "Passeio Sintra" } };
+    const x = normalizarReserva({ id: 4, status: "CONFIRMED", bookingTours: [tour, tour, tour] });
+    expect(x?.servicos.map((s) => s.chave)).toEqual([
+      "passeio|2027-06-12|passeio sintra",
+      "passeio|2027-06-12|passeio sintra#2",
+      "passeio|2027-06-12|passeio sintra#3",
+    ]);
+  });
   it.each([null, undefined, {}, [], "x", 5, { id: "x" }, { id: 1 }, { id: 1, status: 3 }])("não lança e devolve null com %j", (v) => {
     expect(normalizarReserva(v)).toBeNull();
   });
