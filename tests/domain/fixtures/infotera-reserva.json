@@ -1,0 +1,95 @@
+{
+  "id": 778213,
+  "status": "CONFIRMED",
+  "type": "HOTEL_PACKAGE",
+  "createdAt": "2026-12-10T14:03:00-03:00",
+  "urlVoucher": "https://voucher.exemplo.test/778213/voucher.pdf",
+  "bookingAmount": { "currency": "EUR", "amount": 1534.5 },
+  "attachments": [
+    { "type": "VOUCHER", "url": "https://voucher.exemplo.test/778213/voucher.pdf" },
+    { "type": "CONFIRMATION", "url": "https://voucher.exemplo.test/778213/confirmacao.pdf" }
+  ],
+  "bookingHotels": [
+    {
+      "status": "CONFIRMED",
+      "locators": [{ "code": "HTL-55012", "type": "SUPPLIER" }],
+      "provider": "New Age",
+      "hotel": { "name": "Hotel Ápice Lisboa" },
+      "rooms": [
+        {
+          "checkIn": "2027-06-10",
+          "checkOut": "2027-06-14",
+          "fares": [
+            {
+              "type": "FARE",
+              "priceSale": { "currency": "EUR", "amount": 1200.1 },
+              "priceNet": { "currency": "EUR", "amount": 1000 },
+              "commission": { "amount": 200.1, "currency": "EUR" }
+            }
+          ],
+          "names": [
+            {
+              "firstName": "Maria",
+              "lastName": "Souza",
+              "age": 34,
+              "birth": "1992-03-05T00:00:00-03:00",
+              "document": { "type": "PASSPORT", "number": "FX123456" },
+              "type": "ADT"
+            },
+            {
+              "firstName": "João",
+              "lastName": "Souza",
+              "age": 36,
+              "birth": "1990-08-21T00:00:00-03:00",
+              "document": { "type": "PASSPORT", "number": "FY654321" },
+              "type": "ADT"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "bookingTransfers": [
+    {
+      "status": "CONFIRMED",
+      "locators": [{ "code": "TRF-9001", "type": "SUPPLIER" }],
+      "dateSelected": "2027-06-10T09:30:00",
+      "transfer": { "name": "Transfer aeroporto - hotel" },
+      "names": [{ "firstName": "Maria", "lastName": "Souza", "document": { "number": "FX123456" } }],
+      "fares": [
+        {
+          "type": "FARE",
+          "priceSale": { "currency": "EUR", "amount": 80 },
+          "priceNet": { "currency": "EUR", "amount": 70.25 }
+        }
+      ]
+    }
+  ],
+  "bookingTours": [
+    {
+      "status": "RESERVED",
+      "dateSelected": "2027-06-12",
+      "tour": { "name": "Passeio por Sintra" }
+    }
+  ],
+  "bookingPackages": [
+    {
+      "id": 41,
+      "package": { "name": "Pacote Lisboa 4 noites" },
+      "bookingInsurances": [
+        {
+          "status": "CONFIRMED",
+          "locators": [{ "code": "SEG-77", "type": "SUPPLIER" }],
+          "insurance": { "name": "Seguro viagem Europa", "startDate": "2027-06-09", "endDate": "2027-06-15" },
+          "fares": [
+            {
+              "type": "FARE",
+              "priceSale": { "currency": "EUR", "amount": 254.3 },
+              "priceNet": { "currency": "EUR", "amount": 220 }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
