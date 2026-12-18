@@ -39,6 +39,9 @@ const SIGILOSOS = [
   "2019-08-20",
   "2012-01-05",
   "1950-05-05",
+  "15/03/1980",
+  "Y99887766",
+  "contato@",
   "SECRETA",
   "Janela",
   "valor_brl",
@@ -206,7 +209,7 @@ async function cenario() {
     .values([
       { ...base, clienteId: c1.id, seq: 1, consultorId: consultor.id, observacoes: "OBS SECRETA da viagem" },
       { ...base, clienteId: c1.id, seq: 2, destino: "Lisboa", inicio: "2027-03-01", fim: "2027-03-08", consultorId: consultor.id, status: "vendida" },
-      { ...base, clienteId: c1.id, seq: 3, destino: "Roma", inicio: "2027-09-01", fim: "2027-09-08", consultorId: consultor.id, status: "aprovado" },
+      { ...base, clienteId: c1.id, seq: 3, destino: "Roma - FAMILIA SIGILOSA SOUZA", inicio: "2027-09-01", fim: "2027-09-08", consultorId: consultor.id, status: "aprovado" },
       { ...base, clienteId: c1.id, seq: 4, destino: "Excluída", consultorId: consultor.id, excluidoEm: new Date() },
     ])
     .returning();
@@ -219,8 +222,8 @@ async function cenario() {
     .insert(pessoas)
     .values([
       { clienteId: c1.id, titular: true, ordem: 1, nome: "Joana Sigilosa", nascimento: "1980-03-15", cpf: "52998224725", passaporte: "FX987654" },
-      { clienteId: c1.id, ordem: 2, nome: "Pedro Sigiloso", nascimento: "2019-08-20" },
-      { clienteId: c1.id, ordem: 3, nome: "Ana Sigilosa", nascimento: "2012-01-05" },
+      { clienteId: c1.id, ordem: 2, nome: "Pedro Sigiloso", nascimento: "2019-08-20", passaporte: "Y99887766" },
+      { clienteId: c1.id, ordem: 3, nome: "Ana Beatriz Sigilosa", nascimento: "2012-01-05" },
       { clienteId: c1.id, ordem: 4, nome: "Tio Sigiloso", nascimento: null },
       { clienteId: c1.id, ordem: 5, nome: "Avó Sigilosa", nascimento: "1950-05-05", removidoEm: new Date() },
     ])
@@ -234,6 +237,14 @@ async function cenario() {
       { viagemId: v1.id, ordem: 2, tipo: "Transfer", servico: "Transfer CPF 529.982.247-25", cidade: "Paris" },
       { viagemId: v1.id, ordem: 3, tipo: "Passeio", servico: "Item excluído", excluidoEm: new Date() },
       { viagemId: v1.id, ordem: 4, tipo: "Hotelaria", servico: "Taxa automática", automatico: true },
+      // Texto livre com nomes, grupo, e-mail, nascimento e passaporte estrangeiro conhecidos (só a máscara os tira).
+      {
+        viagemId: v1.id,
+        ordem: 5,
+        tipo: "Passeio",
+        servico: "Passeio de Joana Sigilosa, ana sigilosa e avo sigilosa (Família Sigilosa Souza), joana.contato@exemplo.test",
+        cidade: "Sintra, nasc 15/03/1980, passaporte Y99887766",
+      },
     ])
     .returning();
   const [alfa] = await db
@@ -448,6 +459,8 @@ describe("buscar_viagens", () => {
       const r = await chamar(token, "buscar_viagens", { situacao: "todas" });
       expect(codigos(r)).toEqual(["ECL-0002-01", "ECL-0001-02", "ECL-0001-01", "ECL-0001-03"]);
       semSigilo(r.bruto);
+      const roma = (r.dados?.viagens as { codigo: string; destino: string }[]).find((v) => v.codigo === "ECL-0001-03");
+      expect(roma?.destino).toBe("Roma - [NOME]");
       expect(codigos(await chamar(token, "buscar_viagens", { codigo: "ecl 2-1" }))).toEqual(["ECL-0002-01"]);
     }
   });
@@ -487,7 +500,7 @@ describe("ler_viagem", () => {
       pesquisas: [],
     });
     const itens = v.itens as { servico: string; cotacoes: unknown[] }[];
-    expect(itens).toHaveLength(2);
+    expect(itens).toHaveLength(3);
     expect(itens[0]).toEqual({
       tipo: "Hotelaria",
       servico: "Hotel Lumière",
@@ -504,6 +517,12 @@ describe("ler_viagem", () => {
       tipo: "Transfer",
       servico: "Transfer CPF [CPF]",
       cotacoes: [{ fornecedor: "Operadora Alfa", moeda: "BRL", valor: "350.00", escolhida: false }],
+    });
+    // A máscara recebe os valores conhecidos: nascimento em dd/mm/aaaa e passaporte fora do padrão só saem por eles.
+    expect(itens[2]).toMatchObject({
+      tipo: "Passeio",
+      servico: "Passeio de [NOME], [NOME] e [NOME] ([NOME]), [EMAIL]",
+      cidade: "Sintra, nasc [NASCIMENTO], passaporte [DOCUMENTO]",
     });
     semSigilo(r.bruto);
     expect(r.bruto).not.toContain("Taxa automática");

@@ -6,6 +6,7 @@ import {
   PERFIS_CONECTOR,
   decimalDeCentavos,
   lerCodigoViagem,
+  mascararNomesEmails,
   passageirosParaPesquisa,
   pesquisaSchema,
 } from "@/domain/conector";
@@ -29,7 +30,8 @@ import { conhecidosDoSistema } from "@/server/ia/alcance";
 // Ferramentas do Conector do Claude (spec 2026-12-18-conector-claude-pesquisa-hoteis §6.4, R-C6 a R-C10, Q18).
 // Alcance mais restrito que a tela: viagem não excluída; o consultor só as dele; Diretor e Operacional, todas. Fora do
 // alcance e inexistente dão a mesma resposta. Sai só o que a pesquisa de hotéis precisa: nunca nome, documento,
-// telefone, nascimento, observações, preço de venda, câmbio, comissão ou margem. Todo texto livre passa pela máscara.
+// telefone, nascimento, observações, preço de venda, câmbio, comissão ou margem. Todo texto livre passa pela máscara
+// (a do chat mais nomes e e-mails do cliente da viagem).
 
 export const MSG_FORMATO = "Use o código da viagem, como ECL-0147-01.";
 export const MSG_NAO_ENCONTRADA = "Viagem não encontrada";
@@ -75,15 +77,55 @@ function alcance(u: UsuarioAtual): SQL | undefined {
 type Mascara = (t: string) => string;
 type MascaraOpcional = (t: string | null) => string | null;
 
-/** Máscara do chat com os nascimentos e documentos conhecidos (lidos uma vez por chamada). */
-async function mascara(u: UsuarioAtual): Promise<{ texto: Mascara; opcional: MascaraOpcional }> {
-  const conhecidos = await comUsuarioValidado(u, () => conhecidosDoSistema());
-  const texto = (t: string) => protegerTexto(t, conhecidos);
+type Privados = { nomes: string[]; emails: string[]; telefones: string[] };
+
+/**
+ * Nomes e contatos de cada cliente: o grupo, o nome completo de cada pessoa (inclusive as removidas, que continuam
+ * sendo dado pessoal), o e-mail e o telefone.
+ */
+async function privadosDosClientes(clienteIds: string[]): Promise<Map<string, Privados>> {
+  const ids = [...new Set(clienteIds)];
+  const porCliente = new Map<string, Privados>();
+  if (ids.length === 0) return porCliente;
+  const cs = await db
+    .select({ id: clientes.id, grupo: clientes.grupo, email: clientes.email, telefone: clientes.telefone })
+    .from(clientes)
+    .where(inArray(clientes.id, ids));
+  for (const c of cs) {
+    porCliente.set(c.id, { nomes: [c.grupo], emails: c.email ? [c.email] : [], telefones: c.telefone ? [c.telefone] : [] });
+  }
+  const ps = await db
+    .select({ clienteId: pessoas.clienteId, nome: pessoas.nome })
+    .from(pessoas)
+    .where(inArray(pessoas.clienteId, ids));
+  for (const p of ps) porCliente.get(p.clienteId)?.nomes.push(p.nome);
+  return porCliente;
+}
+
+/**
+ * Máscara de uma viagem: a do chat (`protegerTexto`, com os nascimentos e documentos conhecidos e o telefone do
+ * cliente) e, depois, os e-mails e os nomes do cliente da viagem (`mascararNomesEmails`).
+ */
+function mascaraDaViagem(
+  conhecidos: { nascimentos: string[]; documentos: string[] },
+  privados: Privados | undefined,
+): { texto: Mascara; opcional: MascaraOpcional } {
+  const p = privados ?? { nomes: [], emails: [], telefones: [] };
+  const sistema = { nascimentos: conhecidos.nascimentos, documentos: [...conhecidos.documentos, ...p.telefones] };
+  const texto = (t: string) => mascararNomesEmails(protegerTexto(t, sistema), p.nomes, p.emails);
   return { texto, opcional: (t) => (t === null ? null : texto(t)) };
+}
+
+/** Máscaras por cliente (nascimentos e documentos conhecidos lidos uma vez por chamada). */
+async function mascaras(u: UsuarioAtual, clienteIds: string[]) {
+  const conhecidos = await comUsuarioValidado(u, () => conhecidosDoSistema());
+  const privados = await privadosDosClientes(clienteIds);
+  return (clienteId: string) => mascaraDaViagem(conhecidos, privados.get(clienteId));
 }
 
 const colunasResumo = {
   id: viagens.id,
+  clienteId: viagens.clienteId,
   clienteCodigo: clientes.codigo,
   seq: viagens.seq,
   destino: viagens.destino,
@@ -92,7 +134,7 @@ const colunasResumo = {
   status: viagens.status,
 } as const;
 
-type LinhaViagem = { id: string; clienteCodigo: number; seq: number; destino: string; inicio: string; fim: string; status: StatusOrcamento };
+type LinhaViagem = { id: string; clienteId: string; clienteCodigo: number; seq: number; destino: string; inicio: string; fim: string; status: StatusOrcamento };
 
 function resumo(v: LinhaViagem, m: Mascara): ViagemResumo {
   return {
@@ -152,8 +194,9 @@ export async function buscarViagensConector(
     .orderBy(asc(viagens.inicio), asc(clientes.codigo), asc(viagens.seq))
     .limit(MAX_VIAGENS);
   if (linhas.length === 0) return { viagens: [] };
-  const m = await mascara(u);
-  return { viagens: linhas.map((v) => resumo(v, m.texto)) };
+  // Cada viagem com os nomes do próprio cliente.
+  const mascaraDe = await mascaras(u, linhas.map((v) => v.clienteId));
+  return { viagens: linhas.map((v) => resumo(v, mascaraDe(v.clienteId).texto)) };
 }
 
 export async function lerViagemConector(
@@ -211,7 +254,7 @@ export async function lerViagemConector(
     .orderBy(desc(pesquisasHoteis.criadaEm), desc(pesquisasHoteis.id))
     .limit(MAX_PESQUISAS_LIDAS);
 
-  const m = await mascara(u);
+  const m = (await mascaras(u, [v.clienteId]))(v.clienteId);
   const passageiros = passageirosParaPesquisa(
     nascimentos.map((p) => p.nascimento),
     v.inicio,

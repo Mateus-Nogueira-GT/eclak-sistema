@@ -192,3 +192,46 @@ export function decimalDeCentavos(centavos: bigint): string {
   const abs = centavos < 0n ? -centavos : centavos;
   return `${sinal}${abs / 100n}.${String(abs % 100n).padStart(2, "0")}`;
 }
+
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+const escaparRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&");
+
+/**
+ * Minúsculas e sem acento, com o MESMO comprimento (unidade a unidade de UTF-16), para que uma posição achada no
+ * texto dobrado valha no original. Espera o texto já em NFC.
+ */
+function dobrar(t: string): string {
+  let r = "";
+  for (const ch of t.split("")) {
+    const base = /[\uD800-\uDFFF]/.test(ch) ? ch : ch.normalize("NFD")[0].toLowerCase()[0];
+    r += base ?? ch;
+  }
+  return r;
+}
+
+/**
+ * Máscara do conector, depois de `protegerTexto` (spec §3 e Q18: nunca sai nome nem e-mail). Troca por `[EMAIL]` os
+ * e-mails (pelo padrão e os `emails` conhecidos) e por `[NOME]` os `nomes` conhecidos da viagem (grupo do cliente e
+ * nome completo de cada pessoa), também na forma primeiro + último nome. Sem olhar acento nem caixa, só como palavra
+ * inteira. Nome de um token só não entra (trocaria palavras comuns).
+ */
+export function mascararNomesEmails(texto: string, nomes: string[], emails: string[] = []): string {
+  let t = texto.normalize("NFC");
+  const conhecidos = emails.map((e) => e.trim()).filter((e) => e.includes("@"));
+  if (conhecidos.length) t = t.replace(new RegExp(conhecidos.map(escaparRegex).join("|"), "gi"), "[EMAIL]");
+  t = t.replace(EMAIL, "[EMAIL]");
+
+  const formas = new Set<string>();
+  for (const nome of nomes) {
+    const tokens = dobrar(nome.normalize("NFC")).split(/\s+/).filter(Boolean);
+    if (tokens.length < 2) continue;
+    formas.add(tokens.map(escaparRegex).join("\\s+"));
+    if (tokens.length > 2) formas.add(`${escaparRegex(tokens[0])}\\s+${escaparRegex(tokens[tokens.length - 1])}`);
+  }
+  if (formas.size === 0) return t;
+  const alternativas = [...formas].sort((a, b) => b.length - a.length).join("|");
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternativas})(?![\\p{L}\\p{N}])`, "gu");
+  const trechos = [...dobrar(t).matchAll(re)].map((m) => [m.index, m.index + m[0].length] as const);
+  for (const [ini, fim] of trechos.reverse()) t = `${t.slice(0, ini)}[NOME]${t.slice(fim)}`;
+  return t;
+}

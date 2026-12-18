@@ -5,6 +5,7 @@ import {
   RETORNOS_CLAUDE,
   decimalDeCentavos,
   lerCodigoViagem,
+  mascararNomesEmails,
   passageirosParaPesquisa,
   pesquisaSchema,
   retornoPermitido,
@@ -233,5 +234,39 @@ describe("textoPrecoWeb", () => {
       }),
     ).toBe("encontrado em booking.com em 18/12/2026, para 10 a 14/06/2027");
     expect(textoPrecoWeb(null)).toBe("não encontrado");
+  });
+});
+
+describe("mascararNomesEmails", () => {
+  const nomes = ["Maria Clara de Souza", "Família Souza", "João", "José Antônio"];
+
+  it("troca o nome completo sem olhar acento nem caixa, como palavra inteira", () => {
+    expect(mascararNomesEmails("Quarto para MARIA CLARA DE SOUZA.", nomes)).toBe("Quarto para [NOME].");
+    expect(mascararNomesEmails("Hotel da maria clara de souza", nomes)).toBe("Hotel da [NOME]");
+    expect(mascararNomesEmails("Reserva Jose Antonio e jóse antônio", nomes)).toBe("Reserva [NOME] e [NOME]");
+    expect(mascararNomesEmails("Maria  Clara\nde Souza", nomes)).toBe("[NOME]");
+  });
+
+  it("troca o grupo do cliente e a forma primeiro + último nome", () => {
+    expect(mascararNomesEmails("Viagem da Família Souza a Paris", nomes)).toBe("Viagem da [NOME] a Paris");
+    expect(mascararNomesEmails("familia souza", nomes)).toBe("[NOME]");
+    expect(mascararNomesEmails("Check-in em nome de Maria Souza", nomes)).toBe("Check-in em nome de [NOME]");
+  });
+
+  it("não troca pedaço de palavra, nome de um token só nem um token solto do nome", () => {
+    expect(mascararNomesEmails("Maria Souzandra", nomes)).toBe("Maria Souzandra");
+    expect(mascararNomesEmails("XJosé Antônio", nomes)).toBe("XJosé Antônio");
+    expect(mascararNomesEmails("João Pessoa e Rua Souza", nomes)).toBe("João Pessoa e Rua Souza");
+    expect(mascararNomesEmails("Santa Maria", nomes)).toBe("Santa Maria");
+  });
+
+  it("troca e-mail pelo padrão e e-mail conhecido mesmo fora do padrão", () => {
+    expect(mascararNomesEmails("Contato: joana.s+1@exemplo.com.br, ok", [])).toBe("Contato: [EMAIL], ok");
+    expect(mascararNomesEmails("Mandar para JOANA@EXEMPLO", [], ["joana@exemplo"])).toBe("Mandar para [EMAIL]");
+  });
+
+  it("texto sem nada a trocar volta igual", () => {
+    expect(mascararNomesEmails("Hotel Lumière, Paris", nomes)).toBe("Hotel Lumière, Paris");
+    expect(mascararNomesEmails("", nomes)).toBe("");
   });
 });
