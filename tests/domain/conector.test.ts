@@ -86,8 +86,9 @@ describe("voltaSegura: controle e codificação", () => {
 
 describe("mensagens de formato", () => {
   const semPrecoWeb = () => {
-    const { preco_web: _, ...resto } = ficha();
-    return resto;
+    const f: Record<string, unknown> = ficha();
+    delete f.preco_web;
+    return f;
   };
   it("preco_web omitido", () => {
     expect(mensagens(pesquisa([semPrecoWeb()]))).toContain("fichas[0].preco_web: ");
