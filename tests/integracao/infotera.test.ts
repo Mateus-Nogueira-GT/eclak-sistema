@@ -743,6 +743,40 @@ describe("copiarArquivosPendentes", () => {
     expect(chamadas).toBe(0);
   });
 
+  it("falha passageira (rede, 5xx) deixa pendente e a próxima consulta copia; recusa (404) marca como tentado", async () => {
+    const id = await vinculoOk();
+    const s = servidorFalso();
+    const instavel = (async (entrada: string | URL | Request, init?: RequestInit) => {
+      const url = typeof entrada === "string" ? entrada : entrada.toString();
+      if (url === VOUCHER) throw new TypeError("fetch failed");
+      if (url === CONFIRMACAO) return new Response("fora", { status: 503 });
+      return s.buscar(entrada, init);
+    }) as typeof fetch;
+    await copiarArquivosPendentes(id, clienteInfotera(configInfotera("newage")!, instavel));
+    const pendentes = await db.select().from(reservasOperadoraArquivos).where(eq(reservasOperadoraArquivos.reservaOperadoraId, id));
+    expect(pendentes).toHaveLength(2);
+    expect(pendentes.every((a) => a.caminho === null && a.baixadoEm === null)).toBe(true);
+
+    // A próxima consulta do vínculo tenta de novo e copia os dois.
+    expect(await sincronizarVinculo(id, servidorFalso().buscar)).toBe("ok");
+    const copiados = await db.select().from(reservasOperadoraArquivos).where(eq(reservasOperadoraArquivos.reservaOperadoraId, id));
+    expect(copiados.every((a) => a.caminho !== null && a.baixadoEm !== null)).toBe(true);
+
+    // Recusa da operadora (404): definitiva, marcada como tentada e não pedida de novo.
+    const outro = await vinculoOk(c.consultor, normalizarReserva(comId(778340))!);
+    await copiarArquivosPendentes(outro, clienteInfotera(configInfotera("newage")!, servidorFalso({ arquivos: {} }).buscar));
+    const recusados = await db.select().from(reservasOperadoraArquivos).where(eq(reservasOperadoraArquivos.reservaOperadoraId, outro));
+    expect(recusados).toHaveLength(2);
+    expect(recusados.every((a) => a.caminho === null && a.baixadoEm !== null)).toBe(true);
+    let chamadas = 0;
+    const contando = (async (...a: Parameters<typeof fetch>) => {
+      chamadas++;
+      return servidorFalso().buscar(...a);
+    }) as typeof fetch;
+    await copiarArquivosPendentes(outro, clienteInfotera(configInfotera("newage")!, contando));
+    expect(chamadas).toBe(0);
+  });
+
   it("sincronizarVinculo copia os arquivos novos depois da transação", async () => {
     const id = await vinculoOk();
     const { buscar } = servidorFalso();
