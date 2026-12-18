@@ -402,6 +402,43 @@ Depois do merge das Etapas 1 a 5 na `main` local (`792dbe6`), três revisores ol
 - **Testes (`07dd9e0`):** lint e typecheck limpos; domínio 874/874; integração completa sob a trava 1106/1106 em 57 arquivos, com `--testTimeout=60000 --hookTimeout=60000`. Com a máquina carregada (Spotlight indexando um `node_modules` novo, carga 9 a 13), a rodada com os tempos padrão (5 s e 10 s) falhou só por tempo-limite e pelos deadlocks em cascata; os arquivos que falharam passam sozinhos.
 - **Navegador (`07dd9e0`, seed sob a trava, localhost:3004):** a conferência da Ribeiro mostra 0 pendências (venda ainda sem fatura); nenhuma das 32 fichas de cliente sugere negociação impossível; a passada geral em 1440 px cobriu 230 páginas (consultor, operacional, financeiro operacional e parte do estratégico) sem tela de erro, erro de console nem dado estratégico ao comercial, e foi interrompida pelo sistema por falta de memória antes do Diretor e dos 390 px.
 
+## Integração Infotera: reservas da New Age vinculadas à viagem (17 e 18/12/2026)
+
+Branch `claude/integracao-infotera`. Spec `docs/superpowers/specs/2026-12-17-integracao-infotera-design.md`, plano `docs/superpowers/plans/2026-12-17-integracao-infotera.md`. Migrações 0079 (tabelas `reservas_operadora`, `reservas_operadora_servicos`, `reservas_operadora_arquivos`) e 0080 (RLS ligado, sem políticas). **Pronta, testada contra servidor falso e desligada até haver credencial** (mesmo padrão da Wooba). Nada foi enviado ao remoto nem publicado.
+
+**O que entrega:** a seção "Reservas na operadora" (`id="reservas-operadora"`) nas três telas da viagem (editor, vendida estratégica, vendida operacional), com a janela "Vincular reserva da New Age" (lista das recentes e busca pelo número, prévia com um seletor de item por serviço), associação de serviço a item, desvínculo com confirmação na tela, arquivos (cópia no armazenamento privado ou "Abrir na operadora"), aviso de nomes fora da viagem e de serviço sem item; consulta periódica no cron `integracoes`; aviso "Reserva da New Age {cancelada|expirada|negada} na ECL-…" no setor Operacional; rota do webhook `GET /api/infotera/aviso/newage/<segredo>?reserva=`; cartão "Infotera: reservas da New Age" em Admin › Integrações. Como ligar: README, [Infotera](../README.md#infotera-reservas-da-new-age).
+
+**Rulings do desenho (spec §5; para o Mateus conferir)**
+- **R-I1:** D15 ("qualquer status, menos recusada ou cancelada") virou **qualquer viagem não excluída**: `STATUS_ORCAMENTO` não tem recusada nem cancelada.
+- **R-I2:** D23: o aviso entra no setor **Operacional** da central. A central é por setor, então ele aparece para todos os consultores, o Operacional e o Diretor, não só para o consultor dono.
+- **R-I3:** D12: "consultor dono" é regra nova. O consultor só vincula, desvincula e associa nas viagens em que é o `consultor_id` (hoje qualquer consultor edita qualquer viagem).
+- **R-I4:** arquivos em tabela própria (`reservas_operadora_arquivos`), fora de `anexos` (que exige `enviado_por` e é do Financeiro).
+- **R-I5:** **o custo da ECLAK é provisório:** `custoDaAgencia` soma `priceSale` das tarifas do serviço (ou `priceNet` sem ele). "Cotado" e "Diferença" só com `INFOTERA_NEWAGE_COMPARAR_VALORES=1`, depois da resposta da Infotera (pergunta 4 do pedido ao suporte).
+- **R-I6:** lista das recentes = `GET /backoffice/booking/search` dos últimos 60 dias por criação, sem as já vinculadas, detalhe só das 20 de maior número, no máximo 2 ao mesmo tempo. As mais antigas, pela busca do número.
+- **R-I7:** detalhe por `GET /booking/{id}` (`ApiBooking`). Se a credencial for de parceiro backoffice e o endpoint recusar, troca-se o normalizador para `GET /backoffice/booking/{id}` (`BackofficeRS`), fase 2.
+- **R-I8:** operadora → fornecedor por variável (`INFOTERA_NEWAGE_FORNECEDOR_ID`), sem migração em `fornecedores`.
+- **R-I9:** uma integração por operadora em Admin › Integrações (`infotera_newage`). Outra operadora: uma linha em `OPERADORAS_INFOTERA`, uma em `INTEGRACOES` e as variáveis.
+- **R-I10:** o cartão `hotelaria` passou a ser só "Expedia TAAP: busca de hotelaria"; o README foi corrigido.
+- **R-I11:** o webhook da Infotravel **só antecipa** a consulta (agenda com `after()` a consulta daquela reserva); a consulta periódica é a garantia.
+
+**Decisões do controlador durante a execução**
+- `chave` de serviço repetida dentro da mesma reserva ganha sufixo `#2`, `#3` (a associação continua presa pela `chave`, não pela posição).
+- Vínculo ativo numa viagem **excluída** é liberado sozinho quando a reserva é vinculada a outra viagem (e não conta como "já vinculada" na lista das recentes).
+- Leitura com **zero serviços** numa reserva que não está em status final é tratada como erro de consulta: nada é sobrescrito.
+- `fin_operacional` **vê** os valores (camada estratégica, D16 = `veCamadaEstrategica`), com teste que fixa isso.
+- `revalidatePath` só nas actions que gravam (vincular, associar, desvincular); as de leitura (recentes, busca, prévia, link do arquivo) não revalidam.
+- O validador do webhook é puro (segredo, operadora, número); a busca do vínculo no banco acontece dentro do `after()`.
+
+**Portão de homologação (spec §7; não ligar em produção antes)**
+1. Chegada a credencial: **Testar conexão** em Admin › Integrações e o primeiro `GET /booking/{id}` real.
+2. Recortar a resposta, sem dados pessoais, para substituir a fixture sintética (`tests/domain/fixtures/infotera-reserva.json`); ajustar `normalizarReserva` se preciso.
+3. Confirmar o R-I5 com a resposta da Infotera; só então ligar `INFOTERA_NEWAGE_COMPARAR_VALORES`.
+4. Pedir à Infotravel o cadastro do webhook em produção (URL no README). Push e deploy só com "sim" do Mateus.
+
+**Fase 2 / fora do escopo:** conta a pagar a partir do vínculo (D17), gravar o código ECL na Infotravel (D14), o formato `BackofficeRS` (R-I7), ferramenta no chat, outras operadoras (só configuração), busca e reserva pela API.
+
+**Verificação no navegador (18/12/2026, servidor falso local, localhost:3100, 1440 e 390 px):** Diretor vinculou pela lista na viagem em edição, associou e viu "Reservado", "Cotado" e "Diferença"; consultor dono vinculou na vendida sem ver valores; outro consultor viu a seção sem botão nem seletor; Operacional viu a seção na vendida operacional; com a integração desligada a seção fica só leitura e some sem vínculo. O servidor falso só recebeu `POST /authenticate`, `GET /backoffice/booking/search` e `GET /booking/{id}`. A seção e a janela cabem em 390 px. A página do editor (viagem em edição) tem rolagem horizontal a 390 px (`scrollWidth` 719) com ou sem a seção, inclusive com a integração desligada e a seção nem renderizada; a origem não foi identificada e está fora da seção (nas viagens vendidas a página não rola).
+
 ## Revisão ponta a ponta (11 e 12/12/2026)
 
 Branch `claude/revisao-ponta-a-ponta`. Três viagens percorridas pela tela (cliente novo, cliente que volta, passeio comprado depois da venda), grilling com o Mateus e as correções. Relatório e decisões em `docs/revisao-ponta-a-ponta-2026-12-11.md`. Em resumo: a fatura não exige mais CPF do titular nem passaporte (viram aviso de embarque); negociação que só inclui itens cobra a diferença à parte (parcela nova, `parcelas_receber.a_parte`, `versoes_precificacao.cobranca_a_parte`, migração 0073), também em venda de cartão direto; baixa com recebimento parcial; aceite em cartão direto sem reaprovação quando a proposta foi aprovada em Pix. `scripts/viagens-teste.mjs` cria as viagens de teste pela tela (local ou produção, com "sim"). Push, deploy e o script em produção só com o "sim" do Mateus. Deploy feito em 12/12/2026 (migrações 0073 e 0074 aplicadas): o serviço `eclak-sistema` do Railway **não** faz deploy automático pelo GitHub; o deploy é `railway up --service eclak-sistema` a partir da `main` limpa. Produção: https://eclak-sistema-production.up.railway.app (o serviço `victorious-vibrancy`, com falha desde 04/12, não serve o site).

@@ -10,8 +10,11 @@ import { dataBr, dataCurta } from "../formatos";
 import { Vendas } from "./vendas";
 import { Versoes } from "./versoes";
 
-/** `negociacao`: o bloco "Negociação" montado pela página (sem dado financeiro), logo abaixo do bilhete. */
-export function ViagemVendidaOperacional({ v, ficha, caixa, negociacao }: { v: VendaOperacional; ficha: FichaPrecificacao; caixa: ReactNode; negociacao?: ReactNode }) {
+/**
+ * `negociacao`: o bloco "Negociação" montado pela página (sem dado financeiro), logo abaixo do bilhete. `reservas`: a
+ * seção "Reservas na operadora", fora das abas (o aviso da central leva direto a ela).
+ */
+export function ViagemVendidaOperacional({ v, ficha, caixa, negociacao, reservas }: { v: VendaOperacional; ficha: FichaPrecificacao; caixa: ReactNode; negociacao?: ReactNode; reservas?: ReactNode }) {
   const [aba, setAba] = useState<"venda" | "precificacao">("venda");
   const { venda } = v;
   return (
@@ -43,6 +46,7 @@ export function ViagemVendidaOperacional({ v, ficha, caixa, negociacao }: { v: V
           {caixa}
         </>
       )}
+      {reservas}
     </>
   );
 }

@@ -17,11 +17,13 @@ import { cabecalhoDaViagem } from "@/server/queries/operacao";
 import { reembolsosDaViagem } from "@/server/queries/reembolsos";
 import { obterVendaOperacional, obterViagemVendida } from "@/server/queries/vendas";
 import { previaDaNegociacao } from "@/server/queries/negociacoes";
+import { reservasDaViagem } from "@/server/queries/reservas-operadora";
 import { cadastroDaViagem, obterPrecificacao } from "@/server/queries/viagens";
 import { ReembolsosDaViagem } from "../../financeiro/reembolsos/reembolsos";
 import { CaixaExperiencia } from "./caixa-experiencia";
 import { BlocoNegociacao, PreviaEfeito } from "./negociacao";
 import { Painel, type Extras } from "./painel";
+import { ReservasOperadora } from "./reservas-operadora";
 import { SelosDoCliente } from "./selos-cliente";
 import { Trilha } from "./trilha";
 import { ViagemVendidaOperacional } from "./viagem-vendida-operacional";
@@ -79,6 +81,16 @@ async function dadosDoEditor(ficha: Ficha) {
   };
 }
 
+/** Instante da renderização no servidor, para "consultada há N min" (como `hojeEmCuiaba`, o navegador não recalcula). */
+const instanteDoServidor = () => Date.now();
+
+/** Itens da viagem para o seletor da associação (a taxa de roteiro automática fica fora, como na prévia do vínculo). */
+function itensParaAssociar(ficha: Ficha) {
+  return [...ficha.itens, ...ficha.aereo]
+    .filter((i) => !i.automatico)
+    .map((i) => ({ id: i.id, tipo: i.tipo, servico: i.servico, cidade: i.cidade, checkin: i.checkin, checkout: i.checkout }));
+}
+
 /** Passaporte dos passageiros × volta (só orçamento aprovado ou viagem vendida, internacional). */
 async function avisosDeEmbarque(ficha: Ficha) {
   if (!ficha.internacional || (ficha.status !== "aprovado" && ficha.status !== "vendida")) return [];
@@ -130,17 +142,22 @@ export default async function Pagina({ params, searchParams }: { params: Promise
   const [avisos, cadastro] = await Promise.all([avisosDeEmbarque(ficha), cadastroDaViagem(id)]);
   const criada = (Array.isArray(sp.criada) ? sp.criada[0] : sp.criada) === "1" ? ficha.codigo : null;
   const selos = <SelosDoCliente cadastro={cadastro} criada={criada} />;
+  const agora = instanteDoServidor();
+  const secaoReservas = (dados: Awaited<ReturnType<typeof reservasDaViagem>>) => (
+    <ReservasOperadora viagemId={id} dados={dados} itens={itensParaAssociar(ficha)} agora={agora} />
+  );
 
   if (ficha.status === "vendida") {
     const estrategico = veCamadaEstrategica(usuario.perfil);
     const negociacao = ficha.negociacao;
-    const [cabecalho, caixa, editor, previa] = await Promise.all([
+    const [cabecalho, caixa, editor, previa, reservas] = await Promise.all([
       cabecalhoDaViagem(id),
       caixaDaViagem(id),
       // Com a negociação em andamento: as pessoas do cliente (passageiros e nomes da prévia) e, aberta, o editor.
       negociacao ? dadosDoEditor(ficha) : null,
       // Prévia "Efeito na venda": só para a camada estratégica (a query exige o perfil).
       negociacao && estrategico ? previaProtegida(id) : null,
+      reservasDaViagem(id),
     ]);
     const fichaDoCliente = cadastro && !cadastro.clienteExcluido ? `/clientes/${cadastro.clienteId}` : null;
     const cab = <>{selos}<BlocoEmbarque avisos={avisos} ficha={fichaDoCliente} />{cabecalho && <Trilha viagem={cabecalho} ativa="viagem" />}</>;
@@ -193,6 +210,7 @@ export default async function Pagina({ params, searchParams }: { params: Promise
             ficha={ficha}
             caixa={await blocoCaixa(v.filial, v.somenteLeitura)}
             negociacao={blocoNegociacao(v.somenteLeitura)}
+            reservas={secaoReservas(reservas)}
           />
         </div>
       );
@@ -220,12 +238,13 @@ export default async function Pagina({ params, searchParams }: { params: Promise
           reembolsos={<ReembolsosDaViagem viagemId={id} casos={reembolsos} />}
           margemAlteradaPorReembolso={margemAlteradaDepoisDaConciliacao(v.conciliadaEm, reembolsos)}
           negociacao={blocoNegociacao(v.conciliadaEm !== null)}
+          reservasOperadora={secaoReservas(reservas)}
         />
       </div>
     );
   }
 
-  const { pessoas, removidos, fornecedores, extras } = await dadosDoEditor(ficha);
+  const [{ pessoas, removidos, fornecedores, extras }, reservas] = await Promise.all([dadosDoEditor(ficha), reservasDaViagem(id)]);
 
   return (
     <div className="mx-auto max-w-[1240px]">
@@ -240,6 +259,7 @@ export default async function Pagina({ params, searchParams }: { params: Promise
         podeFecharVenda={podeAcessar(usuario.perfil, "/propostas")}
         podeAprovar={usuario.perfil === "diretor"}
       />
+      <div className="mt-6">{secaoReservas(reservas)}</div>
     </div>
   );
 }

@@ -106,9 +106,9 @@ Só leitura (sem tabela nova). "Hoje" é sempre `America/Cuiaba`.
 
 ## Integrações
 
-Google Drive, IA (chat e "Reescrever com IA") e o agendador (cron). Cada uma fica **desligada enquanto faltar alguma das suas variáveis**. Desligada, o sistema funciona como antes: nada entra na fila, o botão do chat e o "Reescrever com IA" não aparecem, e fechar venda e aprovar roteiro gravam normalmente.
+Google Drive, IA (chat e "Reescrever com IA"), o agendador (cron) e a Infotera (reservas da New Age, só leitura). Cada uma fica **desligada enquanto faltar alguma das suas variáveis**. Desligada, o sistema funciona como antes: nada entra na fila, o botão do chat e o "Reescrever com IA" não aparecem, e fechar venda e aprovar roteiro gravam normalmente.
 
-**Admin › Integrações** (`/admin/integracoes`, só o Diretor) mostra a situação real de cada uma ("Desligada. Para ligar, preencha no ambiente: …", só os nomes das variáveis, nunca os valores), o botão **Testar conexão** e a fila de envios, com Reenviar para o que falhou. Expedia TAAP e Infotera aparecem como desligadas, aguardando o contrato e a documentação da API. Ainda não existe código para elas, só a interface `ProvedorHotelaria` em `src/server/integracoes/hotelaria.ts`.
+**Admin › Integrações** (`/admin/integracoes`, só o Diretor) mostra a situação real de cada uma ("Desligada. Para ligar, preencha no ambiente: …", só os nomes das variáveis, nunca os valores), o botão **Testar conexão** e a fila de envios, com Reenviar para o que falhou. O cartão "Expedia TAAP: busca de hotelaria" aparece desligado, aguardando o contrato e a documentação da API. Ainda não existe código para ela, só a interface `ProvedorHotelaria` em `src/server/integracoes/hotelaria.ts`. A Infotera deixou de estar nesse cartão: tem integração própria, "Infotera: reservas da New Age" (ver [Infotera](#infotera-reservas-da-new-age)).
 
 **O Trello foi removido em 04/12/2026, por decisão do cliente.** Saíram o envio do cartão e dos checklists, o botão "Enviar para o Trello", o link do cartão na viagem, o cartão em Admin › Integrações e as ferramentas e ações do Trello no chat. As variáveis `TRELLO_*` não são mais lidas. O banco não mudou (sem migração): o valor `trello` do enum `integracao_fila` e os tipos `trello_*` aceitos em `chat_acoes` continuam lá, e as linhas antigas são ignoradas (a fila não as manda nem reenvia, as telas não as mostram e uma ação antiga do chat é recusada sem chamar nenhum serviço).
 
@@ -117,6 +117,7 @@ Google Drive, IA (chat e "Reescrever com IA") e o agendador (cron). Cada uma fic
 | Agendador | `CRON_SECRET` | Gere um valor aleatório longo (por exemplo `openssl rand -hex 32`). O serviço cron do Railway chama `POST /api/cron/integracoes` (a cada 10 min) e `POST /api/cron/dailies` (07:00 em Cuiabá). |
 | Drive | `GOOGLE_SA_EMAIL`, `GOOGLE_SA_CHAVE`, `GOOGLE_DRIVE_PASTA_RAIZ_ID` | Crie uma conta de serviço no Google Cloud, com a Drive API ativa, e adicione-a como editora do drive compartilhado. `GOOGLE_SA_CHAVE` é a chave privada PEM do JSON da conta e aceita `\n` literais. |
 | IA (pelo OpenRouter) | `OPENROUTER_API_KEY`, `IA_MODELO` (opcional, padrão `openai/gpt-6.2-sol`; deixe vazio, salvo para trocar de modelo) | Crie a chave em openrouter.ai › Keys, com um **limite de crédito** na própria chave, e configure um aviso de saldo. O custo é pago pela ECLAK ao OpenRouter. |
+| Infotera (reservas da New Age) | `INFOTERA_NEWAGE_URL`, `INFOTERA_NEWAGE_USUARIO`, `INFOTERA_NEWAGE_SENHA`, `INFOTERA_NEWAGE_CLIENT`, `INFOTERA_NEWAGE_AGENCIA`, `INFOTERA_NEWAGE_FORNECEDOR_ID`; opcionais `INFOTERA_NEWAGE_COMPARAR_VALORES` e `INFOTERA_WEBHOOK_SEGREDO` | Credencial de API **só de consulta** no Infotravel da New Age, pedida à Infotera (suporte@infotera.com.br). A URL é o domínio da New Age (`https://…`, sem `/infotravel/api/v1`); `CLIENT` é a sigla da operadora; `AGENCIA` é o número da agência, só dígitos; `FORNECEDOR_ID` é o id (uuid) do fornecedor "New Age" no cadastro. `COMPARAR_VALORES=1` liga "Cotado" e "Diferença" (só depois da homologação). `INFOTERA_WEBHOOK_SEGREDO`: valor aleatório de 32+ caracteres (`openssl rand -hex 32`). |
 
 Todas as variáveis estão em `.env.example`, vazias e comentadas.
 
@@ -152,6 +153,26 @@ Nos dois serviços, defina em Variables `SITE` (o domínio público do sistema, 
 
 **O agendador do daily** gera só o texto de dias sem texto: dia sem linha ou só com a versão interna, de roteiro **aprovado** de viagem **vendida**. Nunca sobrescreve um daily gerado, revisado ou enviado. O daily fica "Gerado, a revisar", com `gerado_por` vazio (sistema), e a auditoria registra o usuário vazio. O envio ao cliente continua manual (WhatsApp). Cada execução cobre hoje, hoje + 1 e hoje + 2: chamar a rota duas vezes no mesmo dia (ou perder um dia) não gera de novo nem sobrescreve nada; os dias que já têm texto contam como `pulados` na resposta.
 
+### Infotera (reservas da New Age)
+
+A reserva continua sendo feita no portal da New Age. Na página da viagem (editor, vendida e vendida operacional), a seção **Reservas na operadora** liga uma reserva já feita à viagem: o botão "Vincular reserva da New Age" abre a lista das recentes sem vínculo (últimos 60 dias, as 20 de maior número; pode levar alguns segundos) e o campo "Número da reserva". Na prévia, cada serviço da reserva vai para um item da viagem (com sugestão) ou fica "Sem item"; o vínculo grava status, nomes dos passageiros (só nome e sobrenome), serviços e arquivos (voucher, confirmação), e copia os arquivos para o armazenamento privado. Arquivo que não deu para copiar abre na operadora.
+
+- **Quem vincula, associa e desvincula:** Diretor, Operacional e o consultor **dono** da viagem. Os outros (e o Financeiro) só veem. Viagem excluída não aceita vínculo.
+- **Valores:** a coluna "Reservado" e o total só aparecem para quem vê a camada estratégica. "Cotado" e "Diferença" (acima de 1,00 na mesma moeda, contra a cotação do fornecedor de `INFOTERA_NEWAGE_FORNECEDOR_ID`) só com `INFOTERA_NEWAGE_COMPARAR_VALORES=1`. O valor reservado nunca altera cotação, precificação, venda nem financeiro.
+- **Só leitura:** o sistema chama só `POST /authenticate`, `GET /backoffice/booking/search` e `GET /booking/{id}`, mais o download do arquivo (só `https:`, sem o token para outro host). Nada é escrito na Infotravel.
+- **Consulta periódica:** a rota `POST /api/cron/integracoes` (a mesma do agendador, a cada 10 min) consulta até 30 vínculos ativos, um por vez, de viagens com fim há no máximo 7 dias, e atualiza status, serviços (a associação fica) e arquivos. Reserva cancelada, expirada ou negada vira aviso do setor Operacional na central, com link para `/viagens/<id>#reservas-operadora`.
+- **Desligada** (falta alguma variável obrigatória, a URL não é `https:` ou a agência não é só dígitos): a seção some nas viagens sem vínculo; nas que têm, fica só leitura, sem botão de vincular.
+
+**Aviso de mudança (webhook).** Com `INFOTERA_WEBHOOK_SEGREDO` definido, peça à Infotravel (o cadastro é feito por eles, e só em produção) o webhook de mudança de status da reserva com a URL:
+
+```
+https://<sistema>/api/infotera/aviso/newage/<segredo>?reserva=
+```
+
+A Infotravel acrescenta o número da reserva ao fim da URL. A rota responde 503 sem o segredo configurado, 401 com o segredo errado, 400 se `reserva` não for só dígitos e 200 nos demais casos (mesmo para reserva não vinculada). O aviso só antecipa a consulta daquela reserva; a consulta periódica continua sendo a garantia. O proxy deixa `/api/infotera/aviso/` passar sem sessão.
+
+**Portão de homologação (antes de produção).** Com a credencial, rodar **Testar conexão** e o primeiro `GET /booking/{id}` real. A resposta (recortada, sem dados pessoais) substitui a fixture sintética dos testes, e o normalizador é ajustado se preciso. Só depois de a Infotera confirmar qual campo é o valor que a agência paga (hoje provisório: soma de `priceSale`, ou `priceNet` sem ele) liga-se `INFOTERA_NEWAGE_COMPARAR_VALORES=1`. Push e deploy só com o "sim" do Mateus.
+
 ### Agente do chat com o Drive
 
 Quando o Google Drive está configurado junto com a IA, o chat passa a ler a pasta raiz do Drive (listar, buscar e ler texto de Google Docs/Planilhas/Apresentações, PDF com texto via `unpdf`, TXT, CSV e Markdown até 5 MB), sempre mascarando dados pessoais conhecidos e por padrão antes de enviar ao modelo.
@@ -170,7 +191,7 @@ Permissão exigida:
 
 ### Testado só contra serviços falsos
 
-Tudo foi testado contra `fetch` falso e provedores de IA falsos: formato exato das chamadas, erros 401, 403, 429 e 500, timeout, repetição, idempotência e confirmação de ações. Para a verificação visual local (`scripts/falso-integracoes.mjs`, que também faz o papel do OpenRouter falso; uma mensagem com "minhas tarefas" dispara a volta de ferramenta), existem três variáveis opcionais de teste (`DRIVE_API_URL`, `GOOGLE_TOKEN_URL` e `OPENROUTER_API_URL`, esta com o endereço completo de chat completions), **aceitas apenas quando apontam para loopback HTTP (`127.0.0.1`, `localhost` ou `[::1]`)**; qualquer outro valor é ignorado e prevalece o endereço oficial. **Nenhuma chamada real foi feita ao Google ou ao OpenRouter, e nenhuma conta, chave ou token foi criado.** "Só preencher as variáveis e ligar" fica provado apenas quando o primeiro **Testar conexão** real de cada integração der certo em Admin › Integrações, seguido de uma venda de teste e um arquivo de teste na pasta dela no Drive.
+Tudo foi testado contra `fetch` falso e provedores de IA falsos: formato exato das chamadas, erros 401, 403, 429 e 500, timeout, repetição, idempotência e confirmação de ações. Para a verificação visual local (`scripts/falso-integracoes.mjs`, que também faz o papel do OpenRouter falso; uma mensagem com "minhas tarefas" dispara a volta de ferramenta), existem três variáveis opcionais de teste (`DRIVE_API_URL`, `GOOGLE_TOKEN_URL` e `OPENROUTER_API_URL`, esta com o endereço completo de chat completions), **aceitas apenas quando apontam para loopback HTTP (`127.0.0.1`, `localhost` ou `[::1]`)**; qualquer outro valor é ignorado e prevalece o endereço oficial. **Nenhuma chamada real foi feita ao Google ou ao OpenRouter, e nenhuma conta, chave ou token foi criado.** A Infotera foi testada da mesma forma: `INFOTERA_NEWAGE_URL` aceita loopback HTTP para o servidor falso local, e nenhuma chamada real foi feita à Infotravel. "Só preencher as variáveis e ligar" fica provado apenas quando o primeiro **Testar conexão** real de cada integração der certo em Admin › Integrações, seguido de uma venda de teste e um arquivo de teste na pasta dela no Drive.
 
 Em desenvolvimento local: se o seu terminal exporta uma `OPENROUTER_API_KEY` de verdade, suba o servidor com `OPENROUTER_API_KEY= npm run dev`. Senão, cada clique no chat ou no "Reescrever" é uma chamada cobrada. Os testes já forçam a variável vazia.
 

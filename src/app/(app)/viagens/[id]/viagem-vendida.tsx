@@ -691,6 +691,7 @@ export function ViagemVendidaView({
   reembolsos,
   margemAlteradaPorReembolso = false,
   negociacao,
+  reservasOperadora,
 }: {
   v: ViagemVendida;
   ficha: FichaPrecificacao | null;
@@ -713,6 +714,8 @@ export function ViagemVendidaView({
   margemAlteradaPorReembolso?: boolean;
   /** Bloco "Negociação" (montado pela página), logo abaixo do bilhete. */
   negociacao?: ReactNode;
+  /** Seção "Reservas na operadora" (montada pela página), abaixo dos reembolsos e fora das abas. */
+  reservasOperadora?: ReactNode;
 }) {
   const [aba, setAba] = useState<Aba>("entradas");
   const [painel, setPainel] = useState<Painel | null>(null);
@@ -800,6 +803,7 @@ export function ViagemVendidaView({
       <Conferencia key={v.venda.conferidaEm?.toISOString() ?? v.venda.cartaoDireto?.fornecedorId ?? v.id} v={v} />
       {caixa}
       {reembolsos}
+      {reservasOperadora}
 
       <div className="mb-4">
         <Tabs value={aba} onChange={(a) => { setAba(a); setPainel(null); }} options={abas} />
