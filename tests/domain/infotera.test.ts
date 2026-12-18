@@ -11,6 +11,7 @@ import {
   divergencia,
   ehStatusFinal,
   gemeosAmbiguos,
+  reChavearGemeos,
   type GemeoGravado,
   nomesForaDaViagem,
   reChavear,
@@ -501,6 +502,49 @@ describe("gemeosAmbiguos", () => {
   it("serviços de identidade diferente não se misturam", () => {
     const gravados = [g({ id: "a", itemId: "i1" }), g({ id: "b", itemId: "i2", localizador: "TR-OUTRO" })];
     expect(gemeosAmbiguos(gravados, [n(), n({ localizador: "TR-OUTRO", valorVenda: 1n })])).toEqual([]);
+  });
+});
+
+describe("reChavearGemeos: a linha acompanha o conteúdo do gêmeo, não a chave", () => {
+  const K = "trem|TR-9|";
+  const g = (p: Partial<GemeoGravado> & { id: string; chave: string }): GemeoGravado & { chave: string } => ({
+    categoria: "trem", inicio: null, descricao: "Trem", localizador: "TR-9", status: "CONFIRMED", fim: null, moeda: "EUR",
+    valorNet: null, valorVenda: 5000n, comissao: null, itemId: null, ...p,
+  });
+  const n = (chave: string, valorVenda: bigint, p: Partial<ServicoNormalizado> = {}) =>
+    servico({ categoria: "trem", inicio: null, descricao: "Trem", localizador: "TR-9", valorNet: null, valorVenda, chave, ...p });
+  const aplicar = (gravados: (GemeoGravado & { chave: string })[], novos: ServicoNormalizado[]) => {
+    const pares = new Map(reChavearGemeos(gravados, novos).map((x) => [x.id, x.chave]));
+    return Object.fromEntries(gravados.map((x) => [x.id, pares.get(x.id) ?? x.chave]));
+  };
+
+  it("o de 50 sai e fica o de 70: a linha do 70 passa para a chave que sobrou e a do 50 sai do caminho", () => {
+    const gravados = [g({ id: "a", chave: K, valorVenda: 5000n }), g({ id: "b", chave: `${K}#2`, valorVenda: 7000n })];
+    const depois = aplicar(gravados, [n(K, 7000n)]);
+    expect(depois.b).toBe(K);
+    expect(depois.a).not.toBe(K);
+    expect(depois.a).not.toBe(`${K}#2`);
+  });
+
+  it("nada mudou, só a ordem, ou só o status: nenhuma linha troca de chave", () => {
+    const gravados = [g({ id: "a", chave: K, valorVenda: 5000n }), g({ id: "b", chave: `${K}#2`, valorVenda: 7000n })];
+    expect(reChavearGemeos(gravados, [n(`${K}#2`, 7000n), n(K, 5000n)])).toEqual([]);
+    expect(reChavearGemeos(gravados, [n(K, 5000n, { status: "CANCELED" }), n(`${K}#2`, 7000n, { status: "CANCELED" })])).toEqual([]);
+  });
+
+  it("entra um gêmeo mais barato: a linha antiga acompanha o seu valor e a nova chave fica para o que entrou", () => {
+    const gravados = [g({ id: "a", chave: K, valorVenda: 5000n })];
+    expect(aplicar(gravados, [n(K, 3000n), n(`${K}#2`, 5000n)])).toEqual({ a: `${K}#2` });
+  });
+
+  it("um muda de valor: o que continua igual fica na sua linha e o outro, por eliminação, na dele", () => {
+    const gravados = [g({ id: "a", chave: K, valorVenda: 5000n }), g({ id: "b", chave: `${K}#2`, valorVenda: 7000n })];
+    // 50 → 80: na ordem do conteúdo, o 70 vira a primeira chave e o 80 a segunda.
+    expect(aplicar(gravados, [n(K, 7000n), n(`${K}#2`, 8000n)])).toEqual({ a: `${K}#2`, b: K });
+  });
+
+  it("serviço sem gêmeo não é tocado", () => {
+    expect(reChavearGemeos([g({ id: "a", chave: K })], [n(K, 9000n)])).toEqual([]);
   });
 });
 

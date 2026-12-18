@@ -30,6 +30,21 @@ const codigoDe = (e: unknown): string => {
   return x?.cause?.code ?? x?.code ?? "desconhecido";
 };
 
+/** Hosts fora da lista de download já avisados neste processo (o aviso sai uma vez por host, só com o nome do host). */
+const hostsAvisados = new Set<string>();
+
+function avisarHostForaDaLista(url: string): void {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return;
+  }
+  if (hostsAvisados.has(host)) return;
+  hostsAvisados.add(host);
+  console.warn("Arquivo de reserva em host fora da lista de download (INFOTERA_<OP>_HOSTS_ARQUIVOS): não copiado", { host });
+}
+
 const pendente = (id: string) =>
   and(eq(reservasOperadoraArquivos.id, id), isNull(reservasOperadoraArquivos.caminho), isNull(reservasOperadoraArquivos.baixadoEm));
 
@@ -49,7 +64,11 @@ async function copiarUm(
   prazoAte: number | undefined,
 ): Promise<ParadaDaCopia> {
   const destino = cliente.destino(a.urlOrigem);
-  if (!destino.permitido) return null; // pendente, sem chamada: espera o host entrar na lista.
+  if (!destino.permitido) {
+    // Pendente, sem chamada: espera o host entrar na lista. O log (só o host) diz a quem configura o que falta.
+    avisarHostForaDaLista(a.urlOrigem);
+    return null;
+  }
   const r = await cliente.baixarArquivo(a.urlOrigem);
   if (!r.ok) {
     console.error("Arquivo da reserva não baixado", { classe: r.classe, status: r.status });

@@ -1367,6 +1367,43 @@ describe("revisão de 18/12/2026", () => {
     expect((await servicosDe(v.vinculoId)).find((s) => s.categoria === "hotel")!.itemId).toBe(c.viagem.hotelId);
   });
 
+  it("T2: gêmeos de valores diferentes: sai o primeiro e a linha removida continua mostrando o dele, não o do que ficou", async () => {
+    const trem = (amount: number) => ({ status: "CONFIRMED", locators: [{ code: "TR-9", type: "SUPPLIER" }], fares: [{ priceSale: { currency: "EUR", amount } }] });
+    const com = (lista: unknown[]) => ({ ...fixture, bookingTrains: lista });
+    const r = normalizarReserva(com([trem(50), trem(70)]))!;
+    const chaveDe = (valor: bigint) => r.servicos.find((x) => x.categoria === "trem" && x.valorVenda === valor)!.chave;
+    const itens = await db
+      .insert(itensViagem)
+      .values([
+        { viagemId: c.viagem.id, ordem: 3, tipo: "Trem", servico: "Lisboa - Porto" },
+        { viagemId: c.viagem.id, ordem: 4, tipo: "Trem", servico: "Porto - Lisboa" },
+      ])
+      .returning();
+    const v = await vincular(c.consultor, c.viagem.id, r, { [chaveDe(5000n)]: itens[0].id, [chaveDe(7000n)]: itens[1].id });
+    if (!v.ok) throw new Error(v.erro);
+    const trens = async () =>
+      Object.fromEntries((await servicosDe(v.vinculoId)).filter((x) => x.categoria === "trem").map((x) => [String(x.valorVenda), { id: x.id, status: x.status, itemId: x.itemId }]));
+    const antes = await trens();
+
+    // Só a ordem muda: cada linha continua com o seu valor e o seu item.
+    expect(await sincronizarVinculo(v.vinculoId, servidorFalso({ reservas: { "778213": com([trem(70), trem(50)]) } }).buscar, { semCopia: true })).toBe("ok");
+    expect(await trens()).toEqual(antes);
+
+    // O de 50 sai: a linha dele fica REMOVIDA com o valor dele; a do de 70 continua sendo a do de 70. Sem item nos dois.
+    expect(await sincronizarVinculo(v.vinculoId, servidorFalso({ reservas: { "778213": com([trem(70)]) } }).buscar, { semCopia: true })).toBe("ok");
+    expect(await trens()).toEqual({
+      "5000": { id: antes["5000"].id, status: "REMOVIDO", itemId: null },
+      "7000": { id: antes["7000"].id, status: "CONFIRMED", itemId: null },
+    });
+    // Volta o de 50: a mesma linha reaparece (sem item, para associar de novo).
+    expect(await sincronizarVinculo(v.vinculoId, servidorFalso({ reservas: { "778213": com([trem(50), trem(70)]) } }).buscar, { semCopia: true })).toBe("ok");
+    const depois = await trens();
+    expect(Object.keys(depois).sort()).toEqual(["5000", "7000"]);
+    expect(depois["7000"]).toEqual({ id: antes["7000"].id, status: "CONFIRMED", itemId: null });
+    expect(depois["5000"].status).toBe("CONFIRMED");
+    expect((await servicosDe(v.vinculoId)).filter((x) => x.categoria === "trem")).toHaveLength(2);
+  });
+
   it("S1: 429 no download de um arquivo para o lote; a reserva lida fica gravada, sem erro_consulta", async () => {
     const primeiro = await vinculoOk();
     const segundo = await vinculoOk(c.consultor, normalizarReserva(comId(778360))!);

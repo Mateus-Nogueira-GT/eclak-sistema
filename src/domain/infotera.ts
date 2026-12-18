@@ -370,6 +370,63 @@ export function gemeosAmbiguos(gravados: GemeoGravado[], novos: ServicoNormaliza
   return limpar;
 }
 
+/**
+ * Entre gêmeos, a `chave` (`…`, `…#2`) segue a ordem do conteúdo, então muda de dono quando um gêmeo sai, entra ou muda
+ * de valor. Para a LINHA gravada continuar mostrando o mesmo serviço (e a que saiu ficar "Removido da reserva" com os
+ * dados dela, não com os do que ficou), devolve as trocas de chave a fazer antes do upsert:
+ * 1. linha e serviço novo com o mesmo conteúdo (fim, moeda, valores), de preferência na mesma chave;
+ * 2. o que sobrou dos dois lados, um a um (o gêmeo que mudou de valor); depois, linha já removida com o mesmo
+ *    conteúdo de um serviço que ainda sobrou (o gêmeo que voltou);
+ * 3. linha sem par cuja chave foi para outra linha sai do caminho com uma chave própria (o upsert não a toca e ela
+ *    fica "Removido da reserva").
+ * As chaves podem trocar entre linhas: quem grava aplica em dois tempos (chave provisória, depois a final).
+ */
+export function reChavearGemeos(
+  gravados: (GemeoGravado & { chave: string })[],
+  novos: ServicoNormalizado[],
+  removido = "REMOVIDO",
+): { id: string; chave: string }[] {
+  const agrupar = <T>(lista: T[], chave: (t: T) => string) => {
+    const m = new Map<string, T[]>();
+    for (const t of lista) m.set(chave(t), [...(m.get(chave(t)) ?? []), t]);
+    return m;
+  };
+  const novosPor = agrupar(novos, identidade);
+  const trocas: { id: string; chave: string }[] = [];
+  for (const [id, todos] of agrupar(gravados, identidade)) {
+    const chegam = novosPor.get(id) ?? [];
+    if (todos.length <= 1 && chegam.length <= 1) continue;
+    let linhas = todos.filter((g) => g.status !== removido).sort((a, b) => ordemTexto(a.chave, b.chave));
+    let livres = [...chegam].sort((a, b) => ordemTexto(a.chave, b.chave));
+    const destino = new Map<string, string>(); // id da linha → chave do serviço novo
+    const casar = (combina: (g: (typeof linhas)[number], n: ServicoNormalizado) => boolean) => {
+      for (const g of [...linhas]) {
+        const n = livres.find((x) => combina(g, x));
+        if (!n) continue;
+        destino.set(g.id, n.chave);
+        linhas = linhas.filter((x) => x !== g);
+        livres = livres.filter((x) => x !== n);
+      }
+    };
+    casar((g, n) => g.chave === n.chave && estavel(g) === estavel(n));
+    casar((g, n) => estavel(g) === estavel(n));
+    casar(() => true);
+    // O gêmeo que tinha saído e voltou igual reaproveita a linha dele (já REMOVIDA), em vez de nascer outra.
+    linhas = todos.filter((g) => g.status === removido).sort((a, b) => ordemTexto(a.chave, b.chave));
+    casar((g, n) => estavel(g) === estavel(n));
+    const donoDaChave = new Map([...destino].map(([linha, chave]) => [chave, linha]));
+    for (const g of todos) {
+      const nova = destino.get(g.id);
+      if (nova !== undefined) {
+        if (nova !== g.chave) trocas.push({ id: g.id, chave: nova });
+      } else if (donoDaChave.has(g.chave)) {
+        trocas.push({ id: g.id, chave: `${g.chave}|fora|${g.id}` });
+      }
+    }
+  }
+  return trocas;
+}
+
 /** Serviço já gravado no vínculo, com o que `reChavear` precisa para reconhecê-lo numa nova leitura. */
 export type ServicoGravado = {
   id: string;

@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
-import { OPERADORAS_INFOTERA, gemeosAmbiguos, reChavear, type OperadoraInfotera, type ReservaNormalizada, type TipoArquivoReserva } from "@/domain/infotera";
+import { OPERADORAS_INFOTERA, gemeosAmbiguos, reChavear, reChavearGemeos, type OperadoraInfotera, type ReservaNormalizada, type TipoArquivoReserva } from "@/domain/infotera";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { registrarAuditoria } from "@/server/auditoria";
 import type { UsuarioAtual } from "@/server/auth";
@@ -141,6 +141,17 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
     .where(eq(reservasOperadoraServicos.reservaOperadoraId, vinculoId));
   // Decidido sobre o que estava gravado, antes de qualquer mudança desta leitura.
   const semItem = gemeosAmbiguos(gravados, r.servicos, STATUS_REMOVIDO);
+  // Entre gêmeos a chave segue o conteúdo: a linha acompanha o seu serviço. As chaves podem trocar entre linhas, então
+  // em dois tempos (o índice único não aceita duas linhas com a mesma chave nem por um instante).
+  const gemeos = reChavearGemeos(gravados, r.servicos, STATUS_REMOVIDO);
+  for (const par of gemeos) {
+    await tx.update(reservasOperadoraServicos).set({ chave: `~troca~${par.id}` }).where(eq(reservasOperadoraServicos.id, par.id));
+  }
+  for (const par of gemeos) {
+    await tx.update(reservasOperadoraServicos).set({ chave: par.chave, atualizadoEm: agora }).where(eq(reservasOperadoraServicos.id, par.id));
+    const linha = gravados.find((g) => g.id === par.id);
+    if (linha) linha.chave = par.chave;
+  }
   for (const par of reChavear(gravados, r.servicos, STATUS_REMOVIDO)) {
     await tx.update(reservasOperadoraServicos).set({ chave: par.chave, atualizadoEm: agora }).where(eq(reservasOperadoraServicos.id, par.id));
   }

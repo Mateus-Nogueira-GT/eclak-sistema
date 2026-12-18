@@ -118,6 +118,8 @@ export type ReservaNaViagem = {
 
 export type ReservasDaViagem = { ligada: boolean; podeVincular: boolean; reservas: ReservaNaViagem[] };
 
+const ORDEM_DOS_ARQUIVOS: ArquivoNaViagem["tipo"][] = ["voucher", "confirmacao", "contrato", "recibo"];
+
 type Cotacao = { itemId: string; fornecedorId: string | null; moeda: string; valorOriginal: bigint; escolhida: boolean };
 
 /** A escolhida, se for do fornecedor da operadora; senão a única desse fornecedor; senão null. */
@@ -222,6 +224,8 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
     nomesFora: nomesForaDaViagem(v.nomes, passageiros),
     arquivos: arquivos
       .filter((a) => a.vinculoId === v.id && arquivoVisivel(a.tipo, estrategico))
+      // Sempre na mesma ordem (voucher primeiro); dentro do tipo, a da gravação.
+      .sort((a, b) => ORDEM_DOS_ARQUIVOS.indexOf(a.tipo) - ORDEM_DOS_ARQUIVOS.indexOf(b.tipo))
       .map((a) => ({ id: a.id, tipo: a.tipo, temCopia: a.caminho !== null, abre: comoAbre(v.operadora, a) })),
     arquivosRestritos: arquivos.filter((a) => a.vinculoId === v.id && !arquivoVisivel(a.tipo, estrategico)).length,
     servicos: servicos
