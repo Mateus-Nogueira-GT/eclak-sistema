@@ -610,12 +610,12 @@ describe("salvar_pesquisa_hoteis", () => {
     expect(await db.select().from(pesquisasHoteis)).toHaveLength(0);
   });
 
-  it("a 31ª do dia → recusa com o limite; as de outro dia e as excluídas não contam", async () => {
+  it("a 31ª do dia → recusa com o limite; as de outro dia não contam, as apagadas hoje contam", async () => {
     const token = await tokenDe(c.consultor);
     const p = pesquisa();
     const linha = { viagemId: c.v1.id, operadora: p.operadora, resumo: p.resumo, fichas: p.fichas, criadaPor: c.consultor.id };
     await db.insert(pesquisasHoteis).values([
-      ...Array.from({ length: 29 }, () => linha),
+      ...Array.from({ length: 28 }, () => linha),
       { ...linha, criadaEm: new Date(Date.now() - 2 * 86_400_000) },
       { ...linha, excluidaEm: new Date(), excluidaPor: c.consultor.id },
     ]);
@@ -623,7 +623,21 @@ describe("salvar_pesquisa_hoteis", () => {
     const r = await chamar(token, "salvar_pesquisa_hoteis", pesquisa());
     expect(r.erro).toBe(true);
     expect(r.texto).toContain("30 pesquisas");
-    expect(await db.select().from(pesquisasHoteis)).toHaveLength(32);
+    expect(await db.select().from(pesquisasHoteis)).toHaveLength(31);
+  });
+
+  it("salvar 30, apagar uma: a 31ª continua recusada (apagar não libera o limite)", async () => {
+    const token = await tokenDe(c.consultor);
+    for (let i = 0; i < 30; i++) expect((await chamar(token, "salvar_pesquisa_hoteis", pesquisa())).erro).toBe(false);
+    const [uma] = await db.select({ id: pesquisasHoteis.id }).from(pesquisasHoteis).limit(1);
+    await db
+      .update(pesquisasHoteis)
+      .set({ excluidaEm: new Date(), excluidaPor: c.consultor.id })
+      .where(eq(pesquisasHoteis.id, uma.id));
+    const r = await chamar(token, "salvar_pesquisa_hoteis", pesquisa());
+    expect(r.erro).toBe(true);
+    expect(r.texto).toContain("30 pesquisas");
+    expect(await db.select().from(pesquisasHoteis)).toHaveLength(30);
   });
 
   it("outro consultor → Viagem não encontrada; formato errado → mensagem do formato", async () => {

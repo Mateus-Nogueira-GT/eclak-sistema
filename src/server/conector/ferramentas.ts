@@ -261,7 +261,7 @@ function nomesDosHoteis(fichas: unknown): string[] {
 
 /**
  * Grava uma pesquisa nova (nunca substitui as anteriores). Ordem das recusas: código, alcance, situação, conteúdo e
- * limite do dia. A situação e o limite são reconferidos com a viagem travada, na mesma transação da auditoria.
+ * limite do dia (criações, inclusive as já apagadas). A situação e o limite são reconferidos com a viagem travada, na mesma transação da auditoria.
  */
 export async function salvarPesquisaHoteis(
   u: UsuarioAtual,
@@ -286,13 +286,13 @@ export async function salvarPesquisaHoteis(
       .for("update");
     if (!atual || atual.excluidoEm) return { ok: false as const, erro: MSG_NAO_ENCONTRADA };
     if (!SITUACOES_SALVAR.includes(atual.status)) return { ok: false as const, erro: msgSituacao(atual.status) };
+    // O limite (R-C10) é de criações: as apagadas hoje também contam, senão apagar e salvar de novo o contornaria.
     const [{ hoje }] = await tx
       .select({ hoje: count() })
       .from(pesquisasHoteis)
       .where(
         and(
           eq(pesquisasHoteis.viagemId, v.id),
-          isNull(pesquisasHoteis.excluidaEm),
           sql`(${pesquisasHoteis.criadaEm} at time zone 'America/Cuiaba')::date = ${hojeEmCuiaba()}::date`,
         ),
       );
