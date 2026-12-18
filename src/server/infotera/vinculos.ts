@@ -1,0 +1,293 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import { and, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { OPERADORAS_INFOTERA, type OperadoraInfotera, type ReservaNormalizada } from "@/domain/infotera";
+import { formatarCodigoViagem } from "@/domain/viagens";
+import { registrarAuditoria } from "@/server/auditoria";
+import type { UsuarioAtual } from "@/server/auth";
+import type { Transacao } from "@/server/db/client";
+import {
+  clientes,
+  itensViagem,
+  reservasOperadora,
+  reservasOperadoraArquivos,
+  reservasOperadoraServicos,
+  viagens,
+} from "@/server/db/schema";
+
+// Núcleo transacional do vínculo de reservas das operadoras (Infotera) com a viagem. Sem chamada externa aqui: quem
+// chama lê o detalhe ANTES da transação e copia os arquivos DEPOIS dela. Nunca escreve em cotações, vendas nem no
+// financeiro. Passageiro: só os nomes de `ReservaNormalizada.nomes`; o JSON bruto nunca chega aqui.
+
+export type FalhaVinculo = { ok: false; erro: string };
+
+const SEM_PERMISSAO: FalhaVinculo = { ok: false, erro: "Sem permissão" };
+const VIAGEM_NAO_ENCONTRADA: FalhaVinculo = { ok: false, erro: "Viagem não encontrada" };
+const ITEM_NAO_ENCONTRADO: FalhaVinculo = { ok: false, erro: "Item não encontrado na viagem" };
+const RESERVA_INVALIDA: FalhaVinculo = { ok: false, erro: "Reserva inválida" };
+const VINCULO_NAO_ENCONTRADO: FalhaVinculo = { ok: false, erro: "Vínculo não encontrado" };
+const VINCULO_DESFEITO: FalhaVinculo = { ok: false, erro: "Esta reserva não está mais vinculada à viagem" };
+const SERVICO_NAO_ENCONTRADO: FalhaVinculo = { ok: false, erro: "Serviço não encontrado" };
+
+/** Status do serviço que sumiu da reserva numa nova consulta (rótulo "Removido da reserva"). */
+export const STATUS_REMOVIDO = "REMOVIDO";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** R-I3: Diretor e Operacional em qualquer viagem; consultor só na viagem em que é o `consultor_id`. */
+async function viagemPermitidaNa(tx: Transacao, u: UsuarioAtual, viagemId: string): Promise<{ ok: true } | FalhaVinculo> {
+  if (u.perfil !== "diretor" && u.perfil !== "operacional" && u.perfil !== "consultor") return SEM_PERMISSAO;
+  if (!UUID.test(viagemId)) return VIAGEM_NAO_ENCONTRADA;
+  const [v] = await tx
+    .select({ consultorId: viagens.consultorId })
+    .from(viagens)
+    .where(and(eq(viagens.id, viagemId), isNull(viagens.excluidoEm)));
+  if (!v) return VIAGEM_NAO_ENCONTRADA;
+  if (u.perfil === "consultor" && v.consultorId !== u.id) return SEM_PERMISSAO;
+  return { ok: true };
+}
+
+/** Todos os ids são itens não excluídos da viagem. */
+async function itensDaViagemNa(tx: Transacao, viagemId: string, ids: string[]): Promise<boolean> {
+  const unicos = [...new Set(ids)];
+  if (unicos.length === 0) return true;
+  if (!unicos.every((id) => UUID.test(id))) return false;
+  const achados = await tx
+    .select({ id: itensViagem.id })
+    .from(itensViagem)
+    .where(and(inArray(itensViagem.id, unicos), eq(itensViagem.viagemId, viagemId), isNull(itensViagem.excluidoEm)));
+  return achados.length === unicos.length;
+}
+
+const hashUrl = (url: string) => createHash("sha256").update(url).digest("hex");
+
+/**
+ * Grava a leitura da reserva no vínculo: status, nomes, valores, serviços (upsert por `chave`, SEM tocar em
+ * `item_id`) e arquivos novos (por `url_hash`, com `caminho` nulo). Serviço que sumiu fica `REMOVIDO` (linha e
+ * associação mantidas); o que reaparece volta ao status real. Zera `erro_consulta`. Sem auditoria (é a consulta).
+ */
+export async function gravarReserva(tx: Transacao, vinculoId: string, r: ReservaNormalizada, agora: Date): Promise<void> {
+  await tx
+    .update(reservasOperadora)
+    .set({
+      status: r.status,
+      tipo: r.tipo,
+      criadaNaOperadora: r.criadaEm,
+      nomes: r.nomes,
+      moeda: r.moeda,
+      valorTotal: r.valorTotal,
+      consultadaEm: agora,
+      erroConsulta: null,
+    })
+    .where(eq(reservasOperadora.id, vinculoId));
+
+  if (r.servicos.length > 0) {
+    await tx
+      .insert(reservasOperadoraServicos)
+      .values(
+        r.servicos.map((s) => ({
+          reservaOperadoraId: vinculoId,
+          chave: s.chave,
+          ordem: s.ordem,
+          categoria: s.categoria,
+          descricao: s.descricao,
+          inicio: s.inicio,
+          fim: s.fim,
+          status: s.status,
+          localizador: s.localizador,
+          moeda: s.moeda,
+          valorNet: s.valorNet,
+          valorVenda: s.valorVenda,
+          comissao: s.comissao,
+        })),
+      )
+      .onConflictDoUpdate({
+        target: [reservasOperadoraServicos.reservaOperadoraId, reservasOperadoraServicos.chave],
+        // `item_id` fica de fora de propósito: a associação sobrevive à consulta.
+        set: {
+          ordem: sql`excluded.ordem`,
+          categoria: sql`excluded.categoria`,
+          descricao: sql`excluded.descricao`,
+          inicio: sql`excluded.inicio`,
+          fim: sql`excluded.fim`,
+          status: sql`excluded.status`,
+          localizador: sql`excluded.localizador`,
+          moeda: sql`excluded.moeda`,
+          valorNet: sql`excluded.valor_net`,
+          valorVenda: sql`excluded.valor_venda`,
+          comissao: sql`excluded.comissao`,
+          atualizadoEm: agora,
+        },
+      });
+  }
+
+  const chaves = r.servicos.map((s) => s.chave);
+  await tx
+    .update(reservasOperadoraServicos)
+    .set({ status: STATUS_REMOVIDO, atualizadoEm: agora })
+    .where(
+      chaves.length > 0
+        ? and(eq(reservasOperadoraServicos.reservaOperadoraId, vinculoId), notInArray(reservasOperadoraServicos.chave, chaves))
+        : eq(reservasOperadoraServicos.reservaOperadoraId, vinculoId),
+    );
+
+  // O banco só aceita `https://` literal; outro formato (ex. "HTTPS://") fica de fora em vez de abortar a gravação.
+  const arquivos = r.arquivos.filter((a) => a.url.startsWith("https://"));
+  if (arquivos.length > 0) {
+    await tx
+      .insert(reservasOperadoraArquivos)
+      .values(arquivos.map((a) => ({ reservaOperadoraId: vinculoId, tipo: a.tipo, urlHash: hashUrl(a.url), urlOrigem: a.url })))
+      .onConflictDoNothing({ target: [reservasOperadoraArquivos.reservaOperadoraId, reservasOperadoraArquivos.urlHash] });
+  }
+}
+
+type ErroPg = { code?: string; constraint_name?: string; constraint?: string; cause?: ErroPg };
+
+/** Violação do índice único parcial da reserva ativa (no erro ou no `cause` que o Drizzle embrulha). */
+function ehReservaJaVinculada(e: unknown): boolean {
+  for (let x = e as ErroPg | undefined, n = 0; x && n < 3; x = x.cause, n++) {
+    if (x.code === "23505" && (x.constraint_name ?? x.constraint) === "reservas_operadora_ativa_unica") return true;
+  }
+  return false;
+}
+
+async function mensagemJaVinculadaNa(tx: Transacao, operadora: OperadoraInfotera, reservaId: string): Promise<FalhaVinculo> {
+  const [v] = await tx
+    .select({ codigo: clientes.codigo, seq: viagens.seq })
+    .from(reservasOperadora)
+    .innerJoin(viagens, eq(viagens.id, reservasOperadora.viagemId))
+    .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
+    .where(
+      and(eq(reservasOperadora.operadora, operadora), eq(reservasOperadora.reservaId, reservaId), isNull(reservasOperadora.desvinculadaEm)),
+    );
+  return {
+    ok: false,
+    erro: v ? `Esta reserva já está vinculada à ${formatarCodigoViagem(v.codigo, v.seq)}` : "Esta reserva já está vinculada a outra viagem",
+  };
+}
+
+/**
+ * Vincula a reserva (já lida da operadora, fora da transação) à viagem: confere viagem e permissão (R-I3) e os itens
+ * escolhidos, grava vínculo, serviços, arquivos pendentes e a auditoria. A reserva ativa em outra viagem é decidida
+ * pelo índice único parcial (savepoint), mesmo com duas pessoas ao mesmo tempo.
+ */
+export async function vincularNa(
+  tx: Transacao,
+  u: UsuarioAtual,
+  entrada: {
+    viagemId: string;
+    operadora: OperadoraInfotera;
+    reserva: ReservaNormalizada;
+    associacoes: Record<string, string | null>;
+  },
+): Promise<{ ok: true; vinculoId: string } | FalhaVinculo> {
+  const { viagemId, operadora, reserva } = entrada;
+  const permitida = await viagemPermitidaNa(tx, u, viagemId);
+  if (!permitida.ok) return permitida;
+  if (!OPERADORAS_INFOTERA.includes(operadora) || !/^\d+$/.test(reserva.reservaId)) return RESERVA_INVALIDA;
+
+  const chaves = new Set(reserva.servicos.map((s) => s.chave));
+  const associacoes = Object.entries(entrada.associacoes).filter(
+    (par): par is [string, string] => chaves.has(par[0]) && par[1] !== null,
+  );
+  if (!(await itensDaViagemNa(tx, viagemId, associacoes.map(([, id]) => id)))) return ITEM_NAO_ENCONTRADO;
+
+  const agora = new Date();
+  let vinculoId: string;
+  try {
+    vinculoId = await tx.transaction(async (sp) => {
+      const [linha] = await sp
+        .insert(reservasOperadora)
+        .values({ operadora, reservaId: reserva.reservaId, viagemId, status: reserva.status, vinculadaPor: u.id, vinculadaEm: agora })
+        .returning({ id: reservasOperadora.id });
+      return linha.id;
+    });
+  } catch (e) {
+    if (ehReservaJaVinculada(e)) return mensagemJaVinculadaNa(tx, operadora, reserva.reservaId);
+    throw e;
+  }
+
+  await gravarReserva(tx, vinculoId, reserva, agora);
+  for (const [chave, itemId] of associacoes) {
+    await tx
+      .update(reservasOperadoraServicos)
+      .set({ itemId, atualizadoEm: agora })
+      .where(and(eq(reservasOperadoraServicos.reservaOperadoraId, vinculoId), eq(reservasOperadoraServicos.chave, chave)));
+  }
+
+  await registrarAuditoria(tx, {
+    usuarioId: u.id,
+    tabela: "reservas_operadora",
+    registroId: vinculoId,
+    acao: "criar",
+    depois: { operadora, reservaId: reserva.reservaId, viagemId, status: reserva.status, associacoes: Object.fromEntries(associacoes) },
+  });
+  return { ok: true, vinculoId };
+}
+
+/** Troca o item de um serviço (ou "Sem item" com `null`), com auditoria. */
+export async function associarNa(
+  tx: Transacao,
+  u: UsuarioAtual,
+  servicoId: string,
+  itemId: string | null,
+): Promise<{ ok: true } | FalhaVinculo> {
+  if (!UUID.test(servicoId)) return SERVICO_NAO_ENCONTRADO;
+  const [s] = await tx
+    .select({
+      id: reservasOperadoraServicos.id,
+      itemId: reservasOperadoraServicos.itemId,
+      viagemId: reservasOperadora.viagemId,
+      desvinculadaEm: reservasOperadora.desvinculadaEm,
+    })
+    .from(reservasOperadoraServicos)
+    .innerJoin(reservasOperadora, eq(reservasOperadora.id, reservasOperadoraServicos.reservaOperadoraId))
+    .where(eq(reservasOperadoraServicos.id, servicoId))
+    .for("update", { of: reservasOperadoraServicos });
+  if (!s) return SERVICO_NAO_ENCONTRADO;
+  const permitida = await viagemPermitidaNa(tx, u, s.viagemId);
+  if (!permitida.ok) return permitida;
+  if (s.desvinculadaEm) return VINCULO_DESFEITO;
+  if (itemId !== null && !(await itensDaViagemNa(tx, s.viagemId, [itemId]))) return ITEM_NAO_ENCONTRADO;
+  if (s.itemId === itemId) return { ok: true };
+
+  await tx.update(reservasOperadoraServicos).set({ itemId, atualizadoEm: new Date() }).where(eq(reservasOperadoraServicos.id, servicoId));
+  await registrarAuditoria(tx, {
+    usuarioId: u.id,
+    tabela: "reservas_operadora_servicos",
+    registroId: servicoId,
+    acao: "alterar",
+    antes: { itemId: s.itemId },
+    depois: { itemId },
+  });
+  return { ok: true };
+}
+
+/** Desvincula (grava `desvinculada_em`), com auditoria. Serviços e arquivos ficam como histórico. */
+export async function desvincularNa(tx: Transacao, u: UsuarioAtual, vinculoId: string): Promise<{ ok: true } | FalhaVinculo> {
+  if (!UUID.test(vinculoId)) return VINCULO_NAO_ENCONTRADO;
+  const [v] = await tx
+    .select({ viagemId: reservasOperadora.viagemId, desvinculadaEm: reservasOperadora.desvinculadaEm, operadora: reservasOperadora.operadora, reservaId: reservasOperadora.reservaId })
+    .from(reservasOperadora)
+    .where(eq(reservasOperadora.id, vinculoId))
+    .for("update");
+  if (!v) return VINCULO_NAO_ENCONTRADO;
+  const permitida = await viagemPermitidaNa(tx, u, v.viagemId);
+  if (!permitida.ok) return permitida;
+  if (v.desvinculadaEm) return VINCULO_DESFEITO;
+
+  const agora = new Date();
+  await tx
+    .update(reservasOperadora)
+    .set({ desvinculadaEm: agora, desvinculadaPor: u.id })
+    .where(eq(reservasOperadora.id, vinculoId));
+  await registrarAuditoria(tx, {
+    usuarioId: u.id,
+    tabela: "reservas_operadora",
+    registroId: vinculoId,
+    acao: "excluir",
+    antes: { operadora: v.operadora, reservaId: v.reservaId, viagemId: v.viagemId, desvinculadaEm: null },
+    depois: { desvinculadaEm: agora, desvinculadaPor: u.id },
+  });
+  return { ok: true };
+}
