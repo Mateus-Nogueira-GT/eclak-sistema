@@ -537,11 +537,19 @@ describe("sincronizarVinculo", () => {
     expect(servicos.map((s) => [s.id, s.status, s.itemId]).sort()).toEqual(servicosAntes.map((s) => [s.id, s.status, s.itemId]).sort());
   });
 
+  it("valor absurdo vira null e não trava a atualização (o cancelamento entra)", async () => {
+    const id = await vinculoOk();
+    const absurdo = { ...fixture, status: "CANCELED", bookingAmount: { currency: "EUR", amount: "99999999999999999999" } };
+    expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": absurdo } }).buscar)).toBe("ok");
+    const [v] = await db.select().from(reservasOperadora).where(eq(reservasOperadora.id, id));
+    expect(v).toMatchObject({ status: "CANCELED", valorTotal: null, erroConsulta: null });
+  });
+
   it("erro de banco ao gravar a consulta grava só erro_consulta e consultada_em e devolve servidor", async () => {
     const id = await vinculoOk();
     const [antes] = await db.select().from(reservasOperadora).where(eq(reservasOperadora.id, id));
-    // Valor fora do bigint do Postgres: o update do vínculo falha dentro de gravarReserva.
-    const estoura = { ...fixture, status: "CANCELED", bookingAmount: { currency: "EUR", amount: "99999999999999999999" } };
+    // Data que passa no formato AAAA-MM-DD mas que o Postgres recusa: o insert do serviço falha dentro de gravarReserva.
+    const estoura = { ...fixture, status: "CANCELED", bookingTours: [{ ...fixture.bookingTours[0], dateSelected: "2027-13-45" }] };
     const { buscar } = servidorFalso({ reservas: { "778213": estoura } });
     expect(await sincronizarVinculo(id, buscar)).toBe("servidor");
     const [v] = await db.select().from(reservasOperadora).where(eq(reservasOperadora.id, id));
@@ -883,7 +891,7 @@ describe("reservasDaViagem", () => {
     }
   });
 
-  it("Diretor vê valores.reservado; sem comparar, `cotado` e `diferenca` não existem", async () => {
+  it("Diretor vê totalDaReserva e o reservado de cada serviço; sem comparar, `cotado` e `diferenca` não existem", async () => {
     await vinculoOk();
     await cotacoesDoHotel();
     const r = await como(c.diretor, () => reservasDaViagem(c.viagem.id));
@@ -1095,7 +1103,7 @@ describe("buscarReservaPorNumero, previaDoVinculo e reservasRecentes", () => {
     const hoje = hojeEmCuiaba();
     expect(s.buscas).toHaveLength(1);
     expect(s.buscas[0]).toContain(`start=${somarDias(hoje, -60)}`);
-    expect(s.buscas[0]).toContain(`end=${hoje}`);
+    expect(s.buscas[0]).toContain(`end=${somarDias(hoje, 1)}`);
     // 24 candidatas novas + 99999; as 20 maiores: 778423 … 778404, menos a que falhou.
     expect(s.consultadas).toHaveLength(20);
     expect(s.consultadas).not.toContain("778213");

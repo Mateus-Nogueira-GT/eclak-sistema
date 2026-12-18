@@ -128,11 +128,12 @@ export function Tabs<T extends string>({ value, onChange, options }: { value: T;
   );
 }
 
-export function Select({ value, onChange, children, className, disabled }: { value: string; onChange: (v: string) => void; children: ReactNode; className?: string; disabled?: boolean }) {
+export function Select({ value, onChange, children, className, disabled, "aria-label": ariaLabel }: { value: string; onChange: (v: string) => void; children: ReactNode; className?: string; disabled?: boolean; "aria-label"?: string }) {
   return (
     <select
       value={value}
       disabled={disabled}
+      aria-label={ariaLabel}
       onChange={(e) => onChange(e.target.value)}
       className={cx("cursor-pointer rounded-[5px] border border-[#C9CDD1] bg-white px-3 py-2 text-[14px] text-texto outline-none focus:border-verde disabled:cursor-not-allowed disabled:bg-fundo disabled:text-cinza", className)}
     >

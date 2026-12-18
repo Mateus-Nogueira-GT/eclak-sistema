@@ -65,12 +65,21 @@ export function rotuloStatus(codigo: string): string {
 }
 
 export const STATUS_FINAIS = ["CANCELED", "EXPIRED", "DENIED"] as const;
+export type StatusFinal = (typeof STATUS_FINAIS)[number];
 
-export function ehStatusFinal(s: string): boolean {
+export function ehStatusFinal(s: string): s is StatusFinal {
   return (STATUS_FINAIS as readonly string[]).includes(s);
 }
 
-/** Número finito ou string decimal (até 2 casas) para centavos; o resto é `null`. */
+/**
+ * Maior valor aceito, em centavos (abaixo de `Number.MAX_SAFE_INTEGER` e com folga para somar tarifas no `bigint` do
+ * Postgres). Um valor absurdo vira `null` em vez de travar a gravação da reserva inteira (inclusive um cancelamento).
+ */
+export const MAXIMO_CENTAVOS = 9_000_000_000_000_000n;
+
+const dentroDoLimite = (c: bigint): boolean => (c < 0n ? -c : c) <= MAXIMO_CENTAVOS;
+
+/** Número finito ou string decimal (até 2 casas) para centavos; o resto (e acima de `MAXIMO_CENTAVOS`) é `null`. */
 export function centavos(v: unknown): bigint | null {
   let texto: string;
   if (typeof v === "number") {
@@ -85,6 +94,7 @@ export function centavos(v: unknown): bigint | null {
   const negativo = texto.startsWith("-");
   const [inteiro, frac = ""] = (negativo ? texto.slice(1) : texto).split(".");
   const valor = BigInt(inteiro) * 100n + BigInt(frac.padEnd(2, "0"));
+  if (!dentroDoLimite(valor)) return null;
   return negativo ? -valor : valor;
 }
 
@@ -189,7 +199,7 @@ function somar(fares: Obj[], campo: Campo): bigint | null {
     const c = centavos(valorDe(f[campo]));
     if (c !== null) total = (total ?? 0n) + c;
   }
-  return total;
+  return total !== null && dentroDoLimite(total) ? total : null;
 }
 
 function chaveTexto(s: string): string {

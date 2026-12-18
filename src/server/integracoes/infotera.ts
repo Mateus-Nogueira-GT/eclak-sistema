@@ -29,8 +29,10 @@ const FOLGA_MS = 60_000;
 type Prazo = { prazoAte?: number };
 
 async function autenticarUmaVez(cfg: ConfigInfotera, buscar: Buscar, { prazoAte }: Prazo): Promise<{ ok: true; token: string } | Falha> {
+  // `redirect: "manual"`: um 307/308 reenviaria o corpo com a senha para outro endereço; 3xx vira `recusado`.
   const r = await chamar(buscar, `${cfg.base}/authenticate`, {
     prazoAte,
+    redirect: "manual",
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ username: cfg.usuario, password: cfg.senha, client: cfg.client, agency: cfg.agencia }),
@@ -76,6 +78,7 @@ async function ler(cfg: ConfigInfotera, buscar: Buscar, caminho: string, prazo: 
     if (!t.ok) return t;
     const r = await chamar(buscar, `${cfg.base}${caminho}`, {
       prazoAte: prazo.prazoAte,
+      redirect: "manual",
       method: "GET",
       headers: { Authorization: `Bearer ${t.token}`, "Content-Type": "application/json", Accept: "application/json" },
     });

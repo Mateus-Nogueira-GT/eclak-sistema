@@ -304,6 +304,7 @@ function ServicoLinha({
           <Select
             value={valor}
             disabled={acao.pendente}
+            aria-label={`Item na viagem para ${s.descricao}`}
             className="w-full max-w-full !py-1.5 !text-[13.5px]"
             onChange={(v) => {
               setEscolhido(v);
@@ -654,6 +655,7 @@ function PreviaDoVinculoJanela({ viagemId, previa, onVoltar, onFechar }: { viage
                   <span className="mb-1 block text-[11px] font-bold uppercase tracking-[0.06em] text-cinza">Item na viagem</span>
                   <Select
                     value={associacoes[s.chave] ?? ""}
+                    aria-label={`Item na viagem para ${s.descricao}`}
                     onChange={(v) => setAssociacoes((a) => ({ ...a, [s.chave]: v }))}
                     className="w-full max-w-full !py-1.5 !text-[13.5px]"
                   >

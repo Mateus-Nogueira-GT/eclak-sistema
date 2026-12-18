@@ -130,7 +130,7 @@ async function comLimite<T, R>(itens: T[], limite: number, fn: (t: T) => Promise
 const revalidarViagem = (id: string) => revalidatePath(`/viagens/${id}`);
 
 /**
- * Lista das recentes (R-I6): reservas criadas nos últimos 60 dias (Cuiabá), sem as já vinculadas a viagem não
+ * Lista das recentes (R-I6): reservas criadas nos últimos 60 dias (Cuiabá, até amanhã), sem as já vinculadas a viagem não
  * excluída, das 20 de maior número, com o detalhe lido 2 por vez. Detalhe que falha é pulado.
  */
 export async function reservasRecentes(viagemIdEntrada: string, operadoraEntrada: string) {
@@ -141,8 +141,10 @@ export async function reservasRecentes(viagemIdEntrada: string, operadoraEntrada
     const pronto = await prontoParaLer(u, op, e.data.viagemId);
     if (!pronto.ok) return pronto;
 
+    // `end` vai até amanhã: não se sabe se a operadora o trata como inclusivo nem em que fuso (portão de homologação);
+    // um dia a mais não perde a reserva feita hoje à noite.
     const hoje = hojeEmCuiaba();
-    const lista = await pronto.cliente.listarIds(somarDias(hoje, -DIAS_RECENTES), hoje);
+    const lista = await pronto.cliente.listarIds(somarDias(hoje, -DIAS_RECENTES), somarDias(hoje, 1));
     if (!lista.ok) return erroDaOperadora(op, lista.classe, false);
 
     // Vínculo em viagem excluída não prende a reserva (`vincularNa` a libera): continua na lista.

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   CATEGORIA_PARA_ITEM,
+  MAXIMO_CENTAVOS,
   arquivoVisivel,
   type ServicoNormalizado,
   centavos,
@@ -174,6 +175,21 @@ describe("centavos", () => {
     [0, 0n],
   ])("%j", (v, esperado) => expect(centavos(v)).toBe(esperado));
   it.each([Number.NaN, Infinity, "1e3", "", "1,5", "1.234", {}, null, undefined, true])("%j é null", (v) => expect(centavos(v)).toBeNull());
+  it("limite: até 9e15 centavos (90 trilhões); acima, null (não trava a gravação)", () => {
+    expect(centavos("90000000000000")).toBe(MAXIMO_CENTAVOS);
+    expect(centavos("-90000000000000")).toBe(-MAXIMO_CENTAVOS);
+    expect(centavos("90000000000000.01")).toBeNull();
+    expect(centavos("99999999999999999999")).toBeNull();
+    expect(centavos(1e17)).toBeNull();
+    expect(MAXIMO_CENTAVOS < BigInt(Number.MAX_SAFE_INTEGER)).toBe(true);
+  });
+  it("soma de tarifas acima do limite vira null; o resto da reserva segue", () => {
+    const fare = { priceSale: { currency: "EUR", amount: "60000000000000" } };
+    const x = normalizarReserva({ id: 9, status: "CANCELED", bookingAmount: { currency: "EUR", amount: "1e30" }, bookingTours: [{ tour: { name: "T" }, fares: [fare, fare] }] });
+    expect(x?.status).toBe("CANCELED");
+    expect(x?.valorTotal).toBeNull();
+    expect(x?.servicos[0].valorVenda).toBeNull();
+  });
 });
 
 describe("status", () => {

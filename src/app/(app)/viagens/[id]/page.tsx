@@ -134,6 +134,21 @@ async function previaProtegida(viagemId: string): Promise<Awaited<ReturnType<typ
   }
 }
 
+/**
+ * A seção "Reservas na operadora" não derruba a página: se a consulta falhar, a seção simplesmente não aparece. Só o
+ * nome do erro vai para o log (a mensagem do Drizzle traz os parâmetros da consulta).
+ */
+async function reservasProtegidas(viagemId: string): Promise<Awaited<ReturnType<typeof reservasDaViagem>> | null> {
+  try {
+    return await reservasDaViagem(viagemId);
+  } catch (e) {
+    unstable_rethrow(e);
+    if (e instanceof ErroAcesso) throw e;
+    console.error("Erro ao montar as reservas na operadora da viagem", { erro: e instanceof Error ? e.name : typeof e });
+    return null;
+  }
+}
+
 export default async function Pagina({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ criada?: string | string[] }> }) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   const usuario = await exigirPerfil();
@@ -143,9 +158,8 @@ export default async function Pagina({ params, searchParams }: { params: Promise
   const criada = (Array.isArray(sp.criada) ? sp.criada[0] : sp.criada) === "1" ? ficha.codigo : null;
   const selos = <SelosDoCliente cadastro={cadastro} criada={criada} />;
   const agora = instanteDoServidor();
-  const secaoReservas = (dados: Awaited<ReturnType<typeof reservasDaViagem>>) => (
-    <ReservasOperadora viagemId={id} dados={dados} itens={itensParaAssociar(ficha)} agora={agora} />
-  );
+  const secaoReservas = (dados: Awaited<ReturnType<typeof reservasProtegidas>>) =>
+    dados ? <ReservasOperadora viagemId={id} dados={dados} itens={itensParaAssociar(ficha)} agora={agora} /> : null;
 
   if (ficha.status === "vendida") {
     const estrategico = veCamadaEstrategica(usuario.perfil);
@@ -157,7 +171,7 @@ export default async function Pagina({ params, searchParams }: { params: Promise
       negociacao ? dadosDoEditor(ficha) : null,
       // Prévia "Efeito na venda": só para a camada estratégica (a query exige o perfil).
       negociacao && estrategico ? previaProtegida(id) : null,
-      reservasDaViagem(id),
+      reservasProtegidas(id),
     ]);
     const fichaDoCliente = cadastro && !cadastro.clienteExcluido ? `/clientes/${cadastro.clienteId}` : null;
     const cab = <>{selos}<BlocoEmbarque avisos={avisos} ficha={fichaDoCliente} />{cabecalho && <Trilha viagem={cabecalho} ativa="viagem" />}</>;
@@ -244,7 +258,7 @@ export default async function Pagina({ params, searchParams }: { params: Promise
     );
   }
 
-  const [{ pessoas, removidos, fornecedores, extras }, reservas] = await Promise.all([dadosDoEditor(ficha), reservasDaViagem(id)]);
+  const [{ pessoas, removidos, fornecedores, extras }, reservas] = await Promise.all([dadosDoEditor(ficha), reservasProtegidas(id)]);
 
   return (
     <div className="mx-auto max-w-[1240px]">
@@ -259,7 +273,7 @@ export default async function Pagina({ params, searchParams }: { params: Promise
         podeFecharVenda={podeAcessar(usuario.perfil, "/propostas")}
         podeAprovar={usuario.perfil === "diretor"}
       />
-      <div className="mt-6">{secaoReservas(reservas)}</div>
+      {reservas && <div className="mt-6">{secaoReservas(reservas)}</div>}
     </div>
   );
 }

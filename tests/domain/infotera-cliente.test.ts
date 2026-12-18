@@ -61,6 +61,16 @@ describe("login", () => {
     expect(await clienteInfotera(cfg, falso({ status: 429 }).buscar).testar()).toEqual({ ok: false, classe: "limite" });
   });
 
+  it("não segue redirecionamento: 307/308 no login é recusado e o fetch recebe redirect manual (a senha não vai a outro endereço)", async () => {
+    for (const status of [307, 308]) {
+      esquecerTokensInfotera();
+      const { buscar, pedidos } = falso({ status });
+      expect(await clienteInfotera(cfg, buscar).testar()).toEqual({ ok: false, classe: "recusado" });
+      expect(pedidos).toHaveLength(1);
+      expect(pedidos[0].redirect).toBe("manual");
+    }
+  });
+
   it("resposta sem accessToken é servidor", async () => {
     expect(await clienteInfotera(cfg, falso(ok("{}")).buscar).testar()).toEqual({ ok: false, classe: "servidor" });
   });
@@ -124,6 +134,16 @@ describe("leituras", () => {
     expect(p.url).toBe(`${BASE}/booking/778213`);
     expect(p.headers.Authorization).toBe("Bearer tok-9");
     expect(p.url).not.toMatch(/syncWithProviders|isDocument/);
+  });
+
+  it("leituras não seguem redirecionamento: 3xx é recusado, com redirect manual no detalhe e na busca", async () => {
+    const d = falso(login(), { status: 307 });
+    expect(await clienteInfotera(cfg, d.buscar).detalhe("778213")).toEqual({ ok: false, classe: "recusado" });
+    expect(d.pedidos.map((p) => p.redirect)).toEqual(["manual", "manual"]);
+    esquecerTokensInfotera();
+    const b = falso(login(), { status: 302 });
+    expect(await clienteInfotera(cfg, b.buscar).listarIds("2026-10-01", "2026-12-01")).toEqual({ ok: false, classe: "recusado" });
+    expect(b.pedidos[1].redirect).toBe("manual");
   });
 
   it("detalhe: 429 vira limite; corpo que não normaliza vira servidor", async () => {

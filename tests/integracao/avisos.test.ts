@@ -552,6 +552,14 @@ describe("reserva da operadora que caiu (Infotera, spec §6.3)", () => {
     expect(await doTipo(us.operacional.id, "reserva_operadora_caiu")).toEqual([]);
   }, 60_000);
 
+  it("cliente excluído: não gera, como os avisos irmãos", async () => {
+    await vincular("CANCELED", "8");
+    expect(await doTipo(us.operacional.id, "reserva_operadora_caiu")).toHaveLength(1);
+    const [v] = await db.select({ clienteId: viagens.clienteId }).from(viagens).where(eq(viagens.id, x.viagemId));
+    await db.update(clientes).set({ excluidoEm: new Date() }).where(eq(clientes.id, v.clienteId));
+    expect(await doTipo(us.operacional.id, "reserva_operadora_caiu")).toEqual([]);
+  }, 60_000);
+
   it("é dispensável como os outros avisos da central", async () => {
     await vincular("DENIED", "7");
     const [a] = await doTipo(us.operacional.id, "reserva_operadora_caiu");
