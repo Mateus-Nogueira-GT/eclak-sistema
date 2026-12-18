@@ -496,7 +496,7 @@ Branch `claude/conector-claude`. Spec `docs/superpowers/specs/2026-12-18-conecto
 - O registro aceita qualquer `token_endpoint_auth_method` e registra (e devolve) `none`. Registro e token aceitam corpo de até 16 KB (413 acima) e o registro, no máximo 60 clientes por hora no total (429 acima).
 - Desligado, todas as rotas do conector respondem 404 em qualquer método; ligado, os métodos não atendidos respondem 405 com `Allow` (OPTIONS inclusive).
 - Reusar um código de autorização não revoga a concessão que ele criou (o PKCE obrigatório torna o código roubado inútil).
-- O Claude não recebe nome nem e-mail do cliente como campo. No texto livre, o conector troca o grupo do cliente, o nome completo e a forma primeiro mais último nome de cada pessoa do cadastro por `[NOME]` e os e-mails por `[EMAIL]`, além do `protegerTexto` (só no conector, não no chat). Um primeiro nome sozinho escrito no texto livre pode passar; e pode mascarar uma palavra a mais numa descrição.
+- O Claude não recebe nome nem e-mail do cliente como campo. No texto livre, o conector troca o grupo do cliente, o nome completo e a forma primeiro mais último nome de cada pessoa do cadastro por `[NOME]` e os e-mails por `[EMAIL]`, além do `protegerTexto` (só no conector, não no chat). Nomes de uma palavra só (inclusive um grupo de uma palavra) e partes soltas de um nome (só o primeiro nome, só o sobrenome) escritos no texto livre podem passar; e pode mascarar uma palavra a mais numa descrição.
 - O limite diário de 30 pesquisas por viagem conta também as apagadas.
 - `ler_viagem` lista as 20 pesquisas mais novas; a taxa automática não aparece nos itens; `buscar_viagens` ignora `situacao` quando vem um código; um código curto (ECL-0147) lista as viagens do cliente no alcance da pessoa.
 - Conexões e "Revogar" aparecem no cartão mesmo com o conector desligado (os tokens voltam a valer se religar).
@@ -516,7 +516,7 @@ Branch `claude/conector-claude`. Spec `docs/superpowers/specs/2026-12-18-conecto
   - [ ] Anotar o `scope` que o claude.ai manda no pedido de autorização (aceitos: `pesquisa-hoteis` e `offline_access`; outro valor recusa com `invalid_scope`).
   - [ ] Anotar o `token_endpoint_auth_method` que o claude.ai manda no registro (o sistema registra sempre `none`).
   - [ ] Conferir se a URL de autorização chega com os parâmetros codificados (`%3A%2F%2F`) ou crus, e que o login com `?volta=` devolve à tela de consentimento nos dois casos.
-  - [ ] Conectar de novo mais de 24 h depois de uma primeira tentativa abandonada (o client_id guardado pelo claude.ai continua valendo).
+  - [ ] Conectar de novo dias depois (até 30) de uma primeira tentativa abandonada (o client_id guardado pelo claude.ai continua valendo).
   - [ ] Conferir se chamadas de ferramenta em paralelo fazem o claude.ai renovar duas vezes com o mesmo refresh (o reuso revoga a conexão); se acontecer, vem para cá.
   - [ ] Testar "Revogar" no cartão e a renovação depois de 1 hora.
 - Os itens menores adiados nas revisões das tarefas serão triados na revisão final.
