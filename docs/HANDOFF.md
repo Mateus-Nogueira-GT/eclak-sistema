@@ -446,7 +446,12 @@ Branch `claude/integracao-infotera`. Spec `docs/superpowers/specs/2026-12-17-int
    - se as tarifas do hotel aparecem em `fares` e também em `rooms[].fares` (hoje as duas são somadas: contaria em dobro);
    - como os localizadores evoluem de RESERVED para CONFIRMED (o do fornecedor aparece? muda de tipo?), para validar o `reChavear`;
    - a comparação quando vários serviços apontam para o mesmo item (hoje cada serviço compara sozinho com a cotação do item).
-5. Pedir à Infotravel o cadastro do webhook em produção (URL no README). Push e deploy só com "sim" do Mateus.
+   - se a Infotravel responde 403 para uma reserva que ela não mostra (hoje 403 vira `autenticacao` e para o lote inteiro; o vínculo vai para o fim da fila).
+5. **Corrigir antes de ligar** (achados da revisão final, ficaram fora da onda de correção):
+   - **Data civil inválida** (ex.: `2027-13-45`) num serviço faz o banco recusar a gravação e trava todas as atualizações daquele vínculo, inclusive um cancelamento (e o aviso não sai). Validar a data em `dia()` (`src/domain/infotera.ts`) e devolver nulo.
+   - **Ordem do `reChavear`:** o passo por categoria e início roda antes do passo por localizador e não compara localizadores. Numa combinação rara (um serviço sem localizador some e outro com localizador muda para o mesmo dia), o item do que sumiu vai para o que ficou. Rodar o passo por localizador primeiro e, no passo por data, não parear localizadores diferentes.
+   - **Tempo da rota do cron** (`processarFila` + `limparChat` + até 4 min da Infotera) contra o limite de tempo de requisição do Railway: medir.
+6. Pedir à Infotravel o cadastro do webhook em produção (URL no README). Push e deploy só com "sim" do Mateus.
 
 **Fase 2 / fora do escopo:** conta a pagar a partir do vínculo (D17), gravar o código ECL na Infotravel (D14), o formato `BackofficeRS` (R-I7), ferramenta no chat, outras operadoras (migração do CHECK, cron e tela; ver R-I9), busca e reserva pela API.
 
