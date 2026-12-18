@@ -81,6 +81,8 @@ const vincularSchema = z.object({
 const associarSchema = z.object({
   servicoId: z.string({ error: SERVICO_NAO_ENCONTRADO }).uuid(SERVICO_NAO_ENCONTRADO),
   itemId: itemId.nullable(),
+  // A descrição que a tela mostrava na linha (para recusar se a linha já for de outro serviço).
+  descricaoVista: z.string().max(500).optional(),
 });
 const idVinculo = z.string({ error: VINCULO_NAO_ENCONTRADO }).uuid(VINCULO_NAO_ENCONTRADO);
 const idArquivo = z.string({ error: ARQUIVO_NAO_ENCONTRADO }).uuid(ARQUIVO_NAO_ENCONTRADO);
@@ -274,10 +276,10 @@ export async function vincularReserva(entrada: {
   });
 }
 
-/** Troca o item de um serviço vinculado (ou "Sem item" com `null`). */
-export async function associarServico(servicoId: string, itemIdEntrada: string | null) {
+/** Troca o item de um serviço vinculado (ou "Sem item" com `null`). `descricaoVista`: a descrição mostrada na linha. */
+export async function associarServico(servicoId: string, itemIdEntrada: string | null, descricaoVista?: string) {
   return comPerfil(VINCULO, async (u): Promise<{ ok: true } | Falha> => {
-    const e = associarSchema.safeParse({ servicoId, itemId: itemIdEntrada });
+    const e = associarSchema.safeParse({ servicoId, itemId: itemIdEntrada, descricaoVista });
     if (!e.success) return falha(primeiraMensagem(e.error, SERVICO_NAO_ENCONTRADO));
     const [s] = await db
       .select({ operadora: reservasOperadora.operadora, viagemId: reservasOperadora.viagemId })
@@ -287,7 +289,7 @@ export async function associarServico(servicoId: string, itemIdEntrada: string |
     if (!s) return falha(SERVICO_NAO_ENCONTRADO);
     // Desligada: a seção fica só leitura.
     if (!configInfotera(s.operadora)) return falha(DESLIGADA);
-    const r = await db.transaction((tx) => associarNa(tx, u, e.data.servicoId, e.data.itemId));
+    const r = await db.transaction((tx) => associarNa(tx, u, e.data.servicoId, e.data.itemId, e.data.descricaoVista));
     if (r.ok) revalidarViagem(s.viagemId);
     return r;
   });

@@ -172,9 +172,12 @@ function hostsDe(valor: string | null): string[] {
     .filter((h) => /^\.?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(h));
 }
 
-function intervaloDe(valor: string | null): number {
+/** Menor intervalo aceito fora do servidor falso local: a fila da credencial não se desliga em produção. */
+export const INTERVALO_INFOTERA_MINIMO_MS = 50;
+
+function intervaloDe(valor: string | null, local: boolean): number {
   if (valor === null || !/^\d{1,4}$/.test(valor)) return INTERVALO_INFOTERA_MS;
-  return Math.min(Number(valor), 5000);
+  return Math.max(local ? 0 : INTERVALO_INFOTERA_MINIMO_MS, Math.min(Number(valor), 5000));
 }
 
 export function configInfotera(op: OperadoraInfotera, env: Ambiente = process.env): ConfigInfotera | null {
@@ -198,6 +201,7 @@ export function configInfotera(op: OperadoraInfotera, env: Ambiente = process.en
     fornecedorId,
     compararValores: ler(env, `${p}COMPARAR_VALORES`) === "1",
     hostsArquivos: hostsDe(ler(env, `${p}HOSTS_ARQUIVOS`)),
-    intervaloMs: intervaloDe(ler(env, "INFOTERA_INTERVALO_MS")),
+    // `http://` só passa em `urlBaseIntegracao` quando é loopback (servidor falso local): só aí o intervalo pode ser 0.
+    intervaloMs: intervaloDe(ler(env, "INFOTERA_INTERVALO_MS"), url.startsWith("http://")),
   };
 }

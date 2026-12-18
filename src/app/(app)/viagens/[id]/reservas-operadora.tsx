@@ -318,7 +318,7 @@ function ServicoLinha({
             className="w-full max-w-full !py-1.5 !text-[13.5px]"
             onChange={(v) => {
               setEscolhido(v);
-              acao.executar(() => associarServico(s.id, v === "" ? null : v));
+              acao.executar(() => associarServico(s.id, v === "" ? null : v, s.descricao));
             }}
           >
             <option value="">Sem item</option>

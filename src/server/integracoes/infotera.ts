@@ -14,10 +14,22 @@ import { baixar, chamar, type Buscar, type RespostaBytes } from "./http";
 // (`aguardarVez`): os inícios ficam a pelo menos `intervaloMs` um do outro. A fila vive na memória deste processo: com
 // mais de uma instância do servidor, cada uma teria a sua (hoje o Railway roda uma).
 
-type Falha = { ok: false; classe: ClasseErro };
+/** `semTempo`: a chamada nem saiu, porque a vez na fila (ou o login em andamento) não cabia no prazo de quem pediu. */
+type Falha = { ok: false; classe: ClasseErro; semTempo?: true };
+const SEM_TEMPO: Falha = { ok: false, classe: "rede", semTempo: true };
 
-/** Token só em memória, por operadora. Vale `expire_seconds − 60 s`. */
-const tokens = new Map<OperadoraInfotera, { token: string; expiraEm: number }>();
+// Token, login em andamento e fila ficam num único lugar por processo. O Next pode carregar este módulo mais de uma
+// vez (rotas e Server Actions em pacotes separados); em `globalThis` a fila da credencial é uma só para todos.
+type EstadoInfotera = {
+  tokens: Map<OperadoraInfotera, { token: string; expiraEm: number }>;
+  logins: Map<OperadoraInfotera, Promise<{ ok: true; token: string } | Falha>>;
+  vagas: Map<OperadoraInfotera, { cauda: Promise<void>; ultimo: number }>;
+};
+const global = globalThis as typeof globalThis & { __eclakInfotera?: EstadoInfotera };
+const estado: EstadoInfotera = (global.__eclakInfotera ??= { tokens: new Map(), logins: new Map(), vagas: new Map() });
+const { tokens, logins, vagas } = estado;
+
+// `tokens`: só em memória, por operadora; vale `expire_seconds − 60 s`.
 
 /** Para os testes. */
 export function esquecerTokensInfotera(): void {
@@ -31,7 +43,7 @@ export function esquecerTokensInfotera(): void {
  * SAIU de verdade. O intervalo é medido a partir dele na hora de sair, não agendado de antemão: se o processo ficar
  * travado e várias esperas vencerem juntas, elas continuam saindo uma a uma, cada qual `intervaloMs` depois da anterior.
  */
-const vagas = new Map<OperadoraInfotera, { cauda: Promise<void>; ultimo: number }>();
+// (`vagas` está em `estado`, acima.)
 
 const dormir = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -73,8 +85,7 @@ async function aguardarVez(op: OperadoraInfotera, intervaloMs: number, prazoAte:
   }
 }
 
-/** Login em andamento por operadora: chamadas simultâneas esperam o mesmo login. */
-const logins = new Map<OperadoraInfotera, Promise<{ ok: true; token: string } | Falha>>();
+// `logins`: login em andamento por operadora; chamadas simultâneas esperam o mesmo login.
 
 const FOLGA_MS = 60_000;
 
@@ -89,7 +100,7 @@ const vez = (cfg: ConfigInfotera, prazo: Prazo): Promise<boolean> =>
 
 async function autenticarUmaVez(cfg: ConfigInfotera, buscar: Buscar, prazo: Prazo): Promise<{ ok: true; token: string } | Falha> {
   const { prazoAte } = prazo;
-  if (!(await vez(cfg, prazo))) return { ok: false, classe: "rede" };
+  if (!(await vez(cfg, prazo))) return SEM_TEMPO;
   // `redirect: "manual"`: um 307/308 reenviaria o corpo com a senha para outro endereço; 3xx vira `recusado`.
   const r = await chamar(buscar, `${cfg.base}/authenticate`, {
     prazoAte,
@@ -117,19 +128,19 @@ async function autenticarUmaVez(cfg: ConfigInfotera, buscar: Buscar, prazo: Praz
 }
 
 /**
- * Um login por vez por operadora: quem chega durante um login espera o mesmo, mas só até o PRÓPRIO prazo (o login em
- * andamento foi iniciado com o prazo de quem o começou, que pode ser nenhum).
+ * Um login por vez por operadora, compartilhado: ele roda SEM o prazo de quem o começou (só com o timeout da chamada),
+ * para não derrubar quem entrou depois sem prazo (o aviso da operadora). Cada um espera só até o PRÓPRIO prazo.
  */
 function autenticar(cfg: ConfigInfotera, buscar: Buscar, prazo: Prazo): Promise<{ ok: true; token: string } | Falha> {
   let em = logins.get(cfg.operadora);
   if (!em) {
-    const p = autenticarUmaVez(cfg, buscar, prazo).finally(() => {
+    const p = autenticarUmaVez(cfg, buscar, { intervaloMs: prazo.intervaloMs }).finally(() => {
       if (logins.get(cfg.operadora) === p) logins.delete(cfg.operadora);
     });
     logins.set(cfg.operadora, p);
     em = p;
   }
-  return atePrazo<{ ok: true; token: string } | Falha>(em, prazo.prazoAte, { ok: false, classe: "rede" });
+  return atePrazo<{ ok: true; token: string } | Falha>(em, prazo.prazoAte, SEM_TEMPO);
 }
 
 async function tokenValido(cfg: ConfigInfotera, buscar: Buscar, prazo: Prazo): Promise<{ ok: true; token: string } | Falha> {
@@ -148,7 +159,7 @@ async function ler(
   for (let tentativa = 0; tentativa < 2; tentativa++) {
     const t = await tokenValido(cfg, buscar, prazo);
     if (!t.ok) return t;
-    if (!(await vez(cfg, prazo))) return { ok: false, classe: "rede" };
+    if (!(await vez(cfg, prazo))) return SEM_TEMPO;
     const r = await chamar(buscar, `${cfg.base}${caminho}`, {
       prazoAte: prazo.prazoAte,
       redirect: "manual",
@@ -165,6 +176,8 @@ async function ler(
   }
   return { ok: false, classe: "autenticacao" };
 }
+
+const SEM_TEMPO_ARQUIVO = { ok: false, classe: "rede", status: null, semTempo: true } as const;
 
 function origem(url: string): string | null {
   try {
@@ -225,7 +238,7 @@ export function clienteInfotera(cfg: ConfigInfotera, buscar: Buscar = fetch, pra
     async detalhe(id: string): Promise<{ ok: true; reserva: ReservaNormalizada } | Falha> {
       if (!/^\d+$/.test(id)) return { ok: false, classe: "recusado" };
       const r = await ler(cfg, buscar, `/booking/${id}`, prazo);
-      if (!r.ok) return r.status === 403 ? { ok: false, classe: "recusado" } : { ok: false, classe: r.classe };
+      if (!r.ok) return r.status === 403 ? { ok: false, classe: "recusado" } : r.semTempo ? SEM_TEMPO : { ok: false, classe: r.classe };
       const reserva = normalizarReserva(r.json);
       return reserva ? { ok: true, reserva } : { ok: false, classe: "servidor" };
     },
@@ -237,16 +250,16 @@ export function clienteInfotera(cfg: ConfigInfotera, buscar: Buscar = fetch, pra
      * Só destinos de `destinoDoArquivo`; o resto é `recusado` sem chamada. O token só vai para o host da API. Falha
      * do LOGIN volta com `status: null` (a de um 401/403 do arquivo traz o status).
      */
-    async baixarArquivo(url: string): Promise<RespostaBytes> {
+    async baixarArquivo(url: string): Promise<RespostaBytes | (RespostaBytes & { ok: false; semTempo: true })> {
       const destino = destinoDoArquivo(cfg, url);
       if (!destino.permitido) return { ok: false, classe: "recusado", status: null };
       const headers: Record<string, string> = {};
       if (destino.daApi) {
         const t = await tokenValido(cfg, buscar, prazo);
-        if (!t.ok) return { ok: false, classe: t.classe, status: null };
+        if (!t.ok) return t.semTempo ? SEM_TEMPO_ARQUIVO : { ok: false, classe: t.classe, status: null };
         headers.Authorization = `Bearer ${t.token}`;
       }
-      if (!(await vez(cfg, prazo))) return { ok: false, classe: "rede", status: null };
+      if (!(await vez(cfg, prazo))) return SEM_TEMPO_ARQUIVO;
       return baixar(buscar, url, { method: "GET", headers, redirect: "manual", maxBytes: TAMANHO_MAXIMO_ANEXO, prazoAte: prazo.prazoAte });
     },
   };

@@ -136,6 +136,12 @@ export type ReservaNormalizada = {
   valorTotal: bigint | null;
   servicos: ServicoNormalizado[];
   arquivos: { tipo: "voucher" | "confirmacao" | "contrato" | "recibo"; url: string }[];
+  /**
+   * URLs que a leitura classifica como restritas (confirmação, contrato, recibo) e que não couberam em `arquivos` por
+   * causa do teto. Não viram linha nova, mas quem grava reclassifica a linha que já existir com essa URL: o teto nunca
+   * deixa um documento restrito continuar aberto como voucher.
+   */
+  restritasForaDoTeto: { tipo: "confirmacao" | "contrato" | "recibo"; url: string }[];
 };
 
 export type TipoArquivoReserva = ReservaNormalizada["arquivos"][number]["tipo"];
@@ -255,8 +261,10 @@ function valoresDe(fares: Obj[]): Valores {
   const net = somar(fares, "priceNet");
   const comissao = somar(fares, "commission");
   const comPreco = fares.filter((f) => centavos(valorDe(f.priceSale)) !== null || centavos(valorDe(f.priceNet)) !== null).length;
+  // Venda presente mas ilegível (texto, valor absurdo) não é "sem venda": o custo não é conhecido e o net não o substitui.
+  const vendaIlegivel = fares.some((f) => f.priceSale !== undefined && f.priceSale !== null && centavos(valorDe(f.priceSale)) === null);
   const custo = venda.quantas > 0 ? venda : net;
-  if (custo.ambigua || custo.quantas !== comPreco || custo.total === null) return SEM_VALORES;
+  if (vendaIlegivel || custo.ambigua || custo.quantas !== comPreco || custo.total === null) return SEM_VALORES;
   const moeda = custo.moeda;
   const doServico = (s: Soma, completo: boolean) => (!s.ambigua && s.moeda === moeda && (!completo || s.quantas === comPreco) ? s.total : null);
   return {
@@ -473,6 +481,14 @@ export function reChavearGemeos(
       }
     }
   }
+  // A chave de destino pode estar com uma linha de OUTRA identidade (a chave com localizador não leva a descrição, e
+  // essa linha passou a mostrar outro serviço numa leitura anterior): ela também sai do caminho, senão a troca
+  // esbarraria no índice único em toda leitura dali em diante.
+  const destinos = new Set(trocas.map((t) => t.chave));
+  const mexidas = new Set(trocas.map((t) => t.id));
+  for (const g of gravados) {
+    if (!mexidas.has(g.id) && destinos.has(g.chave)) trocas.push({ id: g.id, chave: `${g.chave}|fora|${g.id}` });
+  }
   return trocas;
 }
 
@@ -655,6 +671,8 @@ const TIPO_ARQUIVO: Record<string, ReservaNormalizada["arquivos"][number]["tipo"
 const MAXIMO_URL = 2000;
 /** Arquivos por leitura e por vínculo (a gravação usa o mesmo teto). */
 export const MAXIMO_ARQUIVOS = 40;
+/** Quantos anexos da resposta são examinados (só para a resposta não ditar o custo da leitura). */
+const MAXIMO_ANEXOS_LIDOS = 2000;
 
 function ehHttps(u: string): boolean {
   try {
@@ -683,28 +701,38 @@ export function normalizarReserva(json: unknown): ReservaNormalizada | null {
     chavesUnicas(servicos);
 
     // Uma linha por URL. A mesma URL classificada de duas formas (voucher e confirmação, por exemplo) fica com a mais
-    // restrita: confirmação, contrato e recibo podem trazer valores (Ruling J), e o conteúdo é o mesmo arquivo. O teto
-    // de `MAXIMO_ARQUIVOS` só barra URL NOVA: uma URL já aceita continua sendo reclassificada pelas ocorrências
-    // seguintes, e o voucher atual (`urlVoucher`) tem lugar garantido.
+    // restrita: confirmação, contrato e recibo podem trazer valores (Ruling J), e o conteúdo é o mesmo arquivo. A
+    // classificação é decidida sobre a lista INTEIRA, antes do teto: uma ocorrência restrita depois do 40º anexo vale
+    // tanto quanto a primeira, inclusive para a URL que também é o `urlVoucher`.
     const anexos = lista(r.attachments)
+      .slice(0, MAXIMO_ANEXOS_LIDOS)
       .map(obj)
       .map((o) => ({
         tipo: typeof o?.type === "string" && Object.hasOwn(TIPO_ARQUIVO, o.type) ? TIPO_ARQUIVO[o.type] : undefined,
         url: texto(o?.url, MAXIMO_URL),
       }))
       .filter((a): a is { tipo: TipoArquivoReserva; url: string } => a.tipo !== undefined && a.url !== null && ehHttps(a.url));
+    const tipoPorUrl = new Map<string, TipoArquivoReserva>();
+    for (const a of anexos) {
+      const atual = tipoPorUrl.get(a.url);
+      if (atual === undefined || atual === "voucher") tipoPorUrl.set(a.url, a.tipo);
+    }
     const urlVoucher = texto(r.urlVoucher, MAXIMO_URL);
     const voucher = urlVoucher && ehHttps(urlVoucher) ? urlVoucher : null;
-    const voucherAParte = voucher !== null && !anexos.some((a) => a.url === voucher);
-    const tetoDosAnexos = MAXIMO_ARQUIVOS - (voucherAParte ? 1 : 0);
-    const porUrl = new Map<string, TipoArquivoReserva>();
-    for (const a of anexos) {
-      const atual = porUrl.get(a.url);
-      if (atual === undefined && porUrl.size >= tetoDosAnexos) continue;
-      if (atual === undefined || atual === "voucher") porUrl.set(a.url, a.tipo);
+    // Teto de `MAXIMO_ARQUIVOS`: os anexos na ordem da resposta, com um lugar guardado para o voucher atual
+    // (`urlVoucher`), que entra com o tipo que a lista deu a ele (ou voucher, se não estiver nela).
+    const escolhidas: string[] = [];
+    for (const url of tipoPorUrl.keys()) {
+      const guardado = voucher !== null && !escolhidas.includes(voucher) && url !== voucher ? 1 : 0;
+      if (escolhidas.length < MAXIMO_ARQUIVOS - guardado) escolhidas.push(url);
     }
-    if (voucher !== null && !porUrl.has(voucher)) porUrl.set(voucher, "voucher");
-    const arquivos: ReservaNormalizada["arquivos"] = [...porUrl].map(([url, tipo]) => ({ tipo, url }));
+    if (voucher !== null && !escolhidas.includes(voucher)) escolhidas.push(voucher);
+    const arquivos: ReservaNormalizada["arquivos"] = escolhidas.map((url) => ({ tipo: tipoPorUrl.get(url) ?? "voucher", url }));
+    const dentro = new Set(escolhidas);
+    const restritasForaDoTeto: ReservaNormalizada["restritasForaDoTeto"] = [];
+    for (const [url, tipo] of tipoPorUrl) {
+      if (tipo !== "voucher" && !dentro.has(url)) restritasForaDoTeto.push({ tipo, url });
+    }
 
     const criada = texto(r.createdAt) ? new Date(r.createdAt as string) : null;
     return {
@@ -717,6 +745,7 @@ export function normalizarReserva(json: unknown): ReservaNormalizada | null {
       valorTotal: centavos(valorDe(r.bookingAmount)),
       servicos,
       arquivos,
+      restritasForaDoTeto,
     };
   } catch {
     return null;

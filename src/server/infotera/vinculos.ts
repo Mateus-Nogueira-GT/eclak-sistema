@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
-import { MAXIMO_ARQUIVOS, OPERADORAS_INFOTERA, descricaoTrocada, gemeosAmbiguos, reChavear, reChavearGemeos, type OperadoraInfotera, type ReservaNormalizada, type TipoArquivoReserva } from "@/domain/infotera";
+import { MAXIMO_ARQUIVOS, OPERADORAS_INFOTERA, descricaoTrocada, gemeosAmbiguos, normalizarNome, reChavear, reChavearGemeos, type OperadoraInfotera, type ReservaNormalizada, type TipoArquivoReserva } from "@/domain/infotera";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { registrarAuditoria } from "@/server/auditoria";
 import type { UsuarioAtual } from "@/server/auth";
@@ -94,15 +94,16 @@ const hashUrl = (url: string) => createHash("sha256").update(url).digest("hex");
  * desfaz é a de serviços gêmeos que deixaram de ser distinguíveis (`gemeosAmbiguos`): ficam "Sem item", com o aviso na
  * tela, em vez de arriscar o item no serviço errado. Zera `erro_consulta`. Sem auditoria (é a consulta).
  */
-export async function gravarReserva(tx: Transacao, vinculoId: string, r: ReservaNormalizada, agora: Date): Promise<void> {
+export async function gravarReserva(tx: Transacao, vinculoId: string, r: ReservaNormalizada, agora: Date): Promise<{ objetosSoltos: string[] }> {
   try {
-    await gravarReservaSemTratar(tx, vinculoId, r, agora);
+    return { objetosSoltos: await gravarReservaSemTratar(tx, vinculoId, r, agora) };
   } catch (e) {
     throw erroSemDados(e);
   }
 }
 
-async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: ReservaNormalizada, agora: Date): Promise<void> {
+/** Devolve os caminhos no Storage das cópias cujas linhas saíram (quem chama remove os objetos DEPOIS do commit). */
+async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: ReservaNormalizada, agora: Date): Promise<string[]> {
   await tx
     .update(reservasOperadora)
     .set({
@@ -136,7 +137,9 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
       itemId: reservasOperadoraServicos.itemId,
     })
     .from(reservasOperadoraServicos)
-    .where(eq(reservasOperadoraServicos.reservaOperadoraId, vinculoId));
+    .where(eq(reservasOperadoraServicos.reservaOperadoraId, vinculoId))
+    // Trava as linhas: uma associação feita pela tela (`associarNa`) entra antes ou depois desta gravação, nunca no meio.
+    .for("update");
   // Decidido sobre o que estava gravado, antes de qualquer mudança desta leitura.
   const semItem: string[] = gemeosAmbiguos(gravados, r.servicos, STATUS_REMOVIDO);
   // Entre gêmeos a chave segue o conteúdo: a linha acompanha o seu serviço. As chaves podem trocar entre linhas, então
@@ -225,7 +228,19 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
     const atual = porHash.get(hash);
     if (!atual || atual.tipo === "voucher") porHash.set(hash, a);
   }
-  if (porHash.size === 0) return;
+  // Restrita que não coube na leitura: só reclassifica a linha que já existir (nunca cria linha).
+  const tipos = ["confirmacao", "contrato", "recibo"] as const;
+  for (const tipo of tipos) {
+    const hashes = r.restritasForaDoTeto.filter((a) => a.tipo === tipo && a.url.startsWith("https://")).map((a) => hashUrl(a.url));
+    if (hashes.length === 0) continue;
+    await tx
+      .update(reservasOperadoraArquivos)
+      .set({ tipo })
+      .where(
+        and(eq(reservasOperadoraArquivos.reservaOperadoraId, vinculoId), eq(reservasOperadoraArquivos.tipo, "voucher"), inArray(reservasOperadoraArquivos.urlHash, hashes)),
+      );
+  }
+  if (porHash.size === 0) return [];
   const gravadosArq = await tx
     .select({
       id: reservasOperadoraArquivos.id,
@@ -240,20 +255,29 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
   // URLs novas desta leitura, o voucher primeiro (é o que todo perfil abre).
   const novas = [...porHash].filter(([hash]) => !conhecidos.has(hash)).sort((a, b) => Number(b[1].tipo === "voucher") - Number(a[1].tipo === "voucher"));
   // Teto de linhas por vínculo (a operadora pode mandar uma URL nova a cada leitura). Sem vaga, sai o VOUCHER que não
-  // está mais na reserva e nunca foi copiado, do mais antigo para o mais novo: o arquivo atual tem prioridade sobre um
-  // link que a operadora já não manda. Arquivo com cópia não é apagado aqui, e documento restrito (confirmação,
-  // contrato, recibo) nunca sai: a linha é a memória de que aquela URL é restrita (se saísse, a mesma URL poderia
-  // voltar depois como voucher, aberta a todos).
+  // está mais na reserva: primeiro os que nunca foram copiados, depois os copiados, do mais antigo para o mais novo. O
+  // arquivo atual tem prioridade sobre um link que a operadora já não manda (o objeto da cópia é removido depois do
+  // commit). Documento restrito (confirmação, contrato, recibo) nunca sai: a linha é a memória de que aquela URL é
+  // restrita (se saísse, a mesma URL poderia voltar depois como voucher, aberta a todos).
   const falta = gravadosArq.length + novas.length - MAXIMO_ARQUIVOS;
-  const saem = falta > 0 ? gravadosArq.filter((a) => a.tipo === "voucher" && a.caminho === null && !porHash.has(a.hash)).slice(0, falta) : [];
+  const antigos = gravadosArq.filter((a) => a.tipo === "voucher" && !porHash.has(a.hash));
+  const saem = falta > 0 ? [...antigos.filter((a) => a.caminho === null), ...antigos.filter((a) => a.caminho !== null)].slice(0, falta) : [];
+  let objetosSoltos: string[] = [];
+  let sairam = 0;
   if (saem.length > 0) {
-    await tx.delete(reservasOperadoraArquivos).where(inArray(reservasOperadoraArquivos.id, saem.map((a) => a.id)));
+    // O `returning` pega o caminho de uma cópia que tenha terminado entre a leitura acima e este delete.
+    const apagadas = await tx
+      .delete(reservasOperadoraArquivos)
+      .where(and(inArray(reservasOperadoraArquivos.id, saem.map((a) => a.id)), eq(reservasOperadoraArquivos.tipo, "voucher")))
+      .returning({ caminho: reservasOperadoraArquivos.caminho });
+    sairam = apagadas.length;
+    objetosSoltos = apagadas.map((a) => a.caminho).filter((c): c is string => c !== null);
   }
-  const vagas = MAXIMO_ARQUIVOS - (gravadosArq.length - saem.length);
+  const vagas = MAXIMO_ARQUIVOS - (gravadosArq.length - sairam);
   if (novas.length > vagas) console.warn("Arquivos da reserva além do teto do vínculo ficaram de fora", { quantos: novas.length - vagas });
   // As já conhecidas entram sempre (é aqui que o tipo é reclassificado); as novas, até onde há vaga.
   const linhas = [...[...porHash].filter(([hash]) => conhecidos.has(hash)), ...novas.slice(0, Math.max(0, vagas))];
-  if (linhas.length === 0) return;
+  if (linhas.length === 0) return objetosSoltos;
   await tx
     .insert(reservasOperadoraArquivos)
     .values(linhas.map(([hash, a]) => ({ reservaOperadoraId: vinculoId, tipo: a.tipo, urlHash: hash, urlOrigem: a.url })))
@@ -265,6 +289,7 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
         tipo: sql`case when ${reservasOperadoraArquivos.tipo} = 'voucher' then excluded.tipo else ${reservasOperadoraArquivos.tipo} end`,
       },
     });
+  return objetosSoltos;
 }
 
 /** Violação do índice único parcial da reserva ativa (no erro ou no `cause` que o Drizzle embrulha). */
@@ -393,18 +418,27 @@ export async function vincularNa(
   return { ok: true, vinculoId };
 }
 
-/** Troca o item de um serviço (ou "Sem item" com `null`), com auditoria. */
+/** A linha passou a mostrar outro serviço depois que a tela foi carregada. */
+export const SERVICO_MUDOU = "Este serviço mudou na operadora. Atualize a página e confira de novo.";
+
+/**
+ * Troca o item de um serviço (ou "Sem item" com `null`), com auditoria. `descricaoVista`: a descrição que a tela
+ * mostrava; se a linha já mostra outra (uma consulta trocou o serviço daquela linha), a associação é recusada em vez
+ * de ir para um serviço que a pessoa não viu.
+ */
 export async function associarNa(
   tx: Transacao,
   u: UsuarioAtual,
   servicoId: string,
   itemId: string | null,
+  descricaoVista?: string,
 ): Promise<{ ok: true } | FalhaVinculo> {
   if (!UUID.test(servicoId)) return SERVICO_NAO_ENCONTRADO;
   const [s] = await tx
     .select({
       id: reservasOperadoraServicos.id,
       itemId: reservasOperadoraServicos.itemId,
+      descricao: reservasOperadoraServicos.descricao,
       viagemId: reservasOperadora.viagemId,
       desvinculadaEm: reservasOperadora.desvinculadaEm,
     })
@@ -416,6 +450,7 @@ export async function associarNa(
   const permitida = await viagemPermitidaNa(tx, u, s.viagemId);
   if (!permitida.ok) return permitida;
   if (s.desvinculadaEm) return VINCULO_DESFEITO;
+  if (descricaoVista !== undefined && normalizarNome(descricaoVista) !== normalizarNome(s.descricao)) return { ok: false, erro: SERVICO_MUDOU };
   if (itemId !== null && !(await itensDaViagemNa(tx, s.viagemId, [itemId]))) return ITEM_NAO_ENCONTRADO;
   if (s.itemId === itemId) return { ok: true };
 

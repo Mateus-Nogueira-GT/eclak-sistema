@@ -278,6 +278,29 @@ describe("normalizarReserva", () => {
     expect(comVoucher).toHaveLength(40);
     expect(comVoucher).toContainEqual({ tipo: "voucher", url: "https://a.test/voucher-atual.pdf" });
   });
+  it("3ª passada: a classificação restrita vale para a lista inteira, mesmo além do teto e quando a URL também é o urlVoucher", () => {
+    const url = (i: number) => `https://a.test/${i}.pdf`;
+    const U = "https://a.test/doc.pdf";
+    const quarenta = Array.from({ length: 40 }, (_, i) => ({ type: i === 0 ? "CONTRACT" : "VOUCHER", url: url(i) }));
+    // U só aparece como confirmação depois do teto, e é também o urlVoucher: não pode sair como voucher.
+    const r = normalizarReserva({ id: 30, status: "CONFIRMED", urlVoucher: U, attachments: [...quarenta, { type: "CONFIRMATION", url: U }] })!;
+    expect(r.arquivos).toHaveLength(40);
+    expect(r.arquivos).toContainEqual({ tipo: "confirmacao", url: U });
+    expect(r.arquivos.some((a) => a.url === U && a.tipo === "voucher")).toBe(false);
+    // URL restrita que não coube na lista vai em `restritasForaDoTeto`, para reclassificar o que já estiver gravado.
+    const cheia = normalizarReserva({ id: 31, status: "CONFIRMED", attachments: [...quarenta, { type: "RECEIPT", url: U }] })!;
+    expect(cheia.arquivos).toHaveLength(40);
+    expect(cheia.restritasForaDoTeto).toEqual([{ tipo: "recibo", url: U }]);
+    expect(normalizarReserva(fixture)!.restritasForaDoTeto).toEqual([]);
+  });
+  it("3ª passada: venda presente mas ilegível em todas as tarifas não deixa o net passar por custo", () => {
+    const x = normalizarReserva({
+      id: 32,
+      status: "CONFIRMED",
+      bookingTours: [{ dateSelected: "2027-06-10", tour: { name: "P" }, fares: [{ priceSale: { currency: "EUR", amount: "cem" }, priceNet: { currency: "EUR", amount: 80 } }] }],
+    })!.servicos[0];
+    expect(x).toMatchObject({ valorVenda: null, valorNet: null, moeda: null });
+  });
   it("a chave tem tamanho máximo (o mesmo que a ação de vincular aceita), sem deixar de distinguir os serviços", () => {
     const loc = [{ code: "L".repeat(80), type: "SUPPLIER" }];
     const de = (nome: string) => ({ dateSelected: "2027-06-10", locators: loc, transfer: { name: nome } });
@@ -611,6 +634,16 @@ describe("reChavearGemeos: a linha acompanha o conteúdo do gêmeo, não a chave
 
   it("serviço sem gêmeo não é tocado", () => {
     expect(reChavearGemeos([g({ id: "a", chave: K })], [n(K, 9000n)])).toEqual([]);
+  });
+
+  it("3ª passada: a chave de destino ocupada por uma linha de OUTRA descrição é liberada antes (sem violar o índice único)", () => {
+    // A linha "y" ficou com a chave curta numa leitura anterior; o gêmeo de 200, removido, guarda a chave #2.
+    const y = g({ id: "y", chave: K, descricao: "Outro trem", valorVenda: 9000n });
+    const removido = g({ id: "b", chave: `${K}#2`, valorVenda: 20000n, status: "REMOVIDO" });
+    const depois = aplicar([y, removido], [n(K, 20000n), n(`${K}#2`, 30000n)]);
+    expect(depois.b).toBe(K);
+    expect(depois.y).not.toBe(K);
+    expect(new Set(Object.values(depois)).size).toBe(2);
   });
 });
 

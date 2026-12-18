@@ -742,9 +742,10 @@ describe("sincronizarReservas", () => {
       return new Promise<Response>((_, rejeitar) => init?.signal?.addEventListener("abort", () => rejeitar(init.signal!.reason)));
     }) as typeof fetch;
     const inicio = Date.now();
-    expect(await sincronizarReservas({ buscar: pendurada, esperaMs: 0, prazoMs: 400 })).toEqual({ consultadas: 1, falhas: 1, interrompida: "prazo" });
+    // O vínculo cortado pelo prazo não foi lido: não conta como falha nem muda (3ª passada).
+    expect(await sincronizarReservas({ buscar: pendurada, esperaMs: 0, prazoMs: 400 })).toEqual({ consultadas: 1, falhas: 0, interrompida: "prazo" });
     expect(Date.now() - inicio).toBeLessThan(3000);
-    expect((await t.estado()).slice(1)).toEqual(t.antes.slice(1));
+    expect(await t.estado()).toEqual(t.antes);
   });
 
   it("integração desligada: não consulta nada", async () => {
@@ -1258,15 +1259,20 @@ describe("revisão de 18/12/2026", () => {
   const servicosDe = (id: string) => db.select().from(reservasOperadoraServicos).where(eq(reservasOperadoraServicos.reservaOperadoraId, id));
   const arquivosDe = (id: string) => db.select().from(reservasOperadoraArquivos).where(eq(reservasOperadoraArquivos.reservaOperadoraId, id));
 
-  /** Servidor cujo detalhe fica preso na operadora até `soltar()`; só então responde `corpo` (ou o `status` de erro). */
-  function presa(corpo: unknown, status = 200) {
+  /**
+   * Servidor cujo detalhe fica preso na operadora até `soltar()`; só então responde `corpo` (ou o `status` de erro).
+   * As leituras seguintes (a releitura de uma consulta superada) recebem `depois`, o estado atual da reserva.
+   */
+  function presa(corpo: unknown, status = 200, depois: unknown = corpo) {
     let soltar!: () => void;
     const porta = new Promise<void>((r) => (soltar = r));
     let chegou!: () => void;
     const naOperadora = new Promise<void>((r) => (chegou = r));
     const s = servidorFalso();
+    let leituras = 0;
     const buscar = (async (entrada: string | URL | Request, init?: RequestInit) => {
       if (!/\/booking\/\d+$/.test(urlDe(entrada))) return s.buscar(entrada, init);
+      if (++leituras > 1) return Response.json(depois);
       chegou();
       await porta;
       return status === 200 ? Response.json(corpo) : new Response("", { status });
@@ -1277,16 +1283,17 @@ describe("revisão de 18/12/2026", () => {
 
   it("T1: a resposta de uma consulta antiga (cron) não desfaz o cancelamento gravado por uma mais nova (aviso)", async () => {
     const id = await vinculoOk();
-    const antiga = presa(fixture); // CONFIRMED: lida antes do cancelamento, chega depois
+    const antiga = presa(fixture, 200, cancelada); // CONFIRMED: lida antes do cancelamento, chega depois
     const pendente = consultarVinculo(id, antiga.buscar);
     await antiga.naOperadora;
     expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": cancelada } }).buscar)).toBe("ok");
     expect((await vinculoDe(id)).status).toBe("CANCELED");
     antiga.soltar();
-    // A consulta superada não grava nem copia arquivo.
-    expect(await pendente).toEqual({ consulta: "ok", copia: null });
+    // A leitura superada não grava. Como discorda do status gravado, a consulta relê a reserva (3ª passada), e a
+    // releitura, que é a tentativa mais nova, confirma o cancelamento.
+    expect((await pendente).consulta).toBe("ok");
     const v = await vinculoDe(id);
-    expect(v).toMatchObject({ status: "CANCELED", erroConsulta: null, consultaPedida: 2, consultaGravada: 2, consultaResultado: 2 });
+    expect(v).toMatchObject({ status: "CANCELED", erroConsulta: null, consultaPedida: 3, consultaGravada: 3, consultaResultado: 3 });
     // Na ordem natural (a antiga termina antes de a nova começar), vale a última.
     expect(await sincronizarVinculo(id, servidorFalso().buscar)).toBe("ok");
     expect((await vinculoDe(id)).status).toBe("CONFIRMED");
@@ -1746,6 +1753,96 @@ describe("segunda revisão de 18/12/2026", () => {
     // A mesma URL da confirmação volta classificada como voucher: continua restrita.
     expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": { ...fixture, attachments: [{ type: "VOUCHER", url: CONFIRMACAO }] } } }).buscar, semCopiar)).toBe("ok");
     expect((await arquivosDe(id)).find((a) => a.urlOrigem === CONFIRMACAO)).toMatchObject({ tipo: "confirmacao" });
+  });
+
+  it("3ª passada: URL gravada como voucher que volta como confirmação DEPOIS do teto da leitura fica restrita", async () => {
+    const id = await vinculoOk();
+    const outros = Array.from({ length: 40 }, (_, i) => ({ type: "CONTRACT", url: `https://voucher.exemplo.test/c/${i}.pdf` }));
+    const leitura = { ...fixture, urlVoucher: undefined, attachments: [...outros, { type: "CONFIRMATION", url: VOUCHER }] };
+    expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": leitura } }).buscar, semCopiar)).toBe("ok");
+    const linha = (await arquivosDe(id)).find((a) => a.urlOrigem === VOUCHER)!;
+    expect(linha.tipo).toBe("confirmacao");
+    expect(await como(c.consultor, () => linkDoArquivoDaReserva(linha.id))).toEqual({ ok: false, erro: "Arquivo não encontrado" });
+  });
+
+  it("3ª passada: com 40 vouchers já copiados, o voucher atual ainda entra (sai o copiado mais antigo que não está mais na reserva)", async () => {
+    const id = await vinculoOk();
+    const url = (i: number) => `https://voucher.exemplo.test/rodizio/${i}.pdf`;
+    const antigos = Array.from({ length: 39 }, (_, i) => ({ type: "VOUCHER", url: url(i) }));
+    expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": { ...fixture, attachments: [{ type: "VOUCHER", url: VOUCHER }, ...antigos] } } }).buscar, semCopiar)).toBe("ok");
+    // Todos "copiados" (o caminho gravado; o objeto não precisa existir para este teste).
+    const linhas = await arquivosDe(id);
+    for (const [i, a] of linhas.entries()) {
+      if (a.tipo === "voucher") await db.update(reservasOperadoraArquivos).set({ caminho: `reserva_operadora/${id}/falso-${i}`, baixadoEm: new Date() }).where(eq(reservasOperadoraArquivos.id, a.id));
+    }
+    const NOVO = "https://voucher.exemplo.test/rodizio/novo.pdf";
+    expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": { ...fixture, urlVoucher: NOVO, attachments: [] } } }).buscar, semCopiar)).toBe("ok");
+    const depois = await arquivosDe(id);
+    expect(depois.length).toBeLessThanOrEqual(40);
+    expect(depois.some((a) => a.urlOrigem === NOVO)).toBe(true);
+  });
+
+  it("3ª passada: sem tempo para a próxima chamada, o vínculo não é marcado como falha de rede nem vai para o fim da fila", async () => {
+    const primeiro = await vinculoOk();
+    const segundo = await vinculoOk(c.consultor, normalizarReserva(comId(778380))!);
+    const antes = [await vinculoDe(primeiro), await vinculoDe(segundo)];
+    const s = servidorFalso({ reservas: { "778213": fixture, "778380": comId(778380) } });
+    // Intervalo de 300 ms na fila e 200 ms de prazo: o login sai, o detalhe do primeiro não cabe no prazo.
+    const r = await sincronizarReservas({ buscar: s.buscar, esperaMs: 300, prazoMs: 200 });
+    expect(r.interrompida).toBe("prazo");
+    expect(r.falhas).toBe(0);
+    expect(s.consultadas).toHaveLength(0);
+    for (const [i, id] of [primeiro, segundo].entries()) {
+      const v = await vinculoDe(id);
+      expect(v.erroConsulta).toBeNull();
+      expect(v.consultadaEm).toEqual(antes[i].consultadaEm);
+    }
+  });
+
+  it("3ª passada: leitura superada que discorda do status gravado (cancelada × confirmada) dispara uma releitura em vez de sumir", async () => {
+    const id = await vinculoOk();
+    let soltar!: () => void;
+    const porta = new Promise<void>((r) => (soltar = r));
+    let chegou!: () => void;
+    const naOperadora = new Promise<void>((r) => (chegou = r));
+    // Depois que a porta abre, a operadora responde CANCELED para todo mundo (o cancelamento é o estado real).
+    let cancelada = false;
+    const s = servidorFalso();
+    let leituras = 0;
+    const buscar = (async (entrada: string | URL | Request, init?: RequestInit) => {
+      if (!/\/booking\/\d+$/.test(urlDe(entrada))) return s.buscar(entrada, init);
+      leituras++;
+      if (leituras === 1) {
+        chegou();
+        await porta;
+      }
+      return Response.json({ ...fixture, status: cancelada || leituras === 1 ? "CANCELED" : "CONFIRMED" });
+    }) as typeof fetch;
+    const lenta = sincronizarVinculo(id, buscar, semCopiar); // começou antes, responde depois, com CANCELED
+    await naOperadora;
+    expect(await sincronizarVinculo(id, buscar, semCopiar)).toBe("ok"); // começou depois, respondeu antes: CONFIRMED
+    expect((await vinculoDe(id)).status).toBe("CONFIRMED");
+    cancelada = true;
+    soltar();
+    expect(await lenta).toBe("ok");
+    expect(leituras).toBe(3); // a superada não some: relê
+    expect(await vinculoDe(id)).toMatchObject({ status: "CANCELED", erroConsulta: null });
+  });
+
+  it("3ª passada: associar pela tela desatualizada, depois que a linha passou a mostrar outro serviço, é recusado", async () => {
+    const id = await vinculoOk();
+    const [itemTransfer] = await db.insert(itensViagem).values({ viagemId: c.viagem.id, ordem: 3, tipo: "Transfer", servico: "Transfer" }).returning();
+    const transfer = (await servicosDe(id)).find((x) => x.categoria === "transfer")!;
+    const [base] = fixture.bookingTransfers;
+    const trocado = { ...fixture, bookingTransfers: [{ ...base, transfer: { name: "Hotel para aeroporto" } }] };
+    expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": trocado } }).buscar, semCopiar)).toBe("ok");
+    // A tela ainda mostra a descrição antiga da linha.
+    expect(await como(c.consultor, () => associarServico(transfer.id, itemTransfer.id, transfer.descricao))).toEqual({
+      ok: false,
+      erro: "Este serviço mudou na operadora. Atualize a página e confira de novo.",
+    });
+    expect((await servicosDe(id)).find((x) => x.id === transfer.id)!.itemId).toBeNull();
+    expect(await como(c.consultor, () => associarServico(transfer.id, itemTransfer.id, "Hotel para aeroporto"))).toEqual({ ok: true });
   });
 
   it("P2: o envio ao Storage que estoura o prazo no último arquivo aparece como parada por prazo", async () => {

@@ -9,6 +9,7 @@ import { reservasOperadora, reservasOperadoraServicos, viagens } from "@/server/
 import { configInfotera } from "@/server/integracoes/config";
 import type { Buscar } from "@/server/integracoes/http";
 import { clienteInfotera } from "@/server/integracoes/infotera";
+import { removerObjeto } from "@/server/storage";
 import { copiarArquivosPendentes, type ParadaDaCopia } from "./arquivos";
 import { STATUS_REMOVIDO, gravarReserva } from "./vinculos";
 
@@ -40,8 +41,11 @@ export const REDE_SEGUIDAS_PARA_PARAR = 2;
 /** Por que o lote parou antes do fim: credencial recusada, limite de uso, rede caída ou o prazo acabou. */
 export type ParadaDoLote = ClasseErro | "prazo";
 
-/** Resultado de uma consulta: a leitura da reserva e, quando houve, por que a cópia dos arquivos parou. */
-export type ResultadoDaConsulta = { consulta: "ok" | ClasseErro | "desligada"; copia: ParadaDaCopia };
+/**
+ * Resultado de uma consulta: a leitura da reserva e, quando houve, por que a cópia dos arquivos parou. `prazo`: a
+ * consulta não coube no tempo de quem pediu (a chamada nem saiu, ou foi cortada); nada é gravado no vínculo.
+ */
+export type ResultadoDaConsulta = { consulta: "ok" | ClasseErro | "desligada" | "prazo"; copia: ParadaDaCopia };
 
 const operadorasLigadas = (): OperadoraInfotera[] => OPERADORAS_INFOTERA.filter((op) => configInfotera(op) !== null);
 
@@ -79,7 +83,7 @@ async function gravarSoOStatus(vinculoId: string, status: string, vez: number): 
   }
 }
 
-type OpcoesDaConsulta = { prazoAte?: number; intervaloMs?: number; semCopia?: boolean };
+type OpcoesDaConsulta = { prazoAte?: number; intervaloMs?: number; semCopia?: boolean; semReleitura?: boolean };
 
 /**
  * Relê a reserva de um vínculo ativo e atualiza status, nomes, valores, serviços e arquivos. Integração desligada →
@@ -111,12 +115,18 @@ export async function consultarVinculo(vinculoId: string, buscar: Buscar = fetch
   const resultado = d.ok && d.reserva.reservaId !== v.reservaId ? ({ ok: false, classe: "servidor" } as const) : d;
   const agora = new Date();
   if (!resultado.ok) {
+    // Faltou tempo (a vez na fila não cabia no prazo, ou a chamada foi cortada por ele): o vínculo não foi lido. Não
+    // é falha de rede: fica como estava e vai primeiro no próximo lote.
+    const semTempo = ("semTempo" in resultado && resultado.semTempo === true) || (resultado.classe === "rede" && opcoes.prazoAte !== undefined && Date.now() >= opcoes.prazoAte);
+    if (semTempo) return fim("prazo");
     await marcarErro(vinculoId, resultado.classe, agora, v.vez);
     return fim(resultado.classe);
   }
   const r = resultado.reserva;
 
   let gravado: "gravado" | "desvinculado" | "superada" | "vazia";
+  let statusGravado: string | null = null;
+  let objetosSoltos: string[] = [];
   try {
     gravado = await db.transaction(async (tx) => {
       // Pode ter sido desvinculado, ou outra consulta mais nova pode ter gravado, durante a chamada externa.
@@ -126,11 +136,13 @@ export async function consultarVinculo(vinculoId: string, buscar: Buscar = fetch
           resultado: reservasOperadora.consultaResultado,
           erro: reservasOperadora.erroConsulta,
           consultadaEm: reservasOperadora.consultadaEm,
+          status: reservasOperadora.status,
         })
         .from(reservasOperadora)
         .where(ativo)
         .for("update");
       if (!linha) return "desvinculado";
+      statusGravado = linha.status;
       if (linha.gravada >= v.vez) return "superada";
       // Leitura sem nenhum serviço de uma reserva viva que tinha serviços: resposta incompleta da operadora, não
       // "todos os serviços sumiram". Não apaga nomes, valores nem serviços.
@@ -147,7 +159,7 @@ export async function consultarVinculo(vinculoId: string, buscar: Buscar = fetch
           .limit(1);
         if (vivo) return "vazia";
       }
-      await gravarReserva(tx, vinculoId, r, agora);
+      ({ objetosSoltos } = await gravarReserva(tx, vinculoId, r, agora));
       // Esta é a tentativa mais nova a mostrar resultado? Então "deu certo" (o `gravarReserva` já zerou o erro). Se uma
       // tentativa mais nova já mostrou uma falha, o erro e a hora dela continuam.
       const maisNova = v.vez > linha.resultado;
@@ -171,6 +183,14 @@ export async function consultarVinculo(vinculoId: string, buscar: Buscar = fetch
   if (gravado === "vazia") {
     await marcarErro(vinculoId, "servidor", agora, v.vez);
     return fim("servidor");
+  }
+  // Cópias cujas linhas saíram pelo teto de arquivos: o objeto sai do Storage depois do commit, sem segurar o lote.
+  for (const caminho of objetosSoltos) void removerObjeto(caminho);
+  // "Vale a leitura que começou por último" supõe que a operadora atendeu na ordem em que foi chamada. Quando a
+  // leitura superada DISCORDA do status gravado (ela diz cancelada e a mais nova gravou confirmada, ou o contrário),
+  // não dá para saber qual é a atual: em vez de descartar, relê uma vez (a releitura é a tentativa mais nova de todas).
+  if (gravado === "superada" && statusGravado !== r.status && !opcoes.semReleitura) {
+    return consultarVinculo(vinculoId, buscar, { ...opcoes, semReleitura: true });
   }
   if (gravado !== "gravado" || opcoes.semCopia) return fim("ok");
   const { parada } = await copiarArquivosPendentes(vinculoId, cliente, { prazoAte: opcoes.prazoAte });
@@ -242,6 +262,8 @@ export async function sincronizarReservas(
       r = { consulta: "erro", copia: null };
       console.error("Falha na consulta periódica da reserva vinculada", { code: codigoDe(e) });
     }
+    // Não coube no prazo: não é falha do vínculo (ele nem foi lido, e continua como estava).
+    if (r.consulta === "prazo") return saida("prazo");
     if (r.consulta !== "ok") falhas++;
     for (const motivo of [r.consulta, r.copia]) if (motivo === "autenticacao" || motivo === "limite") return saida(motivo);
     if (r.copia === "prazo") return saida("prazo");

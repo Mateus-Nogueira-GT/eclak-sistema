@@ -71,6 +71,8 @@ async function copiarUm(
   }
   const r = await cliente.baixarArquivo(a.urlOrigem);
   if (!r.ok) {
+    // A vez na fila não cabia no prazo: a chamada nem saiu. É falta de tempo, não falha de rede.
+    if ("semTempo" in r && r.semTempo) return "prazo";
     console.error("Arquivo da reserva não baixado", { classe: r.classe, status: r.status });
     if (r.classe === "limite" || r.classe === "rede") return r.classe;
     if (r.classe === "autenticacao") {

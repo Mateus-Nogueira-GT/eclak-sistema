@@ -328,9 +328,37 @@ describe("fila da credencial (S2)", () => {
     const inicio = performance.now();
     const r = await clienteInfotera(cfg, lento, { prazoAte: Date.now() + 30 }).detalhe("778213");
     expect(performance.now() - inicio).toBeLessThan(90);
-    expect(r).toEqual({ ok: false, classe: "rede" });
+    expect(r).toEqual({ ok: false, classe: "rede", semTempo: true });
     soltar();
     expect((await semPrazo).ok).toBe(true);
+  });
+
+  it("3ª passada: o login compartilhado não herda o prazo de quem o começou", async () => {
+    let soltar!: () => void;
+    const porta = new Promise<void>((r) => (soltar = r));
+    const lento = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).endsWith("/authenticate")) {
+        // Obedece ao sinal: se o login fosse feito com o prazo do primeiro, seria cortado aqui.
+        await Promise.race([porta, new Promise((_, rej) => init?.signal?.addEventListener("abort", () => rej(new Error("abortado"))))]);
+        return new Response(JSON.stringify({ accessToken: "t", expire_seconds: 86400 }), { status: 200 });
+      }
+      return new Response(reserva, { status: 200 });
+    }) as typeof fetch;
+    const comPrazoCurto = clienteInfotera(cfg, lento, { prazoAte: Date.now() + 30 }).detalhe("778213");
+    await new Promise((r) => setTimeout(r, 5));
+    const semPrazo = clienteInfotera(cfg, lento).detalhe("778213"); // o aviso da operadora, sem prazo
+    expect(await comPrazoCurto).toMatchObject({ ok: false, classe: "rede" });
+    await new Promise((r) => setTimeout(r, 40));
+    soltar();
+    expect((await semPrazo).ok).toBe(true);
+  });
+
+  it("3ª passada: desistir da vez por falta de tempo vem marcado (não é falha de rede)", async () => {
+    const { buscar } = cronometrado();
+    const cliente = clienteInfotera({ ...cfg, intervaloMs: 200 }, buscar, { prazoAte: Date.now() + 150 });
+    await cliente.testar();
+    expect(await cliente.detalhe("778213")).toEqual({ ok: false, classe: "rede", semTempo: true });
+    expect(await cliente.baixarArquivo("https://arquivos.exemplo.net/v.pdf")).toEqual({ ok: false, classe: "rede", status: null, semTempo: true });
   });
 
   it("a vez que só chegaria depois do prazo não é esperada: a chamada nem começa", async () => {
@@ -383,7 +411,9 @@ describe("configInfotera", () => {
   it("hosts de arquivos: lista por vírgula ou espaço, em minúsculas, só nomes de host; intervalo de 0 a 5000 ms", () => {
     const c = configInfotera("newage", { ...env, INFOTERA_NEWAGE_HOSTS_ARQUIVOS: " Arquivos.Exemplo.net, .cdn.exemplo.org  https://x.test/a 10.0.0.1/8 localhost", INFOTERA_INTERVALO_MS: "0" });
     expect(c?.hostsArquivos).toEqual(["arquivos.exemplo.net", ".cdn.exemplo.org"]);
-    expect(c?.intervaloMs).toBe(0);
+    // Fora do servidor falso local, a fila não pode ser desligada: o mínimo é 50 ms.
+    expect(c?.intervaloMs).toBe(50);
+    expect(configInfotera("newage", { ...env, INFOTERA_NEWAGE_URL: "http://127.0.0.1:4010", INFOTERA_INTERVALO_MS: "0" })?.intervaloMs).toBe(0);
     expect(configInfotera("newage", { ...env, INFOTERA_INTERVALO_MS: "9999" })?.intervaloMs).toBe(5000);
     expect(configInfotera("newage", { ...env, INFOTERA_INTERVALO_MS: "rápido" })?.intervaloMs).toBe(150);
   });
