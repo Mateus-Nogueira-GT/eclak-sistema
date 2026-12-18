@@ -147,7 +147,10 @@ export type PrecoWeb = z.infer<typeof precoWebSchema>;
 export type Ficha = z.infer<typeof fichaSchema>;
 export type PesquisaHoteis = z.infer<typeof pesquisaSchema>;
 
-/** Criança = menos de 18 anos na data de início da viagem. */
+/**
+ * Criança = menos de 18 anos na data de início da viagem. Nascimento ausente, ilegível ou depois do início conta em
+ * `semNascimento` (nunca como adulto nem com idade negativa).
+ */
 export function passageirosParaPesquisa(
   nascimentos: (string | null)[],
   inicio: string,
@@ -156,7 +159,7 @@ export function passageirosParaPesquisa(
   let semNascimento = 0;
   const idadesCriancas: number[] = [];
   for (const n of nascimentos) {
-    if (!n) {
+    if (!n || !dataReal(n) || n > inicio) {
       semNascimento += 1;
       continue;
     }
@@ -171,4 +174,21 @@ export function textoPrecoWeb(p: PrecoWeb | null): string {
   if (!p) return "não encontrado";
   const [a, m, d] = p.consultado_em.split("-");
   return `encontrado em ${p.site} em ${d}/${m}/${a}, para ${p.datas}`;
+}
+
+/** Código de viagem no formato da busca do sistema: `ECL-0147-01`, `ECL-0147`, `ecl 147-1`. */
+const CODIGO_VIAGEM = /^\s*ECL-?\s*(\d{1,6})(?:\s*-\s*(\d{1,4}))?\s*$/i;
+
+/** Número do cliente e sequência da viagem (`null` quando o código vem sem ela); `null` em outro formato. */
+export function lerCodigoViagem(texto: string): { cliente: number; seq: number | null } | null {
+  const m = CODIGO_VIAGEM.exec(texto);
+  if (!m) return null;
+  return { cliente: Number(m[1]), seq: m[2] === undefined ? null : Number(m[2]) };
+}
+
+/** Centavos em texto decimal com ponto e duas casas (123450n → "1234.50"), sem passar por `number`. */
+export function decimalDeCentavos(centavos: bigint): string {
+  const sinal = centavos < 0n ? "-" : "";
+  const abs = centavos < 0n ? -centavos : centavos;
+  return `${sinal}${abs / 100n}.${String(abs % 100n).padStart(2, "0")}`;
 }

@@ -20,6 +20,7 @@
     "seed:local": "tsx --conditions=react-server scripts/seed-local.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.119.0",
     "drizzle-orm": "^0.45.4",

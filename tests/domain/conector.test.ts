@@ -3,6 +3,8 @@ import {
   ESCOPO_CONECTOR,
   LIMITES_PESQUISA,
   RETORNOS_CLAUDE,
+  decimalDeCentavos,
+  lerCodigoViagem,
   passageirosParaPesquisa,
   pesquisaSchema,
   retornoPermitido,
@@ -186,6 +188,35 @@ describe("passageirosParaPesquisa", () => {
       idadesCriancas: [17],
       semNascimento: 0,
     });
+  });
+  it("nascimento ilegível ou depois do início conta como sem nascimento", () => {
+    expect(
+      passageirosParaPesquisa(["1990-02-30", "abc", "2027-06-11", "2030-01-01", "2027-06-10"], "2027-06-10"),
+    ).toEqual({ adultos: 0, idadesCriancas: [0], semNascimento: 4 });
+  });
+});
+
+describe("lerCodigoViagem", () => {
+  it("aceita os formatos da busca do sistema", () => {
+    expect(lerCodigoViagem("ECL-0147-01")).toEqual({ cliente: 147, seq: 1 });
+    expect(lerCodigoViagem(" ecl 1-1 ")).toEqual({ cliente: 1, seq: 1 });
+    expect(lerCodigoViagem("ECL0147 - 2")).toEqual({ cliente: 147, seq: 2 });
+    expect(lerCodigoViagem("ECL-0147")).toEqual({ cliente: 147, seq: null });
+  });
+  it("recusa outro formato", () => {
+    for (const c of ["xyz", "", "0147-01", "ECL-", "ECL-1234567-01", "ECL-1-12345", "ECL-1-1 x"]) {
+      expect(lerCodigoViagem(c)).toBeNull();
+    }
+  });
+});
+
+describe("decimalDeCentavos", () => {
+  it("texto decimal com ponto e dois dígitos", () => {
+    expect(decimalDeCentavos(123450n)).toBe("1234.50");
+    expect(decimalDeCentavos(5n)).toBe("0.05");
+    expect(decimalDeCentavos(0n)).toBe("0.00");
+    expect(decimalDeCentavos(-1999n)).toBe("-19.99");
+    expect(decimalDeCentavos(900719925474099312n)).toBe("9007199254740993.12");
   });
 });
 
