@@ -482,6 +482,40 @@ Branch `claude/integracao-infotera`. Spec `docs/superpowers/specs/2026-12-17-int
 
 **Verificação no navegador (18/12/2026, servidor falso local, localhost:3100, 1440 e 390 px):** Diretor vinculou pela lista na viagem em edição, associou e viu "Reservado", "Cotado" e "Diferença"; consultor dono vinculou na vendida sem ver valores; outro consultor viu a seção sem botão nem seletor; Operacional viu a seção na vendida operacional; com a integração desligada a seção fica só leitura e some sem vínculo. O servidor falso só recebeu `POST /authenticate`, `GET /backoffice/booking/search` e `GET /booking/{id}`. A seção e a janela cabem em 390 px. A página do editor (viagem em edição) tem rolagem horizontal a 390 px (`scrollWidth` 719) com ou sem a seção, inclusive com a integração desligada e a seção nem renderizada; a origem não foi identificada e está fora da seção (nas viagens vendidas a página não rola).
 
+## Conector do Claude: pesquisa de hotéis (18/12/2026)
+
+Branch `claude/conector-claude`. Spec `docs/superpowers/specs/2026-12-18-conector-claude-pesquisa-hoteis-design.md`, plano `docs/superpowers/plans/2026-12-18-conector-claude-pesquisa-hoteis.md`. Migração nova com as tabelas `conector_clientes`, `conector_codigos`, `conector_concessoes`, `conector_tokens` e `pesquisas_hoteis` (RLS ligado, sem políticas; acesso só pelo servidor). **Pronto, testado só contra serviços falsos e desligado até a homologação.** Nada foi enviado ao remoto, publicado ou testado no claude.ai.
+
+**O que entrega:** o sistema como servidor MCP (`/api/mcp`) com OAuth próprio (`/.well-known/*`, `/api/oauth/registrar`, `/api/oauth/token`, consentimento em `/conector/autorizar`). Três ferramentas: `buscar_viagens`, `ler_viagem`, `salvar_pesquisa_hoteis`. A seção "Pesquisas de hotéis" (`id="pesquisas-hoteis"`) nas três telas da viagem, com "Apagar". O cartão "Conector do Claude" em Admin › Integrações, com o endereço e as conexões ativas com "Revogar". O login aceita `?volta=` (só caminho interno). A limpeza de clientes sem concessão (24 h) roda no cron `integracoes`. Como ligar e usar: README, seção "Conector do Claude (pesquisa de hotéis)".
+
+**Rulings do desenho (spec §5, R-C1 a R-C12; para o Mateus conferir):** OAuth próprio em vez do do Supabase (R-C1); registro só por DCR e só para os retornos `https://claude.ai/api/mcp/auth_callback` e `https://claude.com/api/mcp/auth_callback`, sem Claude Code (R-C2); SDK `@modelcontextprotocol/server` v2, sem estado (R-C3); acesso de 1 hora, renovação que troca o token a cada uso, concessão de 30 dias sem prorrogação, reuso de renovação revoga tudo (R-C4); usuário ativo e perfil conferidos a cada chamada (R-C5); consultor só nas próprias viagens, perfis financeiros e de roteiros não conectam (R-C6); criança é menos de 18 anos na data de início (R-C7); só `pref_quarto` e `pref_alimentacao` (R-C8); fichas em JSON validado, dinheiro em texto decimal com moeda ISO (R-C9); limites de gravação (R-C10); consentimento no próprio sistema (R-C11); conexões listadas e revogáveis (R-C12).
+
+**Rulings da execução (mudam o comportamento):**
+- `VARIAVEIS.conector_claude` guarda só `CONECTOR_CLAUDE_LIGADO`. O `https` do `NEXT_PUBLIC_SITE_URL` é regra extra no cartão (como na Infotera), para os testes de convite continuarem a ler essa variável.
+- `resource` é obrigatório no consentimento e no token (o MCP manda). **Conferir na homologação**: se o claude.ai não mandar, torná-lo opcional.
+- Reusar um código de autorização não revoga a concessão que ele criou (o PKCE obrigatório torna o código roubado inútil).
+- O Claude nunca recebe nome nem e-mail do cliente: no conector, nomes do cliente e dos passageiros viram `[NOME]` e e-mails viram `[EMAIL]`, além do `protegerTexto` (só no conector, não no chat). Pode mascarar uma palavra a mais numa descrição.
+- O limite diário de 30 pesquisas por viagem conta também as apagadas.
+- `ler_viagem` lista as 20 pesquisas mais novas; a taxa automática não aparece nos itens; `buscar_viagens` ignora `situacao` quando vem um código; um código curto (ECL-0147) lista as viagens do cliente no alcance da pessoa.
+- Conexões e "Revogar" aparecem no cartão mesmo com o conector desligado (os tokens voltam a valer se religar).
+- Pesquisa gravada com ficha inválida (depois de uma mudança de regra) fica fora da tela, em vez de quebrá-la.
+
+**O que NÃO está feito**
+- **Deploy não feito.** Exige o "sim" do Mateus. O conector sobe desligado.
+- **Portão de homologação (spec §8), com o Mateus, depois do deploy:**
+  - [ ] Publicar com `CONECTOR_CLAUDE_LIGADO=1`.
+  - [ ] O dono da conta adiciona o conector no Claude (plano Team) com `<site>/api/mcp`; anotar o caminho do menu e corrigir o README ("conferir na homologação").
+  - [ ] Entrar com o login do sistema e passar pela tela `/conector/autorizar`.
+  - [ ] No claude.ai: o Claude acha e lê uma viagem de teste.
+  - [ ] No claude.ai: com uma cotação anexada, pesquisa os hotéis e salva.
+  - [ ] A pesquisa aparece na viagem.
+  - [ ] Repetir no painel do Claude in Chrome. Se ele não juntar imagem, navegação e conector numa conversa, o fluxo fica no claude.ai com a busca na web do próprio Claude, e isso vem para cá.
+  - [ ] Conferir que o claude.ai manda `resource` e que o registro aceita os retornos acima.
+  - [ ] Testar "Revogar" no cartão e a renovação depois de 1 hora.
+- Os itens menores adiados nas revisões das tarefas serão triados na revisão final.
+
+**Como voltar atrás:** tire `CONECTOR_CLAUDE_LIGADO` do Railway e faça novo deploy. As rotas respondem 404, as pesquisas salvas continuam na viagem e nada mais muda. Para cortar tokens antes de religar, revogue as conexões no cartão.
+
 ## Revisão ponta a ponta (11 e 12/12/2026)
 
 Branch `claude/revisao-ponta-a-ponta`. Três viagens percorridas pela tela (cliente novo, cliente que volta, passeio comprado depois da venda), grilling com o Mateus e as correções. Relatório e decisões em `docs/revisao-ponta-a-ponta-2026-12-11.md`. Em resumo: a fatura não exige mais CPF do titular nem passaporte (viram aviso de embarque); negociação que só inclui itens cobra a diferença à parte (parcela nova, `parcelas_receber.a_parte`, `versoes_precificacao.cobranca_a_parte`, migração 0073), também em venda de cartão direto; baixa com recebimento parcial; aceite em cartão direto sem reaprovação quando a proposta foi aprovada em Pix. `scripts/viagens-teste.mjs` cria as viagens de teste pela tela (local ou produção, com "sim"). Push, deploy e o script em produção só com o "sim" do Mateus. Deploy feito em 12/12/2026 (migrações 0073 e 0074 aplicadas): o serviço `eclak-sistema` do Railway **não** faz deploy automático pelo GitHub; o deploy é `railway up --service eclak-sistema` a partir da `main` limpa. Produção: https://eclak-sistema-production.up.railway.app (o serviço `victorious-vibrancy`, com falha desde 04/12, não serve o site).
