@@ -9,7 +9,7 @@ const campo = inputCls + " !py-3 !text-[15px]";
 const inicial: EstadoLogin = { erro: null };
 const linkCls = "cursor-pointer font-semibold text-verde underline decoration-verde/30 underline-offset-[3px] hover:decoration-verde";
 
-export function FormularioLogin({ aviso }: { aviso: string | null }) {
+export function FormularioLogin({ aviso, volta }: { aviso: string | null; volta: string | null }) {
   const [verSenha, setVerSenha] = useState(false);
   const [esqueci, setEsqueci] = useState(false);
   const [estado, acao, enviando] = useActionState(entrar, inicial);
@@ -46,6 +46,7 @@ export function FormularioLogin({ aviso }: { aviso: string | null }) {
             </div>
           ) : (
             <form action={acao}>
+              {volta && <input type="hidden" name="volta" value={volta} />}
               <h2 className="text-[20px] font-bold text-texto">Entrar</h2>
               <p className="mt-1 text-[14.5px] text-cinza">Use o e-mail e a senha cadastrados pela gestão.</p>
               <div className="mt-6 space-y-4">

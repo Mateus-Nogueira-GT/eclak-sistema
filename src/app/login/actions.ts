@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { voltaSegura } from "@/domain/conector";
 import { usuarioAtivoPorId } from "@/server/auth";
 import { supabaseServidor } from "@/server/supabase";
 
@@ -22,5 +23,5 @@ export async function entrar(_: EstadoLogin, form: FormData): Promise<EstadoLogi
     await supabase.auth.signOut();
     return { erro: ERRO };
   }
-  redirect("/");
+  redirect(voltaSegura(form.get("volta")) ?? "/");
 }

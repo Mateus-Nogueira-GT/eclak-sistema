@@ -7,9 +7,9 @@ const ERROS: Record<string, string> = {
 export default async function Login({
   searchParams,
 }: {
-  searchParams: Promise<{ erro?: string | string[] }>;
+  searchParams: Promise<{ erro?: string | string[]; volta?: string | string[] }>;
 }) {
-  const { erro } = await searchParams;
+  const { erro, volta } = await searchParams;
   const aviso = typeof erro === "string" ? (ERROS[erro] ?? null) : null;
-  return <FormularioLogin aviso={aviso} />;
+  return <FormularioLogin aviso={aviso} volta={typeof volta === "string" ? volta : null} />;
 }
