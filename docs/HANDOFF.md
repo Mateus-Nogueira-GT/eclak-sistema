@@ -486,15 +486,17 @@ Branch `claude/integracao-infotera`. Spec `docs/superpowers/specs/2026-12-17-int
 
 Branch `claude/conector-claude`. Spec `docs/superpowers/specs/2026-12-18-conector-claude-pesquisa-hoteis-design.md`, plano `docs/superpowers/plans/2026-12-18-conector-claude-pesquisa-hoteis.md`. Migração nova com as tabelas `conector_clientes`, `conector_codigos`, `conector_concessoes`, `conector_tokens` e `pesquisas_hoteis` (RLS ligado, sem políticas; acesso só pelo servidor). **Pronto, testado só contra serviços falsos e desligado até a homologação.** Nada foi enviado ao remoto, publicado ou testado no claude.ai.
 
-**O que entrega:** o sistema como servidor MCP (`/api/mcp`) com OAuth próprio (`/.well-known/*`, `/api/oauth/registrar`, `/api/oauth/token`, consentimento em `/conector/autorizar`). Três ferramentas: `buscar_viagens`, `ler_viagem`, `salvar_pesquisa_hoteis`. A seção "Pesquisas de hotéis" (`id="pesquisas-hoteis"`) nas três telas da viagem, com "Apagar". O cartão "Conector do Claude" em Admin › Integrações, com o endereço e as conexões ativas com "Revogar". O login aceita `?volta=` (só caminho interno). A limpeza de clientes sem concessão (24 h) roda no cron `integracoes`. Como ligar e usar: README, seção "Conector do Claude (pesquisa de hotéis)".
+**O que entrega:** o sistema como servidor MCP (`/api/mcp`) com OAuth próprio (`/.well-known/*`, `/api/oauth/registrar`, `/api/oauth/token`, consentimento em `/conector/autorizar`). Três ferramentas: `buscar_viagens`, `ler_viagem`, `salvar_pesquisa_hoteis`. A seção "Pesquisas de hotéis" (`id="pesquisas-hoteis"`) nas três telas da viagem, com "Apagar". O cartão "Conector do Claude" em Admin › Integrações, com o endereço e as conexões ativas com "Revogar". O login aceita `?volta=` (só caminho interno). A limpeza roda no cron `integracoes`: clientes registrados há mais de 30 dias sem nenhuma concessão nem código dos últimos 30 dias, e códigos e tokens vencidos há mais de 1 dia (as concessões ficam, como histórico). Como ligar e usar: README, seção "Conector do Claude (pesquisa de hotéis)".
 
 **Rulings do desenho (spec §5, R-C1 a R-C12; para o Mateus conferir):** OAuth próprio em vez do do Supabase (R-C1); registro só por DCR e só para os retornos `https://claude.ai/api/mcp/auth_callback` e `https://claude.com/api/mcp/auth_callback`, sem Claude Code (R-C2); SDK `@modelcontextprotocol/server` v2, sem estado (R-C3); acesso de 1 hora, renovação que troca o token a cada uso, concessão de 30 dias sem prorrogação, reuso de renovação revoga tudo (R-C4); usuário ativo e perfil conferidos a cada chamada (R-C5); consultor só nas próprias viagens, perfis financeiros e de roteiros não conectam (R-C6); criança é menos de 18 anos na data de início (R-C7); só `pref_quarto` e `pref_alimentacao` (R-C8); fichas em JSON validado, dinheiro em texto decimal com moeda ISO (R-C9); limites de gravação (R-C10); consentimento no próprio sistema (R-C11); conexões listadas e revogáveis (R-C12).
 
 **Rulings da execução (mudam o comportamento):**
 - `VARIAVEIS.conector_claude` guarda só `CONECTOR_CLAUDE_LIGADO`. O `https` do `NEXT_PUBLIC_SITE_URL` é regra extra no cartão (como na Infotera), para os testes de convite continuarem a ler essa variável.
-- `resource` é obrigatório no consentimento e no token (o MCP manda). **Conferir na homologação**: se o claude.ai não mandar, torná-lo opcional.
+- `resource` é opcional no consentimento e no token: ausente, vale o recurso do servidor (no token, o gravado no código); informado, tem de ser exatamente `<site>/api/mcp`.
+- O registro aceita qualquer `token_endpoint_auth_method` e registra (e devolve) `none`. Registro e token aceitam corpo de até 16 KB (413 acima) e o registro, no máximo 60 clientes por hora no total (429 acima).
+- Desligado, todas as rotas do conector respondem 404 em qualquer método; ligado, os métodos não atendidos respondem 405 com `Allow` (OPTIONS inclusive).
 - Reusar um código de autorização não revoga a concessão que ele criou (o PKCE obrigatório torna o código roubado inútil).
-- O Claude nunca recebe nome nem e-mail do cliente: no conector, nomes do cliente e dos passageiros viram `[NOME]` e e-mails viram `[EMAIL]`, além do `protegerTexto` (só no conector, não no chat). Pode mascarar uma palavra a mais numa descrição.
+- O Claude não recebe nome nem e-mail do cliente como campo. No texto livre, o conector troca o grupo do cliente, o nome completo e a forma primeiro mais último nome de cada pessoa do cadastro por `[NOME]` e os e-mails por `[EMAIL]`, além do `protegerTexto` (só no conector, não no chat). Um primeiro nome sozinho escrito no texto livre pode passar; e pode mascarar uma palavra a mais numa descrição.
 - O limite diário de 30 pesquisas por viagem conta também as apagadas.
 - `ler_viagem` lista as 20 pesquisas mais novas; a taxa automática não aparece nos itens; `buscar_viagens` ignora `situacao` quando vem um código; um código curto (ECL-0147) lista as viagens do cliente no alcance da pessoa.
 - Conexões e "Revogar" aparecem no cartão mesmo com o conector desligado (os tokens voltam a valer se religar).
@@ -511,6 +513,11 @@ Branch `claude/conector-claude`. Spec `docs/superpowers/specs/2026-12-18-conecto
   - [ ] A pesquisa aparece na viagem.
   - [ ] Repetir no painel do Claude in Chrome. Se ele não juntar imagem, navegação e conector numa conversa, o fluxo fica no claude.ai com a busca na web do próprio Claude, e isso vem para cá.
   - [ ] Conferir que o claude.ai manda `resource` e que o registro aceita os retornos acima.
+  - [ ] Anotar o `scope` que o claude.ai manda no pedido de autorização (aceitos: `pesquisa-hoteis` e `offline_access`; outro valor recusa com `invalid_scope`).
+  - [ ] Anotar o `token_endpoint_auth_method` que o claude.ai manda no registro (o sistema registra sempre `none`).
+  - [ ] Conferir se a URL de autorização chega com os parâmetros codificados (`%3A%2F%2F`) ou crus, e que o login com `?volta=` devolve à tela de consentimento nos dois casos.
+  - [ ] Conectar de novo mais de 24 h depois de uma primeira tentativa abandonada (o client_id guardado pelo claude.ai continua valendo).
+  - [ ] Conferir se chamadas de ferramenta em paralelo fazem o claude.ai renovar duas vezes com o mesmo refresh (o reuso revoga a conexão); se acontecer, vem para cá.
   - [ ] Testar "Revogar" no cartão e a renovação depois de 1 hora.
 - Os itens menores adiados nas revisões das tarefas serão triados na revisão final.
 
