@@ -238,6 +238,23 @@ describe("conexões do conector", () => {
   });
 });
 
+describe("conector desligado", () => {
+  it("o Diretor ainda lista e revoga as conexões vivas", async () => {
+    const e = await cenario();
+    const token = await emitirToken(e.consultor.id);
+    vi.stubEnv("CONECTOR_CLAUDE_LIGADO", "");
+    expect(configConector()).toBeNull();
+    const lista = await comSessao(e.diretor.id, () => conexoesDoConector());
+    expect(lista).toHaveLength(1);
+    expect(lista[0].pessoa).toBe("Teste consultor");
+    expect(await comSessao(e.diretor.id, () => revogarConexaoConector(lista[0].id))).toEqual({ ok: true });
+    expect(await comSessao(e.diretor.id, () => conexoesDoConector())).toEqual([]);
+    // Religado, o token revogado continua sem valer.
+    vi.stubEnv("CONECTOR_CLAUDE_LIGADO", "1");
+    expect(await statusMcp(token)).toBe(401);
+  });
+});
+
 describe("cron e cartões", () => {
   const cron = () => {
     vi.stubEnv("CRON_SECRET", "segredo");

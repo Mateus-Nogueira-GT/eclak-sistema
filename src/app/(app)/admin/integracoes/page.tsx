@@ -107,7 +107,15 @@ function Conexoes({ conexoes }: { conexoes: ConexaoConector[] }) {
 }
 
 function CorpoDoConector({ c, recurso, conexoes }: { c: CartaoIntegracao; recurso: string | null; conexoes: ConexaoConector[] }) {
-  if (!c.estado.configurada || !recurso) return <Desligada faltam={c.estado.faltam} />;
+  // Desligado, as conexões vivas continuam listadas e revogáveis: os tokens voltam a valer se o conector for religado.
+  if (!c.estado.configurada || !recurso) {
+    return (
+      <div className="space-y-4">
+        <Desligada faltam={c.estado.faltam} />
+        <Conexoes conexoes={conexoes} />
+      </div>
+    );
+  }
   return (
     <div className="space-y-4">
       <p className="text-[14px] leading-relaxed text-texto">Ligado. Cada pessoa entra com o próprio usuário do sistema e só vê o que o perfil dela permite.</p>
@@ -248,7 +256,7 @@ function Secao({ titulo, vazio, children, vazia }: { titulo: string; vazio: stri
 export default async function Pagina() {
   const { cartoes, fila } = await obterIntegracoes();
   const recurso = configConector()?.recurso ?? null;
-  const conexoes = recurso ? await conexoesDoConector() : [];
+  const conexoes = await conexoesDoConector();
   const semAgendador = cartoes.some((c) => c.integracao === "agendador" && !c.estado.configurada);
   const site = (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/+$/, "");
 
