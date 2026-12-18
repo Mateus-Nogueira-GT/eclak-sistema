@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, isNull, lt, notExists, or, sql } from "drizzle-orm";
+import { and, count, eq, gt, gte, isNull, lt, notExists, or, sql } from "drizzle-orm";
 import {
   DURACAO_ACESSO_S,
   DURACAO_CODIGO_S,
@@ -20,7 +20,7 @@ import { configConector, type ConfigConector } from "@/server/integracoes/config
 // §6.3). Códigos e tokens são opacos (32 bytes aleatórios em base64url) e só o SHA-256 em hex vai para o banco. Nenhuma
 // função lança por erro de entrada: devolvem o erro no formato do RFC 6749, com descrição em português e sem segredo.
 
-export type ErroOAuth = { status: 400 | 401; corpo: { error: string; error_description?: string } };
+export type ErroOAuth = { status: 400 | 401 | 429; corpo: { error: string; error_description?: string } };
 
 export type PedidoAutorizacao = {
   /** id interno (uuid) de `conector_clientes`. */
@@ -39,6 +39,10 @@ const SEGREDO = /^[A-Za-z0-9_-]{43}$/;
 const VERIFIER = /^[A-Za-z0-9\-._~]{43,128}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MINUTO_MS = 60_000;
+const HORA_MS = 3_600_000;
+const DIA_MS = 86_400_000;
+/** Registros aceitos por hora, somando todos os clientes (o registro é público). */
+const REGISTROS_POR_HORA = 60;
 
 function segredo(): string {
   return randomBytes(32).toString("base64url");
@@ -49,7 +53,8 @@ function hash(s: string): string {
 }
 
 function erro(error: string, descricao: string): ErroOAuth {
-  return { status: error === "invalid_client" ? 401 : 400, corpo: { error, error_description: descricao } };
+  const status = error === "invalid_client" ? 401 : error === "temporarily_unavailable" ? 429 : 400;
+  return { status, corpo: { error, error_description: descricao } };
 }
 
 function perfilPermitido(perfil: Perfil): boolean {
@@ -121,10 +126,16 @@ export async function registrarCliente(corpo: unknown): Promise<
       erro: erro("invalid_redirect_uri", "Só são aceitos os endereços de retorno do Claude (claude.ai e claude.com)."),
     };
   }
-  if (c.token_endpoint_auth_method !== undefined && c.token_endpoint_auth_method !== "none") {
+  // Qualquer token_endpoint_auth_method pedido vira none (cliente público): o RFC 7591 §3.2.1 deixa o servidor trocar
+  // o valor, e a resposta diz o que valeu.
+  const [{ recentes }] = await db
+    .select({ recentes: count() })
+    .from(conectorClientes)
+    .where(gt(conectorClientes.criadoEm, new Date(Date.now() - HORA_MS)));
+  if (recentes >= REGISTROS_POR_HORA) {
     return {
       ok: false,
-      erro: erro("invalid_client_metadata", "O único método de autenticação do cliente aceito é none (cliente público)."),
+      erro: erro("temporarily_unavailable", "Muitos registros de cliente na última hora. Tente de novo mais tarde."),
     };
   }
   const nomeInformado =
@@ -192,7 +203,9 @@ export async function validarPedido(
   if (unico(params, "code_challenge_method") !== "S256" || !codeChallenge || !SEGREDO.test(codeChallenge)) {
     return voltar("invalid_request", "PKCE obrigatório, com code_challenge_method S256.");
   }
-  const resource = unico(params, "resource");
+  // Sem resource, vale o deste servidor; informado, tem de ser ele (repetido é recusado).
+  const resourcePedido = unico(params, "resource");
+  const resource = resourcePedido === undefined ? cfg.recurso : resourcePedido;
   if (resource !== cfg.recurso) return voltar("invalid_target", "Recurso inválido para este servidor.");
   const scopePedido = unico(params, "scope");
   const scope = scopePedido === null ? null : escopoConcedido(scopePedido);
@@ -326,11 +339,13 @@ async function trocarCodigo(form: URLSearchParams, cfg: ConfigConector): Promise
       return falha("invalid_grant", "Código inválido, vencido ou já usado.");
     }
     await tx.update(conectorCodigos).set({ usadoEm: agora }).where(eq(conectorCodigos.codigoHash, codigoHash));
+    // Sem resource na troca, vale o gravado no código; informado, tem de ser igual a ele.
+    const resource = unico(form, "resource");
     if (
       codigo.clienteId !== cliente.id ||
       codigo.redirectUri !== redirectUri ||
       codigo.resource !== cfg.recurso ||
-      unico(form, "resource") !== codigo.resource
+      (resource !== undefined && resource !== codigo.resource)
     ) {
       return falha("invalid_grant", "O código não corresponde a este cliente, retorno ou recurso.");
     }
@@ -513,18 +528,29 @@ export async function revogarConcessaoNa(tx: Transacao, concessaoId: string, por
   return true;
 }
 
-/** Apaga os clientes registrados há mais de 24 h que nunca ganharam concessão (os códigos vão junto, em cascata). */
+/**
+ * Apaga os clientes registrados há mais de 30 dias que nunca ganharam concessão (viva, vencida ou revogada) e não têm
+ * código criado nos últimos 30 dias. Assim um registro em uso (código a caminho da troca) ou guardado pelo Claude para
+ * uma nova tentativa não some no meio; os códigos velhos vão junto, em cascata.
+ */
 export async function limparClientesSemConcessao(agora: Date = new Date()): Promise<number> {
+  const limite = new Date(agora.getTime() - 30 * DIA_MS);
   const apagados = await db
     .delete(conectorClientes)
     .where(
       and(
-        lt(conectorClientes.criadoEm, new Date(agora.getTime() - 24 * 3_600_000)),
+        lt(conectorClientes.criadoEm, limite),
         notExists(
           db
             .select({ um: sql`1` })
             .from(conectorConcessoes)
             .where(eq(conectorConcessoes.clienteId, conectorClientes.id)),
+        ),
+        notExists(
+          db
+            .select({ um: sql`1` })
+            .from(conectorCodigos)
+            .where(and(eq(conectorCodigos.clienteId, conectorClientes.id), gte(conectorCodigos.criadoEm, limite))),
         ),
       ),
     )

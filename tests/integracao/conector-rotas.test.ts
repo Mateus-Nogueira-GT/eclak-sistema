@@ -19,12 +19,12 @@ vi.mock("@/server/supabase", async () => {
 import { createHash, randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/server/db/client";
-import { auditoria } from "@/server/db/schema";
-import { GET as GETRecurso } from "@/app/.well-known/oauth-protected-resource/route";
-import { GET as GETRecursoMcp } from "@/app/.well-known/oauth-protected-resource/api/mcp/route";
-import { GET as GETServidor } from "@/app/.well-known/oauth-authorization-server/route";
-import { GET as GETRegistrar, POST as POSTRegistrar } from "@/app/api/oauth/registrar/route";
-import { GET as GETToken, POST as POSTToken } from "@/app/api/oauth/token/route";
+import { auditoria, conectorClientes } from "@/server/db/schema";
+import * as rotaRecurso from "@/app/.well-known/oauth-protected-resource/route";
+import * as rotaRecursoMcp from "@/app/.well-known/oauth-protected-resource/api/mcp/route";
+import * as rotaServidor from "@/app/.well-known/oauth-authorization-server/route";
+import * as rotaRegistrar from "@/app/api/oauth/registrar/route";
+import * as rotaToken from "@/app/api/oauth/token/route";
 import { autorizarConector, recusarConector } from "@/app/conector/autorizar/actions";
 import { entrar } from "@/app/login/actions";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
@@ -40,6 +40,29 @@ function desligar() {
   vi.stubEnv("CONECTOR_CLAUDE_LIGADO", "");
 }
 const req = (url: string, init?: RequestInit) => new Request(`${SITE}${url}`, init);
+const { GET: GETRecurso } = rotaRecurso;
+const { GET: GETRecursoMcp } = rotaRecursoMcp;
+const { GET: GETServidor } = rotaServidor;
+const { POST: POSTRegistrar } = rotaRegistrar;
+const { POST: POSTToken } = rotaToken;
+
+// Os métodos que o Next responderia sozinho (405 sem corpo, OPTIONS 204) se a rota não os exportasse: cada rota exporta
+// todos, por `comConector`, para o desligado ser 404 em qualquer método (spec §6.2). Ligado, 405 com Allow (OPTIONS
+// também, como no /api/mcp). HEAD o Next implementa com o GET.
+const METODOS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] as const;
+type Handler = (r: Request) => Response | Promise<Response>;
+const ROTAS: [string, Record<string, unknown>, string][] = [
+  ["/.well-known/oauth-protected-resource", rotaRecurso, "GET"],
+  ["/.well-known/oauth-protected-resource/api/mcp", rotaRecursoMcp, "GET"],
+  ["/.well-known/oauth-authorization-server", rotaServidor, "GET"],
+  ["/api/oauth/registrar", rotaRegistrar, "POST"],
+  ["/api/oauth/token", rotaToken, "POST"],
+];
+function handler(mod: Record<string, unknown>, metodo: string): Handler {
+  const h = (metodo === "HEAD" && !mod.HEAD ? mod.GET : mod[metodo]) as Handler | undefined;
+  if (!h) throw new Error(`método ${metodo} não exportado: o Next responderia sozinho, ignorando o conector`);
+  return h;
+}
 
 beforeEach(async () => {
   await limparBanco();
@@ -90,6 +113,74 @@ describe("metadados", () => {
     ];
     expect(respostas.map((r) => r.status)).toEqual([404, 404, 404, 404, 404]);
   });
+
+  it.each(ROTAS)("conector desligado: %s responde 404 em todos os métodos", async (url, mod) => {
+    desligar();
+    for (const metodo of METODOS) {
+      const r = await handler(mod, metodo)(req(url, { method: metodo }));
+      expect([metodo, r.status]).toEqual([metodo, 404]);
+    }
+  });
+
+  it.each(ROTAS)("conector ligado: %s responde 405 com Allow nos outros métodos (OPTIONS inclusive)", async (url, mod, permitido) => {
+    for (const metodo of METODOS.filter((m) => m !== permitido && !(permitido === "GET" && m === "HEAD"))) {
+      const r = await handler(mod, metodo)(req(url, { method: metodo }));
+      expect([metodo, r.status, r.headers.get("allow")]).toEqual([metodo, 405, permitido]);
+    }
+  });
+});
+
+describe("tamanho do corpo", () => {
+  const grande = "x".repeat(16_385);
+  const POSTS: [string, Handler, string][] = [
+    ["/api/oauth/registrar", POSTRegistrar, "application/json"],
+    ["/api/oauth/token", POSTToken, "application/x-www-form-urlencoded"],
+  ];
+
+  it.each(POSTS)("%s: Content-Length acima de 16 KB → 413 sem ler o corpo", async (url, POST, tipo) => {
+    const r = await POST(req(url, { method: "POST", headers: { "content-type": tipo, "content-length": "16385" }, body: grande }));
+    expect(r.status).toBe(413);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    const corpo = await r.json();
+    expect(corpo.error).toBe("invalid_request");
+    expect(corpo.error_description).toMatch(/16 KB/);
+  });
+
+  it.each(POSTS)("%s: corpo em partes (sem Content-Length) acima de 16 KB → 413", async (url, POST, tipo) => {
+    let enviados = 0;
+    const partes = new ReadableStream<Uint8Array>({
+      pull(c) {
+        // Um corpo sem fim: o leitor tem de parar no limite.
+        enviados += 4096;
+        c.enqueue(new TextEncoder().encode("a".repeat(4096)));
+        if (enviados > 1_000_000) c.close();
+      },
+    });
+    const pedido = req(url, { method: "POST", headers: { "content-type": tipo }, body: partes, duplex: "half" } as RequestInit);
+    expect(pedido.headers.get("content-length")).toBeNull();
+    const r = await POST(pedido);
+    expect(r.status).toBe(413);
+    expect((await r.json()).error).toBe("invalid_request");
+    expect(enviados).toBeLessThan(100_000);
+  });
+
+  it("registro com até 16 KB continua valendo", async () => {
+    const corpo = JSON.stringify({ client_name: "Claude", redirect_uris: [RETORNO], extra: "y".repeat(15_000) });
+    const r = await POSTRegistrar(req("/api/oauth/registrar", { method: "POST", headers: { "content-type": "application/json" }, body: corpo }));
+    expect(r.status).toBe(201);
+  });
+
+  it("registro acima do limite por hora → 429 temporarily_unavailable", async () => {
+    await db.insert(conectorClientes).values(
+      Array.from({ length: 60 }, (_, i) => ({ clientId: `c-${i}`, nome: "Claude", redirectUris: [RETORNO] })),
+    );
+    const r = await POSTRegistrar(
+      req("/api/oauth/registrar", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ redirect_uris: [RETORNO] }) }),
+    );
+    expect(r.status).toBe(429);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect((await r.json()).error).toBe("temporarily_unavailable");
+  });
 });
 
 describe("POST /api/oauth/registrar", () => {
@@ -114,9 +205,6 @@ describe("POST /api/oauth/registrar", () => {
     expect(r.status).toBe(400);
   });
 
-  it("GET: 405", async () => {
-    expect((await GETRegistrar()).status).toBe(405);
-  });
 });
 
 describe("POST /api/oauth/token", () => {
@@ -136,8 +224,11 @@ describe("POST /api/oauth/token", () => {
     expect((await r.json()).error).toBe("unsupported_grant_type");
   });
 
-  it("GET: 405", async () => {
-    expect((await GETToken()).status).toBe(405);
+  it("client_id desconhecido: 401 invalid_client, sem desafio Basic", async () => {
+    const r = await POSTToken(form("grant_type=refresh_token&refresh_token=x&client_id=desconhecido"));
+    expect(r.status).toBe(401);
+    expect((await r.json()).error).toBe("invalid_client");
+    expect(r.headers.get("www-authenticate")).toBeNull();
   });
 });
 

@@ -71,15 +71,19 @@ describe("voltaSegura", () => {
       expect(voltaSegura(v)).toBeNull();
     },
   );
-  it("recusa `://` no meio e acima de 2.000 caracteres", () => {
-    expect(voltaSegura("/a?u=https://evil.test")).toBeNull();
+  it("aceita `://` na consulta (o redirect_uri do pedido de autorização vem cru)", () => {
+    const v = "/conector/autorizar?redirect_uri=https://claude.ai/api/mcp/auth_callback&x=1";
+    expect(voltaSegura(v)).toBe(v);
+    expect(voltaSegura("/a?u=https://evil.test")).toBe("/a?u=https://evil.test");
+  });
+  it("recusa acima de 2.000 caracteres", () => {
     expect(voltaSegura("/" + "a".repeat(2000))).toBeNull();
     expect(voltaSegura("/" + "a".repeat(1999))).not.toBeNull();
   });
 });
 
 describe("voltaSegura: controle e codificação", () => {
-  it.each(["/\t/evil.test", "/\n/evil.test", "/\r/evil.test", "/a\u0000b", "/a\u007fb"])("recusa %j", (v) => {
+  it.each(["/\t/evil.test", "/\n/evil.test", "\t//evil.test", "/\n\\evil.test", "/\r/evil.test", "/a\u0000b", "/a\u007fb"])("recusa %j", (v) => {
     expect(voltaSegura(v)).toBeNull();
   });
   it("mantém %2F%2F como caminho interno (o navegador não decodifica o caminho)", () => {

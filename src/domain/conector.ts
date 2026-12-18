@@ -35,7 +35,7 @@ export function voltaSegura(v: unknown): string | null {
   if (typeof v !== "string" || v.length > 2000) return null;
   if (!v.startsWith("/")) return null;
   if (/[\u0000-\u001f\u007f]/.test(v)) return null;
-  if (v.startsWith("//") || v.includes("\\") || v.includes("://")) return null;
+  if (v.startsWith("//") || v.includes("\\")) return null;
   return v;
 }
 

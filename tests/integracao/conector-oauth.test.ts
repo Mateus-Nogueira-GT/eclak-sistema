@@ -182,7 +182,7 @@ describe("registrarCliente", () => {
     expect(await db.select().from(conectorClientes)).toHaveLength(0);
   });
 
-  it("recusa corpo malformado e método de autenticação diferente de none", async () => {
+  it("recusa corpo malformado", async () => {
     const casos: [unknown, string][] = [
       [null, "invalid_client_metadata"],
       ["texto", "invalid_client_metadata"],
@@ -191,13 +191,35 @@ describe("registrarCliente", () => {
       [{ redirect_uris: RETORNO }, "invalid_redirect_uri"],
       [{ redirect_uris: [] }, "invalid_redirect_uri"],
       [{ redirect_uris: [42] }, "invalid_redirect_uri"],
-      [{ redirect_uris: [RETORNO], token_endpoint_auth_method: "client_secret_basic" }, "invalid_client_metadata"],
     ];
     for (const [corpo, erro] of casos) {
       const r = await registrarCliente(corpo);
       expect(r.ok).toBe(false);
       if (!r.ok) expect(r.erro).toMatchObject({ status: 400, corpo: { error: erro } });
     }
+  });
+
+  it("qualquer token_endpoint_auth_method é aceito e registrado como none (RFC 7591 §3.2.1)", async () => {
+    for (const metodo of ["client_secret_basic", "client_secret_post", 42]) {
+      const r = await registrarCliente({ redirect_uris: [RETORNO], token_endpoint_auth_method: metodo });
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.corpo.token_endpoint_auth_method).toBe("none");
+    }
+    expect(await db.select().from(conectorClientes)).toHaveLength(3);
+  });
+
+  it("no máximo 60 clientes por hora: o 61º recebe 429 temporarily_unavailable; os mais velhos não contam", async () => {
+    const velho = new Date(Date.now() - 61 * 60_000);
+    await db.insert(conectorClientes).values(
+      Array.from({ length: 10 }, (_, i) => ({ clientId: `velho-${i}`, nome: "Claude", redirectUris: [RETORNO], criadoEm: velho })),
+    );
+    await db.insert(conectorClientes).values(
+      Array.from({ length: 59 }, (_, i) => ({ clientId: `recente-${i}`, nome: "Claude", redirectUris: [RETORNO] })),
+    );
+    expect((await registrarCliente({ redirect_uris: [RETORNO] })).ok).toBe(true);
+    const r = await registrarCliente({ redirect_uris: [RETORNO] });
+    expect(r).toMatchObject({ ok: false, erro: { status: 429, corpo: { error: "temporarily_unavailable" } } });
+    expect(await db.select().from(conectorClientes)).toHaveLength(70);
   });
 });
 
@@ -218,6 +240,17 @@ describe("validarPedido", () => {
       resource: RECURSO,
       state: "estado-123",
     });
+  });
+
+  it("sem resource vale o recurso deste servidor; resource repetido é recusado", async () => {
+    const clientId = await registrar();
+    const p = await pedido(clientId, pkce().challenge, { resource: null });
+    expect(p.resource).toBe(RECURSO);
+    const repetido = paramsPedido(clientId, pkce().challenge);
+    repetido.append("resource", RECURSO);
+    const r = await validarPedido(repetido, cfg());
+    expect(r).toMatchObject({ ok: false, redirecionavel: true });
+    if (!r.ok && r.redirecionavel) expect(new URL(r.url).searchParams.get("error")).toBe("invalid_target");
   });
 
   it("sem scope concede pesquisa-hoteis; sem state segue sem state", async () => {
@@ -256,7 +289,6 @@ describe("validarPedido", () => {
       [{ code_challenge: null }, "invalid_request"],
       [{ code_challenge: "curto" }, "invalid_request"],
       [{ resource: `${SITE}/api/outro` }, "invalid_target"],
-      [{ resource: null }, "invalid_target"],
       [{ scope: "admin" }, "invalid_scope"],
       [{ scope: "pesquisa-hoteis admin" }, "invalid_scope"],
       [{ response_type: "token" }, "unsupported_response_type"],
@@ -431,7 +463,6 @@ describe("trocarToken com código", () => {
       { redirect_uri: "https://claude.com/api/mcp/auth_callback" },
       { client_id: outroCliente },
       { resource: `${SITE}/api/outro` },
-      { resource: null },
       { code_verifier: pkce().verifier },
       { code_verifier: "curto" },
     ];
@@ -441,6 +472,19 @@ describe("trocarToken com código", () => {
     }
     expect(await db.select().from(conectorConcessoes)).toHaveLength(0);
     expect(await db.select().from(conectorTokens)).toHaveLength(0);
+  });
+
+  it("sem resource na troca vale o recurso gravado no código", async () => {
+    const u = await usuario();
+    const a = await autorizar(u);
+    const r = await trocarToken(formCodigo(a, { resource: null }), cfg());
+    expect(r.ok).toBe(true);
+    if (r.ok) expect((await validarAcesso(`Bearer ${r.corpo.access_token}`, cfg())).ok).toBe(true);
+    // Pedido e troca sem resource também fecham o fluxo.
+    const { verifier, challenge } = pkce();
+    const p = await pedido(a.clientId, challenge, { resource: null });
+    const code = new URL(await emitirCodigo(u, p)).searchParams.get("code")!;
+    expect((await trocarToken(formCodigo({ code, clientId: a.clientId, verifier }, { resource: null }), cfg())).ok).toBe(true);
   });
 
   it("código desconhecido → invalid_grant; client_id desconhecido → invalid_client (401)", async () => {
@@ -701,24 +745,55 @@ describe("revogarConcessaoNa", () => {
 });
 
 describe("limparClientesSemConcessao", () => {
-  it("apaga o cliente de 25 h sem concessão; mantém o com concessão e o de 1 h", async () => {
-    const u = await usuario();
-    const velho = await registrar();
-    const comConcessao = await conectar(u);
-    const novo = await registrar();
-    const agora = new Date();
-    const horas = (h: number) => new Date(agora.getTime() - h * 3_600_000);
-    await db.update(conectorClientes).set({ criadoEm: horas(25) }).where(eq(conectorClientes.clientId, velho));
-    await db
-      .update(conectorClientes)
-      .set({ criadoEm: horas(25) })
-      .where(eq(conectorClientes.clientId, comConcessao.clientId));
-    await db.update(conectorClientes).set({ criadoEm: horas(1) }).where(eq(conectorClientes.clientId, novo));
+  const dias = (d: number, agora: Date) => new Date(agora.getTime() - d * 86_400_000);
+  const idade = (clientId: string, criadoEm: Date) =>
+    db.update(conectorClientes).set({ criadoEm }).where(eq(conectorClientes.clientId, clientId));
 
+  it("apaga o cliente de 31 dias sem concessão e sem código recente; mantém o de 29 dias", async () => {
+    const agora = new Date();
+    const velho = await registrar();
+    const novo = await registrar();
+    await idade(velho, dias(31, agora));
+    await idade(novo, dias(29, agora));
     expect(await limparClientesSemConcessao(agora)).toBe(1);
-    const restantes = (await db.select().from(conectorClientes)).map((c) => c.clientId).sort();
-    expect(restantes).toEqual([comConcessao.clientId, novo].sort());
-    expect((await validarAcesso(`Bearer ${comConcessao.tokens.access_token}`, cfg())).ok).toBe(true);
+    expect((await db.select().from(conectorClientes)).map((c) => c.clientId)).toEqual([novo]);
+  });
+
+  it("cliente de 31 dias com código criado há 1 h sobrevive (e a troca do código continua valendo)", async () => {
+    const agora = new Date();
+    const u = await usuario();
+    const a = await autorizar(u);
+    await idade(a.clientId, dias(31, agora));
+    await db.update(conectorCodigos).set({ criadoEm: new Date(agora.getTime() - 3_600_000) });
+    expect(await limparClientesSemConcessao(agora)).toBe(0);
+    expect((await trocarToken(formCodigo(a), cfg())).ok).toBe(true);
+  });
+
+  it("cliente de 31 dias com código de 31 dias e sem concessão é apagado", async () => {
+    const agora = new Date();
+    const u = await usuario();
+    const a = await autorizar(u);
+    await idade(a.clientId, dias(31, agora));
+    await db.update(conectorCodigos).set({ criadoEm: dias(31, agora) });
+    expect(await limparClientesSemConcessao(agora)).toBe(1);
+    expect(await db.select().from(conectorCodigos)).toHaveLength(0);
+  });
+
+  it("cliente de 31 dias com concessão revogada ou vencida sobrevive", async () => {
+    const agora = new Date();
+    const u = await usuario();
+    const revogada = await conectar(u);
+    const vencida = await conectar(u);
+    const idRevogada = await concessaoDe(revogada.tokens.access_token);
+    expect(await db.transaction((tx) => revogarConcessaoNa(tx, idRevogada, u))).toBe(true);
+    await db
+      .update(conectorConcessoes)
+      .set({ expiraEm: dias(1, agora) })
+      .where(eq(conectorConcessoes.id, await concessaoDe(vencida.tokens.access_token)));
+    await db.update(conectorClientes).set({ criadoEm: dias(31, agora) });
+    await db.update(conectorCodigos).set({ criadoEm: dias(31, agora) });
+    expect(await limparClientesSemConcessao(agora)).toBe(0);
+    expect(await db.select().from(conectorClientes)).toHaveLength(2);
   });
 });
 
