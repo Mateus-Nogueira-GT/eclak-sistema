@@ -120,6 +120,20 @@ describe("pesquisaSchema", () => {
   });
 });
 
+describe("datas reais", () => {
+  const comData = (data_cotacao: string) => ({ ...pesquisa(), data_cotacao });
+  it.each(["2027-02-30", "2027-13-01", "2027-02-29", "1899-12-31", "3000-01-01"])("recusa data_cotacao %s", (d) => {
+    expect(mensagens(comData(d))).toContain("data_cotacao");
+  });
+  it("aceita 2028-02-29", () => {
+    expect(pesquisaSchema.safeParse(comData("2028-02-29")).success).toBe(true);
+  });
+  it("recusa consultado_em impossível com o caminho", () => {
+    const preco_web = { moeda: "EUR", valor: "1.00", base: "total", site: "x.com", consultado_em: "2027-02-30", datas: "d" };
+    expect(mensagens(pesquisa([ficha({ preco_web })]))).toContain("fichas[0].preco_web.consultado_em");
+  });
+});
+
 describe("passageirosParaPesquisa", () => {
   it("separa adultos, crianças e sem nascimento", () => {
     expect(passageirosParaPesquisa(["1990-01-01", "2015-06-10", "2015-06-11", null], "2027-06-10")).toEqual({

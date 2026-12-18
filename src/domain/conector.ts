@@ -38,6 +38,18 @@ export function voltaSegura(v: unknown): string | null {
   return v;
 }
 
+function dataReal(s: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return false;
+  const [a, mes, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (a < 1900 || a > 2999 || mes < 1 || mes > 12 || d < 1) return false;
+  return d <= new Date(Date.UTC(a, mes, 0)).getUTCDate();
+}
+
+const dataSchema = z
+  .string({ error: msg("use a data como AAAA-MM-DD") })
+  .refine(dataReal, { error: msg("use uma data real como AAAA-MM-DD") });
+
 function caminho(path: readonly PropertyKey[]): string {
   let s = "";
   for (const p of path) {
@@ -75,9 +87,7 @@ export const precoSchema = z.object({
 
 export const precoWebSchema = precoSchema.extend({
   site: texto(100),
-  consultado_em: z
-    .string({ error: msg("use a data como AAAA-MM-DD") })
-    .regex(/^\d{4}-\d{2}-\d{2}$/, { error: msg("use a data como AAAA-MM-DD") }),
+  consultado_em: dataSchema,
   datas: texto(100),
 });
 
@@ -97,10 +107,7 @@ export const fichaSchema = z.object({
 
 export const pesquisaSchema = z.object({
   operadora: texto(LIMITES_PESQUISA.operadora).min(1, { error: msg("informe a operadora") }),
-  data_cotacao: z
-    .string({ error: msg("use a data como AAAA-MM-DD") })
-    .regex(/^\d{4}-\d{2}-\d{2}$/, { error: msg("use a data como AAAA-MM-DD") })
-    .nullish(),
+  data_cotacao: dataSchema.nullish(),
   resumo: texto(LIMITES_PESQUISA.resumo),
   fichas: z
     .array(fichaSchema, { error: msg("use uma lista de fichas") })
