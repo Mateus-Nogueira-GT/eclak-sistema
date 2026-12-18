@@ -10,6 +10,7 @@ import {
   LIMITE_RECENTES,
   NOME_OPERADORA,
   OPERADORAS_INFOTERA,
+  arquivoVisivel,
   resumoDaReserva,
   sugerirItem,
   type OperadoraInfotera,
@@ -18,7 +19,7 @@ import {
   type ResumoReserva,
 } from "@/domain/infotera";
 import { ROTULO_CLASSE_ERRO, linkHttps, type ClasseErro } from "@/domain/integracoes";
-import { PERFIS_GERAIS } from "@/domain/perfis";
+import { PERFIS_GERAIS, veCamadaEstrategica } from "@/domain/perfis";
 import { somarDias } from "@/domain/venda";
 import { comPerfil } from "@/server/acesso";
 import type { UsuarioAtual } from "@/server/auth";
@@ -289,19 +290,21 @@ export async function desvincularReserva(vinculoId: string) {
 
 /**
  * Link para abrir um arquivo da reserva: a cópia, por URL assinada de 60 s; sem cópia, a URL de origem (só https,
- * "Abrir na operadora"). Vínculo desfeito ou viagem excluída: não encontrado. Funciona com a integração desligada (é só leitura).
+ * "Abrir na operadora"). Vínculo desfeito ou viagem excluída: não encontrado. Fora da camada estratégica, só o voucher
+ * (Ruling J); os outros tipos respondem "não encontrado", como se não existissem. Funciona com a integração desligada
+ * (é só leitura).
  */
 export async function linkDoArquivoDaReserva(arquivoId: string) {
-  return comPerfil([...PERFIS_GERAIS], async (): Promise<{ ok: true; url: string } | Falha> => {
+  return comPerfil([...PERFIS_GERAIS], async (u): Promise<{ ok: true; url: string } | Falha> => {
     const e = idArquivo.safeParse(arquivoId);
     if (!e.success) return falha(ARQUIVO_NAO_ENCONTRADO);
     const [a] = await db
-      .select({ caminho: reservasOperadoraArquivos.caminho, urlOrigem: reservasOperadoraArquivos.urlOrigem })
+      .select({ tipo: reservasOperadoraArquivos.tipo, caminho: reservasOperadoraArquivos.caminho, urlOrigem: reservasOperadoraArquivos.urlOrigem })
       .from(reservasOperadoraArquivos)
       .innerJoin(reservasOperadora, eq(reservasOperadora.id, reservasOperadoraArquivos.reservaOperadoraId))
       .innerJoin(viagens, eq(viagens.id, reservasOperadora.viagemId))
       .where(and(eq(reservasOperadoraArquivos.id, e.data), isNull(reservasOperadora.desvinculadaEm), isNull(viagens.excluidoEm)));
-    if (!a) return falha(ARQUIVO_NAO_ENCONTRADO);
+    if (!a || !arquivoVisivel(a.tipo, veCamadaEstrategica(u.perfil))) return falha(ARQUIVO_NAO_ENCONTRADO);
     const url = a.caminho ? await linkAssinado(a.caminho) : linkHttps(a.urlOrigem);
     return url ? { ok: true, url } : falha("Não foi possível abrir o arquivo. Tente de novo.");
   });

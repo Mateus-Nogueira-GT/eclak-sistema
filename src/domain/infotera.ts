@@ -128,6 +128,16 @@ export type ReservaNormalizada = {
   arquivos: { tipo: "voucher" | "confirmacao" | "contrato" | "recibo"; url: string }[];
 };
 
+export type TipoArquivoReserva = ReservaNormalizada["arquivos"][number]["tipo"];
+
+/**
+ * Ruling J: o voucher é de todos os perfis que veem a viagem; confirmação, contrato e recibo costumam imprimir o que a
+ * agência pagou, então só a camada estratégica (`veCamadaEstrategica`) os vê e abre (mesma regra dos valores, §3).
+ */
+export function arquivoVisivel(tipo: TipoArquivoReserva, camadaEstrategica: boolean): boolean {
+  return tipo === "voucher" || camadaEstrategica;
+}
+
 export const CATEGORIA_PARA_ITEM: Record<CategoriaServico, TipoItem> = {
   hotel: "Hotelaria",
   transfer: "Transfer",

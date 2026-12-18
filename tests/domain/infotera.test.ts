@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   CATEGORIA_PARA_ITEM,
+  arquivoVisivel,
   type ServicoNormalizado,
   centavos,
   chaveServico,
@@ -312,5 +313,15 @@ describe("reChavear", () => {
     const antes = gravado({ id: "a", chave: "transfer|2027-06-10|transfer aeroporto - hotel" });
     expect(reChavear([antes], [novo({ categoria: "passeio", localizador: "L1" })])).toEqual([]);
     expect(reChavear([antes], [novo({ inicio: "2027-06-11", localizador: "L1" })])).toEqual([]);
+  });
+});
+
+describe("arquivoVisivel (Ruling J)", () => {
+  it("voucher para todos; confirmação, contrato e recibo só na camada estratégica", () => {
+    expect(arquivoVisivel("voucher", false)).toBe(true);
+    for (const t of ["confirmacao", "contrato", "recibo"] as const) {
+      expect(arquivoVisivel(t, false)).toBe(false);
+      expect(arquivoVisivel(t, true)).toBe(true);
+    }
   });
 });

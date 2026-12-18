@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import {
   NOME_OPERADORA,
   OPERADORAS_INFOTERA,
+  arquivoVisivel,
   divergencia,
   custoDaAgencia,
   ehStatusFinal,
@@ -33,6 +34,7 @@ import { configInfotera } from "@/server/integracoes/config";
 // Seção "Reservas na operadora" da viagem (spec §6.4). Vê: PERFIS_GERAIS. Segurança: valores (`valor_*`, `moeda`,
 // cotado, diferença) só são LIDOS e montados dentro do ramo `veCamadaEstrategica`; para os demais perfis a chave
 // `valores` não existe. URL de origem e caminho do arquivo nunca saem daqui (só `temCopia`; o link é pela action).
+// Arquivos (Ruling J): fora da camada estratégica, só o voucher (confirmação, contrato e recibo podem trazer valores).
 
 /** Valores na moeda da reserva, em centavos. `cotado` e `diferenca` só existem com `INFOTERA_<OP>_COMPARAR_VALORES=1`. */
 export type ValoresServicoNaViagem = {
@@ -107,6 +109,7 @@ function cotacaoDoFornecedor(todas: Cotacao[], itemId: string, fornecedorId: str
 
 export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViagem> {
   const u = await exigirPerfil(...PERFIS_GERAIS);
+  const estrategico = veCamadaEstrategica(u.perfil);
   const ligada = OPERADORAS_INFOTERA.some((op) => configInfotera(op) !== null);
   const vazio: ReservasDaViagem = { ligada, podeVincular: false, reservas: [] };
   if (typeof viagemId !== "string" || !ehUuid(viagemId)) return vazio;
@@ -189,7 +192,7 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
     nomes: [...v.nomes],
     nomesFora: nomesForaDaViagem(v.nomes, passageiros),
     arquivos: arquivos
-      .filter((a) => a.vinculoId === v.id)
+      .filter((a) => a.vinculoId === v.id && arquivoVisivel(a.tipo, estrategico))
       .map((a) => ({ id: a.id, tipo: a.tipo, temCopia: a.caminho !== null })),
     servicos: servicos
       .filter((s) => s.vinculoId === v.id)
@@ -208,7 +211,7 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
       })),
   }));
 
-  if (veCamadaEstrategica(u.perfil)) await acrescentarValores(reservas);
+  if (estrategico) await acrescentarValores(reservas);
   return { ligada, podeVincular, reservas };
 }
 

@@ -826,7 +826,8 @@ describe("reservasDaViagem", () => {
       expect(res).toMatchObject({ reservaId: "778213", operadora: "newage", status: "CONFIRMED", rotuloStatus: "Confirmada", erroConsulta: null });
       expect(res.consultadaEm).toBeInstanceOf(Date);
       expect(res.nomesFora).toEqual(["João Souza"]);
-      expect(res.arquivos).toHaveLength(2);
+      // Ruling J: fora da camada estratégica, só o voucher.
+      expect(res.arquivos.map((a) => a.tipo)).toEqual(["voucher"]);
       expect(res.arquivos.every((a) => a.temCopia === false && "id" in a && !("urlOrigem" in a))).toBe(true);
       expect(res.servicos).toHaveLength(4);
       const hotel = res.servicos.find((s) => s.categoria === "hotel")!;
@@ -1114,7 +1115,8 @@ describe("associarServico, desvincularReserva e linkDoArquivoDaReserva", () => {
     const l1 = await como(c.financeiro, () => linkDoArquivoDaReserva(voucher.id));
     expect(l1).toMatchObject({ ok: true });
     expect((l1 as { url: string }).url).toContain("token=");
-    expect(await como(c.outroConsultor, () => linkDoArquivoDaReserva(conf.id))).toEqual({ ok: true, url: CONFIRMACAO });
+    expect(await como(c.diretor, () => linkDoArquivoDaReserva(conf.id))).toEqual({ ok: true, url: CONFIRMACAO });
+    expect(await como(c.outroConsultor, () => linkDoArquivoDaReserva(voucher.id))).toMatchObject({ ok: true });
     // Vínculo desfeito: a seção não mostra mais, e o link também não sai.
     await db.transaction((tx) => desvincularNa(tx, c.consultor, id));
     expect(await como(c.diretor, () => linkDoArquivoDaReserva(voucher.id))).toEqual({ ok: false, erro: "Arquivo não encontrado" });
@@ -1123,6 +1125,27 @@ describe("associarServico, desvincularReserva e linkDoArquivoDaReserva", () => {
     expect(await como(c.diretor, () => linkDoArquivoDaReserva(conf.id))).toEqual({ ok: true, url: CONFIRMACAO });
     await db.update(viagens).set({ excluidoEm: new Date() }).where(eq(viagens.id, c.viagem.id));
     expect(await como(c.diretor, () => linkDoArquivoDaReserva(conf.id))).toEqual({ ok: false, erro: "Arquivo não encontrado" });
+  });
+});
+
+describe("arquivos por perfil (Ruling J)", () => {
+  it("consultor e operacional: só o voucher, e a confirmação dá Arquivo não encontrado; diretor e fin_operacional: os dois", async () => {
+    await vinculoOk();
+    const arquivos = await db.select().from(reservasOperadoraArquivos);
+    const voucher = arquivos.find((a) => a.tipo === "voucher")!;
+    const conf = arquivos.find((a) => a.tipo === "confirmacao")!;
+    for (const u of [c.consultor, c.operacional]) {
+      const [r] = (await como(u, () => reservasDaViagem(c.viagem.id))).reservas;
+      expect(r.arquivos).toEqual([{ id: voucher.id, tipo: "voucher", temCopia: false }]);
+      expect(await como(u, () => linkDoArquivoDaReserva(voucher.id))).toEqual({ ok: true, url: VOUCHER });
+      expect(await como(u, () => linkDoArquivoDaReserva(conf.id))).toEqual({ ok: false, erro: "Arquivo não encontrado" });
+    }
+    for (const u of [c.diretor, c.finOperacional]) {
+      const [r] = (await como(u, () => reservasDaViagem(c.viagem.id))).reservas;
+      expect(r.arquivos.map((a) => a.tipo).sort()).toEqual(["confirmacao", "voucher"]);
+      expect(await como(u, () => linkDoArquivoDaReserva(voucher.id))).toEqual({ ok: true, url: VOUCHER });
+      expect(await como(u, () => linkDoArquivoDaReserva(conf.id))).toEqual({ ok: true, url: CONFIRMACAO });
+    }
   });
 });
 
