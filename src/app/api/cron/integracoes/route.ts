@@ -12,8 +12,19 @@ export async function POST(request: Request): Promise<Response> {
   if (recusa) return recusa;
   const r = await processarFila();
   const limpeza = await limparChat();
-  const infotera = configInfotera("newage") ? { infotera: await sincronizarReservas() } : {};
+  const infotera = configInfotera("newage") ? { infotera: await consultarInfotera() } : {};
   return Response.json({ ...r, ...limpeza, ...infotera });
+}
+
+/** A consulta das reservas não derruba a rota depois que a fila e a limpeza já rodaram. */
+async function consultarInfotera(): Promise<{ consultadas: number; falhas: number } | { erro: "servidor" }> {
+  try {
+    return await sincronizarReservas();
+  } catch (e) {
+    const x = e as { code?: string; cause?: { code?: string } } | null;
+    console.error("Falha na consulta periódica da Infotera", { code: x?.cause?.code ?? x?.code ?? "desconhecido" });
+    return { erro: "servidor" };
+  }
 }
 
 export function GET(): Response {

@@ -324,6 +324,12 @@ describe("sincronizarVinculo", () => {
     const id = await vinculoOk();
     const ordemAntes = await db.select().from(reservasOperadoraServicos).where(eq(reservasOperadoraServicos.reservaOperadoraId, id));
     const ordemDe = (linhas: typeof ordemAntes, cat: string) => linhas.find((s) => s.categoria === cat)!.ordem;
+    // O transfer associado a um item: ao sumir da reserva, a linha fica REMOVIDO e mantém o item.
+    const [itemTransfer] = await db.insert(itensViagem).values({ viagemId: c.viagem.id, ordem: 3, tipo: "Transfer", servico: "Transfer" }).returning();
+    await db
+      .update(reservasOperadoraServicos)
+      .set({ itemId: itemTransfer.id })
+      .where(and(eq(reservasOperadoraServicos.reservaOperadoraId, id), eq(reservasOperadoraServicos.categoria, "transfer")));
     expect(ordemDe(ordemAntes, "hotel")).toBeLessThan(ordemDe(ordemAntes, "passeio"));
     // Sem o transfer, e o hotel passa para dentro do pacote: agora vem DEPOIS do passeio (a chave não muda).
     const { bookingTransfers: _transfer, bookingHotels, bookingPackages, ...resto } = fixture;
@@ -343,6 +349,15 @@ describe("sincronizarVinculo", () => {
     expect(servicos).toHaveLength(4);
     expect(servicos.find((s) => s.categoria === "hotel")!.itemId).toBe(c.viagem.hotelId);
     expect(servicos.find((s) => s.categoria === "transfer")!.status).toBe("REMOVIDO");
+    expect(servicos.find((s) => s.categoria === "transfer")!.itemId).toBe(itemTransfer.id);
+    // Uma segunda leitura igual não regrava o que já está REMOVIDO.
+    const tocadoEm = servicos.find((s) => s.categoria === "transfer")!.atualizadoEm.getTime();
+    expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": alterada } }).buscar)).toBe("ok");
+    const [transferDeNovo] = await db
+      .select()
+      .from(reservasOperadoraServicos)
+      .where(and(eq(reservasOperadoraServicos.reservaOperadoraId, id), eq(reservasOperadoraServicos.categoria, "transfer")));
+    expect(transferDeNovo.atualizadoEm.getTime()).toBe(tocadoEm);
     expect(servicos.find((s) => s.categoria === "hotel")!.status).toBe("CONFIRMED");
     expect(ordemDe(servicos, "hotel")).toBeGreaterThan(ordemDe(servicos, "passeio"));
 
@@ -353,6 +368,7 @@ describe("sincronizarVinculo", () => {
     expect(depois).toHaveLength(4);
     expect(depois.find((s) => s.categoria === "transfer")!.status).toBe("CONFIRMED");
     expect(depois.find((s) => s.categoria === "hotel")!.itemId).toBe(c.viagem.hotelId);
+    expect(depois.find((s) => s.categoria === "transfer")!.itemId).toBe(itemTransfer.id);
     // A consulta automática não audita.
     expect(await db.select().from(auditoria).where(eq(auditoria.tabela, "reservas_operadora"))).toHaveLength(1);
   });
@@ -364,7 +380,46 @@ describe("sincronizarVinculo", () => {
     expect(await sincronizarVinculo(id, buscar)).toBe("servidor");
     const [v] = await db.select().from(reservasOperadora).where(eq(reservasOperadora.id, id));
     expect(v.erroConsulta).toBe("servidor");
-    expect(v.consultadaEm!.getTime()).toBeGreaterThanOrEqual(antes.consultadaEm!.getTime());
+    expect(v.consultadaEm!.getTime()).toBeGreaterThan(antes.consultadaEm!.getTime());
+    expect(v.status).toBe("CONFIRMED");
+    expect(v.valorTotal).toBe(153450n);
+  });
+
+  it("leitura sem nenhum serviço de reserva viva é falha: não apaga serviços, nomes nem valores", async () => {
+    const id = await vinculoOk();
+    const [antes] = await db.select().from(reservasOperadora).where(eq(reservasOperadora.id, id));
+    const servicosAntes = await db.select().from(reservasOperadoraServicos).where(eq(reservasOperadoraServicos.reservaOperadoraId, id));
+    const vazia = {
+      ...fixture,
+      status: "CONFIRMED",
+      bookingHotels: null,
+      bookingTransfers: null,
+      bookingTours: null,
+      bookingPackages: null,
+      bookingAmount: null,
+    };
+    const { buscar } = servidorFalso({ reservas: { "778213": vazia } });
+    expect(await sincronizarVinculo(id, buscar)).toBe("servidor");
+    const [v] = await db.select().from(reservasOperadora).where(eq(reservasOperadora.id, id));
+    expect(v.erroConsulta).toBe("servidor");
+    expect(v.consultadaEm!.getTime()).toBeGreaterThan(antes.consultadaEm!.getTime());
+    expect(v.nomes).toEqual(antes.nomes);
+    expect(v.valorTotal).toBe(153450n);
+    expect(v.moeda).toBe("EUR");
+    const servicos = await db.select().from(reservasOperadoraServicos).where(eq(reservasOperadoraServicos.reservaOperadoraId, id));
+    expect(servicos.map((s) => [s.id, s.status, s.itemId]).sort()).toEqual(servicosAntes.map((s) => [s.id, s.status, s.itemId]).sort());
+  });
+
+  it("erro de banco ao gravar a consulta grava só erro_consulta e consultada_em e devolve servidor", async () => {
+    const id = await vinculoOk();
+    const [antes] = await db.select().from(reservasOperadora).where(eq(reservasOperadora.id, id));
+    // Valor fora do bigint do Postgres: o update do vínculo falha dentro de gravarReserva.
+    const estoura = { ...fixture, status: "CANCELED", bookingAmount: { currency: "EUR", amount: "99999999999999999999" } };
+    const { buscar } = servidorFalso({ reservas: { "778213": estoura } });
+    expect(await sincronizarVinculo(id, buscar)).toBe("servidor");
+    const [v] = await db.select().from(reservasOperadora).where(eq(reservasOperadora.id, id));
+    expect(v.erroConsulta).toBe("servidor");
+    expect(v.consultadaEm!.getTime()).toBeGreaterThan(antes.consultadaEm!.getTime());
     expect(v.status).toBe("CONFIRMED");
     expect(v.valorTotal).toBe(153450n);
   });

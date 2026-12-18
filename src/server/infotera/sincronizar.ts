@@ -1,16 +1,16 @@
 import "server-only";
 import { and, eq, gte, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import { hojeEmCuiaba } from "@/domain/clientes";
-import { OPERADORAS_INFOTERA, STATUS_FINAIS, type OperadoraInfotera } from "@/domain/infotera";
+import { OPERADORAS_INFOTERA, STATUS_FINAIS, ehStatusFinal, type OperadoraInfotera } from "@/domain/infotera";
 import type { ClasseErro } from "@/domain/integracoes";
 import { somarDias } from "@/domain/venda";
 import { db } from "@/server/db/client";
-import { reservasOperadora, viagens } from "@/server/db/schema";
+import { reservasOperadora, reservasOperadoraServicos, viagens } from "@/server/db/schema";
 import { configInfotera } from "@/server/integracoes/config";
 import type { Buscar } from "@/server/integracoes/http";
 import { clienteInfotera } from "@/server/integracoes/infotera";
 import { copiarArquivosPendentes } from "./arquivos";
-import { gravarReserva } from "./vinculos";
+import { STATUS_REMOVIDO, gravarReserva } from "./vinculos";
 
 // Consulta periódica das reservas vinculadas (spec §6.3). Ordem fixa por vínculo: detalhe na operadora FORA de
 // transação → transação curta com `gravarReserva` → cópia dos arquivos novos. Sem auditoria (é o sistema). Falha
@@ -45,9 +45,23 @@ const codigoDe = (e: unknown): string => {
   return x?.cause?.code ?? x?.code ?? "desconhecido";
 };
 
+/** Grava só `erro_consulta` e `consultada_em` do vínculo ativo. Melhor esforço: nunca lança. */
+async function marcarErro(vinculoId: string, classe: ClasseErro, agora: Date): Promise<void> {
+  try {
+    await db
+      .update(reservasOperadora)
+      .set({ erroConsulta: classe, consultadaEm: agora })
+      .where(and(eq(reservasOperadora.id, vinculoId), isNull(reservasOperadora.desvinculadaEm)));
+  } catch (e) {
+    console.error("Falha ao registrar o erro da consulta da reserva vinculada", { code: codigoDe(e) });
+  }
+}
+
 /**
  * Relê a reserva de um vínculo ativo e atualiza status, nomes, valores, serviços e arquivos. Integração desligada →
- * "desligada", sem consultar nem gravar. Vínculo inexistente ou já desvinculado → "ok" sem fazer nada.
+ * "desligada", sem consultar nem gravar. Vínculo inexistente ou já desvinculado → "ok" sem fazer nada. Leitura vazia
+ * (sem serviços, status não final, vínculo com serviço vivo) ou erro de banco ao gravar → "servidor", gravando só
+ * `erro_consulta` e `consultada_em`.
  */
 export async function sincronizarVinculo(vinculoId: string, buscar: Buscar = fetch): Promise<"ok" | ClasseErro | "desligada"> {
   if (operadorasLigadas().length === 0) return "desligada";
@@ -64,25 +78,49 @@ export async function sincronizarVinculo(vinculoId: string, buscar: Buscar = fet
   const resultado = d.ok && d.reserva.reservaId !== v.reservaId ? ({ ok: false, classe: "servidor" } as const) : d;
   const agora = new Date();
   if (!resultado.ok) {
-    await db
-      .update(reservasOperadora)
-      .set({ erroConsulta: resultado.classe, consultadaEm: agora })
-      .where(and(eq(reservasOperadora.id, vinculoId), isNull(reservasOperadora.desvinculadaEm)));
+    await marcarErro(vinculoId, resultado.classe, agora);
     return resultado.classe;
   }
+  const r = resultado.reserva;
 
-  const gravado = await db.transaction(async (tx) => {
-    // Pode ter sido desvinculado durante a chamada externa.
-    const [ativo] = await tx
-      .select({ id: reservasOperadora.id })
-      .from(reservasOperadora)
-      .where(and(eq(reservasOperadora.id, vinculoId), isNull(reservasOperadora.desvinculadaEm)))
-      .for("update");
-    if (!ativo) return false;
-    await gravarReserva(tx, vinculoId, resultado.reserva, agora);
-    return true;
-  });
-  if (gravado) await copiarArquivosPendentes(vinculoId, cliente);
+  let gravado: "gravado" | "desvinculado" | "vazia";
+  try {
+    gravado = await db.transaction(async (tx) => {
+      // Pode ter sido desvinculado durante a chamada externa.
+      const [ativo] = await tx
+        .select({ id: reservasOperadora.id })
+        .from(reservasOperadora)
+        .where(and(eq(reservasOperadora.id, vinculoId), isNull(reservasOperadora.desvinculadaEm)))
+        .for("update");
+      if (!ativo) return "desvinculado";
+      // Leitura sem nenhum serviço de uma reserva viva que tinha serviços: resposta incompleta da operadora, não
+      // "todos os serviços sumiram". Não apaga nomes, valores nem serviços.
+      if (r.servicos.length === 0 && !ehStatusFinal(r.status)) {
+        const [vivo] = await tx
+          .select({ id: reservasOperadoraServicos.id })
+          .from(reservasOperadoraServicos)
+          .where(
+            and(
+              eq(reservasOperadoraServicos.reservaOperadoraId, vinculoId),
+              sql`${reservasOperadoraServicos.status} is distinct from ${STATUS_REMOVIDO}`,
+            ),
+          )
+          .limit(1);
+        if (vivo) return "vazia";
+      }
+      await gravarReserva(tx, vinculoId, r, agora);
+      return "gravado";
+    });
+  } catch (e) {
+    console.error("Falha ao gravar a consulta da reserva vinculada", { code: codigoDe(e) });
+    await marcarErro(vinculoId, "servidor", agora);
+    return "servidor";
+  }
+  if (gravado === "vazia") {
+    await marcarErro(vinculoId, "servidor", agora);
+    return "servidor";
+  }
+  if (gravado === "gravado") await copiarArquivosPendentes(vinculoId, cliente);
   return "ok";
 }
 

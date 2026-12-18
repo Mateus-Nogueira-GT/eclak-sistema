@@ -146,9 +146,11 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
     .update(reservasOperadoraServicos)
     .set({ status: STATUS_REMOVIDO, atualizadoEm: agora })
     .where(
-      chaves.length > 0
-        ? and(eq(reservasOperadoraServicos.reservaOperadoraId, vinculoId), notInArray(reservasOperadoraServicos.chave, chaves))
-        : eq(reservasOperadoraServicos.reservaOperadoraId, vinculoId),
+      and(
+        eq(reservasOperadoraServicos.reservaOperadoraId, vinculoId),
+        sql`${reservasOperadoraServicos.status} is distinct from ${STATUS_REMOVIDO}`,
+        chaves.length > 0 ? notInArray(reservasOperadoraServicos.chave, chaves) : undefined,
+      ),
     );
 
   // O banco só aceita `https://` literal; outro formato (ex. "HTTPS://") fica de fora em vez de abortar a gravação.
