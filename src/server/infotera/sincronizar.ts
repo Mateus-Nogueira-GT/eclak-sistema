@@ -20,6 +20,13 @@ import { STATUS_REMOVIDO, gravarReserva } from "./vinculos";
 export const LOTE_CONSULTA = 30;
 export const ESPERA_ENTRE_CONSULTAS_MS = 150;
 export const DIAS_APOS_FIM = 7;
+/** Tempo total do lote do cron (todas as chamadas, inclusive arquivos); passado dele, o lote para. */
+export const PRAZO_CONSULTA_MS = 4 * 60_000;
+/** Falhas de rede seguidas que param o lote (a operadora ou a rede caiu: insistir só gasta o tempo do cron). */
+export const REDE_SEGUIDAS_PARA_PARAR = 2;
+
+/** Por que o lote parou antes do fim: credencial recusada, limite de uso, rede caída ou o prazo acabou. */
+export type ParadaDoLote = ClasseErro | "prazo";
 
 const operadorasLigadas = (): OperadoraInfotera[] => OPERADORAS_INFOTERA.filter((op) => configInfotera(op) !== null);
 
@@ -63,7 +70,11 @@ async function marcarErro(vinculoId: string, classe: ClasseErro, agora: Date): P
  * (sem serviços, status não final, vínculo com serviço vivo) ou erro de banco ao gravar → "servidor", gravando só
  * `erro_consulta` e `consultada_em`.
  */
-export async function sincronizarVinculo(vinculoId: string, buscar: Buscar = fetch): Promise<"ok" | ClasseErro | "desligada"> {
+export async function sincronizarVinculo(
+  vinculoId: string,
+  buscar: Buscar = fetch,
+  prazo: { prazoAte?: number } = {},
+): Promise<"ok" | ClasseErro | "desligada"> {
   if (operadorasLigadas().length === 0) return "desligada";
   const [v] = await db
     .select({ operadora: reservasOperadora.operadora, reservaId: reservasOperadora.reservaId })
@@ -72,7 +83,7 @@ export async function sincronizarVinculo(vinculoId: string, buscar: Buscar = fet
   if (!v) return "ok";
   const cfg = configInfotera(v.operadora);
   if (!cfg) return "desligada";
-  const cliente = clienteInfotera(cfg, buscar);
+  const cliente = clienteInfotera(cfg, buscar, prazo);
 
   const d = await cliente.detalhe(v.reservaId);
   const resultado = d.ok && d.reserva.reservaId !== v.reservaId ? ({ ok: false, classe: "servidor" } as const) : d;
@@ -127,12 +138,16 @@ export async function sincronizarVinculo(vinculoId: string, buscar: Buscar = fet
 /**
  * Agendador: até `limite` vínculos ativos, fora dos status finais, de viagem não excluída com `fim >= hoje − 7`
  * (Cuiabá), os mais antigos sem consulta primeiro; um por vez, com pelo menos `esperaMs` entre quaisquer duas chamadas
- * à operadora. Um erro num vínculo conta como falha e não para o lote.
+ * à operadora, e tudo dentro de `prazoMs` (nenhuma chamada passa do prazo). Uma falha num vínculo conta e o lote segue,
+ * menos: credencial recusada (`autenticacao`) ou `limite` param na hora; `rede` para na segunda seguida; prazo vencido
+ * para antes do próximo vínculo (`interrompida: "prazo"`). Quem não foi consultado fica como estava (vai primeiro no
+ * próximo lote, pela ordem de `consultada_em`).
  */
 export async function sincronizarReservas(
-  opcoes: { limite?: number; buscar?: Buscar; esperaMs?: number } = {},
-): Promise<{ consultadas: number; falhas: number }> {
-  const { limite = LOTE_CONSULTA, buscar = fetch, esperaMs = ESPERA_ENTRE_CONSULTAS_MS } = opcoes;
+  opcoes: { limite?: number; buscar?: Buscar; esperaMs?: number; prazoMs?: number } = {},
+): Promise<{ consultadas: number; falhas: number; interrompida?: ParadaDoLote }> {
+  const { limite = LOTE_CONSULTA, buscar = fetch, esperaMs = ESPERA_ENTRE_CONSULTAS_MS, prazoMs = PRAZO_CONSULTA_MS } = opcoes;
+  const prazoAte = Date.now() + prazoMs;
   const ligadas = operadorasLigadas();
   if (ligadas.length === 0) return { consultadas: 0, falhas: 0 };
   const corte = somarDias(hojeEmCuiaba(), -DIAS_APOS_FIM);
@@ -155,15 +170,26 @@ export async function sincronizarReservas(
   const umaPorVez = espacado(buscar, esperaMs);
   let consultadas = 0;
   let falhas = 0;
+  let redeSeguidas = 0;
   for (const { id } of lote) {
+    if (Date.now() >= prazoAte) return { consultadas, falhas, interrompida: "prazo" };
     consultadas++;
+    let r: Awaited<ReturnType<typeof sincronizarVinculo>> | "erro";
     try {
-      const r = await sincronizarVinculo(id, umaPorVez);
-      if (r !== "ok") falhas++;
+      r = await sincronizarVinculo(id, umaPorVez, { prazoAte });
     } catch (e) {
-      falhas++;
+      r = "erro";
       console.error("Falha na consulta periódica da reserva vinculada", { code: codigoDe(e) });
     }
+    if (r !== "ok") falhas++;
+    if (r === "autenticacao" || r === "limite") return { consultadas, falhas, interrompida: r };
+    if (r !== "rede") {
+      redeSeguidas = 0;
+      continue;
+    }
+    // A chamada cortada pelo prazo também volta como `rede`: aí quem parou o lote foi o prazo.
+    if (Date.now() >= prazoAte) return { consultadas, falhas, interrompida: "prazo" };
+    if (++redeSeguidas >= REDE_SEGUIDAS_PARA_PARAR) return { consultadas, falhas, interrompida: "rede" };
   }
   return { consultadas, falhas };
 }

@@ -624,6 +624,84 @@ describe("sincronizarReservas", () => {
     expect(v.erroConsulta).not.toBeNull();
   });
 
+  /** Três vínculos na ordem do lote (778213, 778330, 778331) e o servidor falso com as três reservas. */
+  async function tresVinculos() {
+    const ids = [await vinculoOk(), await vinculoOk(c.consultor, normalizarReserva(comId(778330))!), await vinculoOk(c.consultor, normalizarReserva(comId(778331))!)];
+    const reservas = { "778213": fixture, "778330": comId(778330), "778331": comId(778331) };
+    const estado = async () =>
+      Promise.all(
+        ids.map(async (id) => {
+          const [v] = await db.select().from(reservasOperadora).where(eq(reservasOperadora.id, id));
+          return { consultadaEm: v.consultadaEm!.getTime(), erroConsulta: v.erroConsulta };
+        }),
+      );
+    return { ids, reservas, antes: await estado(), estado };
+  }
+  const urlDe = (entrada: string | URL | Request) => (typeof entrada === "string" ? entrada : entrada instanceof URL ? entrada.toString() : entrada.url);
+
+  it("credencial recusada para o lote no primeiro vínculo; os outros ficam como estavam", async () => {
+    const t = await tresVinculos();
+    const s = servidorFalso({ reservas: t.reservas });
+    const recusaLogin = (async (entrada: string | URL | Request, init?: RequestInit) =>
+      urlDe(entrada).endsWith("/authenticate") ? new Response("", { status: 400 }) : s.buscar(entrada, init)) as typeof fetch;
+    expect(await sincronizarReservas({ buscar: recusaLogin, esperaMs: 0 })).toEqual({ consultadas: 1, falhas: 1, interrompida: "autenticacao" });
+    const depois = await t.estado();
+    expect(depois[0].erroConsulta).toBe("autenticacao");
+    expect(depois.slice(1)).toEqual(t.antes.slice(1));
+  });
+
+  it("limite de uso (429) para o lote no primeiro vínculo", async () => {
+    const t = await tresVinculos();
+    const s = servidorFalso({ reservas: t.reservas, detalheStatus: 429 });
+    expect(await sincronizarReservas({ buscar: s.buscar, esperaMs: 0 })).toEqual({ consultadas: 1, falhas: 1, interrompida: "limite" });
+    expect(s.consultadas).toHaveLength(1);
+    expect((await t.estado()).slice(1)).toEqual(t.antes.slice(1));
+  });
+
+  it("rede: para na segunda falha seguida; uma consulta boa no meio zera a conta", async () => {
+    const t = await tresVinculos();
+    const s = servidorFalso({ reservas: t.reservas });
+    const caindo = (falham: string[]) =>
+      (async (entrada: string | URL | Request, init?: RequestInit) => {
+        const m = urlDe(entrada).match(/\/booking\/(\d+)$/);
+        if (m && falham.includes(m[1])) throw new TypeError("fetch failed");
+        return s.buscar(entrada, init);
+      }) as typeof fetch;
+    expect(await sincronizarReservas({ buscar: caindo(["778213", "778330", "778331"]), esperaMs: 0 })).toEqual({
+      consultadas: 2,
+      falhas: 2,
+      interrompida: "rede",
+    });
+    const depois = await t.estado();
+    expect(depois.slice(0, 2).map((x) => x.erroConsulta)).toEqual(["rede", "rede"]);
+    expect(depois[2]).toEqual(t.antes[2]);
+
+    // rede, ok, rede: não são seguidas, o lote vai até o fim. (O que não foi consultado vai primeiro: 778331.)
+    expect(await sincronizarReservas({ buscar: caindo(["778331", "778330"]), esperaMs: 0 })).toEqual({ consultadas: 3, falhas: 2 });
+  });
+
+  it("prazo vencido: não consulta nem grava nada", async () => {
+    const t = await tresVinculos();
+    const s = servidorFalso({ reservas: t.reservas });
+    expect(await sincronizarReservas({ buscar: s.buscar, esperaMs: 0, prazoMs: 0 })).toEqual({ consultadas: 0, falhas: 0, interrompida: "prazo" });
+    expect(s.consultadas).toHaveLength(0);
+    expect(await t.estado()).toEqual(t.antes);
+  });
+
+  it("o prazo chega às chamadas: uma operadora que não responde é cortada no prazo e o lote para", async () => {
+    const t = await tresVinculos();
+    const s = servidorFalso({ reservas: t.reservas });
+    const pendurada = (async (entrada: string | URL | Request, init?: RequestInit) => {
+      if (!/\/booking\/\d+$/.test(urlDe(entrada))) return s.buscar(entrada, init);
+      // Só termina quando o sinal da chamada aborta (o timeout de 15 s ou o prazo do lote).
+      return new Promise<Response>((_, rejeitar) => init?.signal?.addEventListener("abort", () => rejeitar(init.signal!.reason)));
+    }) as typeof fetch;
+    const inicio = Date.now();
+    expect(await sincronizarReservas({ buscar: pendurada, esperaMs: 0, prazoMs: 400 })).toEqual({ consultadas: 1, falhas: 1, interrompida: "prazo" });
+    expect(Date.now() - inicio).toBeLessThan(3000);
+    expect((await t.estado()).slice(1)).toEqual(t.antes.slice(1));
+  });
+
   it("integração desligada: não consulta nada", async () => {
     await vinculoOk();
     vi.unstubAllEnvs();

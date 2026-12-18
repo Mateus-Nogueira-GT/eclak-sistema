@@ -16,8 +16,11 @@ export async function POST(request: Request): Promise<Response> {
   return Response.json({ ...r, ...limpeza, ...infotera });
 }
 
-/** A consulta das reservas não derruba a rota depois que a fila e a limpeza já rodaram. */
-async function consultarInfotera(): Promise<{ consultadas: number; falhas: number } | { erro: "servidor" }> {
+/**
+ * A consulta das reservas não derruba a rota depois que a fila e a limpeza já rodaram. Ela tem prazo próprio
+ * (`PRAZO_CONSULTA_MS`) e para sozinha com credencial recusada, limite de uso ou rede caída (`interrompida`).
+ */
+async function consultarInfotera(): Promise<Awaited<ReturnType<typeof sincronizarReservas>> | { erro: "servidor" }> {
   try {
     return await sincronizarReservas();
   } catch (e) {

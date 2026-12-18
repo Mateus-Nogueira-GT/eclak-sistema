@@ -25,8 +25,12 @@ const logins = new Map<OperadoraInfotera, Promise<{ ok: true; token: string } | 
 
 const FOLGA_MS = 60_000;
 
-async function autenticarUmaVez(cfg: ConfigInfotera, buscar: Buscar): Promise<{ ok: true; token: string } | Falha> {
+/** `prazoAte`: instante (ms) em que toda chamada desta leva acaba (o lote do cron); sem ele, só o timeout de cada uma. */
+type Prazo = { prazoAte?: number };
+
+async function autenticarUmaVez(cfg: ConfigInfotera, buscar: Buscar, { prazoAte }: Prazo): Promise<{ ok: true; token: string } | Falha> {
   const r = await chamar(buscar, `${cfg.base}/authenticate`, {
+    prazoAte,
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ username: cfg.usuario, password: cfg.senha, client: cfg.client, agency: cfg.agencia }),
@@ -49,28 +53,29 @@ async function autenticarUmaVez(cfg: ConfigInfotera, buscar: Buscar): Promise<{ 
   return { ok: true, token };
 }
 
-function autenticar(cfg: ConfigInfotera, buscar: Buscar): Promise<{ ok: true; token: string } | Falha> {
+function autenticar(cfg: ConfigInfotera, buscar: Buscar, prazo: Prazo): Promise<{ ok: true; token: string } | Falha> {
   const em = logins.get(cfg.operadora);
   if (em) return em;
-  const p = autenticarUmaVez(cfg, buscar).finally(() => {
+  const p = autenticarUmaVez(cfg, buscar, prazo).finally(() => {
     if (logins.get(cfg.operadora) === p) logins.delete(cfg.operadora);
   });
   logins.set(cfg.operadora, p);
   return p;
 }
 
-async function tokenValido(cfg: ConfigInfotera, buscar: Buscar): Promise<{ ok: true; token: string } | Falha> {
+async function tokenValido(cfg: ConfigInfotera, buscar: Buscar, prazo: Prazo): Promise<{ ok: true; token: string } | Falha> {
   const t = tokens.get(cfg.operadora);
   if (t && t.expiraEm > Date.now()) return { ok: true, token: t.token };
-  return autenticar(cfg, buscar);
+  return autenticar(cfg, buscar, prazo);
 }
 
 /** GET autenticado; um 401 reautentica e repete uma vez. */
-async function ler(cfg: ConfigInfotera, buscar: Buscar, caminho: string): Promise<{ ok: true; json: unknown } | Falha> {
+async function ler(cfg: ConfigInfotera, buscar: Buscar, caminho: string, prazo: Prazo): Promise<{ ok: true; json: unknown } | Falha> {
   for (let tentativa = 0; tentativa < 2; tentativa++) {
-    const t = await tokenValido(cfg, buscar);
+    const t = await tokenValido(cfg, buscar, prazo);
     if (!t.ok) return t;
     const r = await chamar(buscar, `${cfg.base}${caminho}`, {
+      prazoAte: prazo.prazoAte,
       method: "GET",
       headers: { Authorization: `Bearer ${t.token}`, "Content-Type": "application/json", Accept: "application/json" },
     });
@@ -93,18 +98,19 @@ function origem(url: string): string | null {
   }
 }
 
-export function clienteInfotera(cfg: ConfigInfotera, buscar: Buscar = fetch) {
+/** `prazo.prazoAte`: o lote do cron passa o fim do seu tempo; nenhuma chamada deste cliente passa dele. */
+export function clienteInfotera(cfg: ConfigInfotera, buscar: Buscar = fetch, prazo: Prazo = {}) {
   return {
     /** Só o login. */
     async testar(): Promise<{ ok: true } | Falha> {
-      const r = await autenticar(cfg, buscar);
+      const r = await autenticar(cfg, buscar, prazo);
       return r.ok ? { ok: true } : r;
     },
 
     /** Reservas criadas na janela (`yyyy-MM-dd`). */
     async listarIds(inicio: string, fim: string): Promise<{ ok: true; ids: { id: string; status: string }[] } | Falha> {
       const q = new URLSearchParams({ start: inicio, end: fim, searchType: "CREATION" });
-      const r = await ler(cfg, buscar, `/backoffice/booking/search?${q.toString()}`);
+      const r = await ler(cfg, buscar, `/backoffice/booking/search?${q.toString()}`, prazo);
       if (!r.ok) return r;
       const j = r.json as { bookings?: unknown } | unknown[] | null;
       const lista = Array.isArray(j) ? j : j && Array.isArray(j.bookings) ? j.bookings : null;
@@ -120,7 +126,7 @@ export function clienteInfotera(cfg: ConfigInfotera, buscar: Buscar = fetch) {
 
     async detalhe(id: string): Promise<{ ok: true; reserva: ReservaNormalizada } | Falha> {
       if (!/^\d+$/.test(id)) return { ok: false, classe: "recusado" };
-      const r = await ler(cfg, buscar, `/booking/${id}`);
+      const r = await ler(cfg, buscar, `/booking/${id}`, prazo);
       if (!r.ok) return r;
       const reserva = normalizarReserva(r.json);
       return reserva ? { ok: true, reserva } : { ok: false, classe: "servidor" };
@@ -134,11 +140,11 @@ export function clienteInfotera(cfg: ConfigInfotera, buscar: Buscar = fetch) {
       if (!url.startsWith("https:") && urlDeTeste(url, "") === "") return recusado;
       const headers: Record<string, string> = {};
       if (o === origem(cfg.base)) {
-        const t = await tokenValido(cfg, buscar);
+        const t = await tokenValido(cfg, buscar, prazo);
         if (!t.ok) return { ok: false, classe: t.classe, status: null };
         headers.Authorization = `Bearer ${t.token}`;
       }
-      return baixar(buscar, url, { method: "GET", headers, redirect: "manual", maxBytes: TAMANHO_MAXIMO_ANEXO });
+      return baixar(buscar, url, { method: "GET", headers, redirect: "manual", maxBytes: TAMANHO_MAXIMO_ANEXO, prazoAte: prazo.prazoAte });
     },
   };
 }
