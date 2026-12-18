@@ -557,3 +557,23 @@ export async function limparClientesSemConcessao(agora: Date = new Date()): Prom
     .returning({ id: conectorClientes.id });
   return apagados.length;
 }
+
+/**
+ * Apaga os códigos e os tokens vencidos há mais de 1 dia. As concessões ficam (histórico do Admin). Um token de
+ * renovação usado mas ainda no prazo não sai: é ele que denuncia o reuso (R-C4); depois que vence, a concessão também
+ * venceu e o reuso não importa mais.
+ */
+export async function limparCodigosETokensVencidos(
+  agora: Date = new Date(),
+): Promise<{ codigosApagados: number; tokensApagados: number }> {
+  const limite = new Date(agora.getTime() - DIA_MS);
+  const codigos = await db
+    .delete(conectorCodigos)
+    .where(lt(conectorCodigos.expiraEm, limite))
+    .returning({ h: conectorCodigos.codigoHash });
+  const tokens = await db
+    .delete(conectorTokens)
+    .where(lt(conectorTokens.expiraEm, limite))
+    .returning({ h: conectorTokens.tokenHash });
+  return { codigosApagados: codigos.length, tokensApagados: tokens.length };
+}

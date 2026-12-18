@@ -16,6 +16,7 @@ import { configConector } from "@/server/integracoes/config";
 import {
   emitirCodigo,
   limparClientesSemConcessao,
+  limparCodigosETokensVencidos,
   recusarPedido,
   registrarCliente,
   revogarConcessaoNa,
@@ -794,6 +795,53 @@ describe("limparClientesSemConcessao", () => {
     await db.update(conectorCodigos).set({ criadoEm: dias(31, agora) });
     expect(await limparClientesSemConcessao(agora)).toBe(0);
     expect(await db.select().from(conectorClientes)).toHaveLength(2);
+  });
+});
+
+describe("limparCodigosETokensVencidos", () => {
+  it("apaga códigos e tokens vencidos há mais de 1 dia; mantém os recentes, o refresh usado e as concessões", async () => {
+    const agora = new Date();
+    const u = await usuario();
+    const antiga = await conectar(u);
+    const atual = await conectar(u);
+    const pendente = await autorizar(u);
+    // A conexão antiga: renovada uma vez (o refresh usado fica para detectar reuso) e depois vencida há 2 dias.
+    const renovada = await trocarToken(formRenovar(antiga.tokens.refresh_token, antiga.clientId), cfg());
+    expect(renovada.ok).toBe(true);
+    const [cAntiga] = await db
+      .select({ id: conectorTokens.concessaoId })
+      .from(conectorTokens)
+      .where(eq(conectorTokens.tokenHash, hashDe(antiga.tokens.refresh_token)));
+    const doisDias = new Date(agora.getTime() - 2 * 86_400_000);
+    await db.update(conectorTokens).set({ expiraEm: doisDias }).where(eq(conectorTokens.concessaoId, cAntiga.id));
+    await db.update(conectorConcessoes).set({ expiraEm: doisDias }).where(eq(conectorConcessoes.id, cAntiga.id));
+    // Os códigos das duas conexões já usados e vencidos há 2 dias; o da pendente segue no prazo.
+    await db
+      .update(conectorCodigos)
+      .set({ expiraEm: doisDias })
+      .where(eq(conectorCodigos.codigoHash, hashDe(antiga.code)));
+    await db
+      .update(conectorCodigos)
+      .set({ expiraEm: new Date(agora.getTime() - 12 * 3_600_000) })
+      .where(eq(conectorCodigos.codigoHash, hashDe(atual.code)));
+    // Um refresh usado mas ainda no prazo (a conexão atual renovada) não sai: é ele que denuncia o reuso.
+    const atualRenovada = await trocarToken(formRenovar(atual.tokens.refresh_token, atual.clientId), cfg());
+    expect(atualRenovada.ok).toBe(true);
+
+    expect(await limparCodigosETokensVencidos(agora)).toEqual({ codigosApagados: 1, tokensApagados: 4 });
+    const codigos = (await db.select().from(conectorCodigos)).map((c) => c.codigoHash).sort();
+    expect(codigos).toEqual([hashDe(atual.code), hashDe(pendente.code)].sort());
+    expect(await db.select().from(conectorTokens).where(eq(conectorTokens.concessaoId, cAntiga.id))).toHaveLength(0);
+    expect(await db.select().from(conectorConcessoes)).toHaveLength(2);
+    // O refresh usado da conexão atual continua lá: reusá-lo ainda revoga a conexão.
+    expect(await trocarToken(formRenovar(atual.tokens.refresh_token, atual.clientId), cfg())).toMatchObject({
+      ok: false,
+      erro: { corpo: { error: "invalid_grant" } },
+    });
+    const idAtual = await concessaoDe(atual.tokens.access_token).catch(() => "revogada");
+    expect(idAtual).toBe("revogada");
+    // O código pendente continua valendo.
+    expect((await trocarToken(formCodigo(pendente), cfg())).ok).toBe(true);
   });
 });
 

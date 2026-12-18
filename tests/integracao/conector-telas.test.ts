@@ -265,7 +265,7 @@ describe("cron e cartões", () => {
     vi.mocked(limparClientesSemConcessao).mockResolvedValueOnce(3);
     const r = await cron();
     expect(r.status).toBe(200);
-    expect(await r.json()).toMatchObject({ conector: { clientesApagados: 3 } });
+    expect(await r.json()).toMatchObject({ conector: { clientesApagados: 3, codigosApagados: 0, tokensApagados: 0 } });
   });
 
   it("se a limpeza lançar, a rota continua respondendo", async () => {
