@@ -676,6 +676,7 @@ describe("reservasDaViagem", () => {
       const texto = comoJson(r);
       expect(texto).not.toContain('"valores"');
       expect(texto).not.toContain("reservado");
+      expect(texto).not.toContain("totalDaReserva");
       expect(texto).not.toContain("153450");
       expect(texto).not.toContain("120010");
       expect(texto).not.toContain("voucher.exemplo.test");
@@ -692,12 +693,25 @@ describe("reservasDaViagem", () => {
     }
   });
 
+  it("com COMPARAR_VALORES=1, consultor e operacional continuam sem moeda, cotado, diferença nem valores", async () => {
+    vi.stubEnv("INFOTERA_NEWAGE_COMPARAR_VALORES", "1");
+    await vinculoOk();
+    await cotacoesDoHotel();
+    for (const u of [c.consultor, c.operacional]) {
+      const texto = comoJson(await como(u, () => reservasDaViagem(c.viagem.id)));
+      expect(texto).toContain("Hotel Ápice Lisboa");
+      for (const proibido of ['"valores"', '"moeda"', '"cotado"', '"diferenca"', '"EUR"', "110000", "10010", "153450", "120010"]) {
+        expect(texto).not.toContain(proibido);
+      }
+    }
+  });
+
   it("Diretor vê valores.reservado; sem comparar, `cotado` e `diferenca` não existem", async () => {
     await vinculoOk();
     await cotacoesDoHotel();
     const r = await como(c.diretor, () => reservasDaViagem(c.viagem.id));
     const [res] = r.reservas;
-    expect(res.valores).toEqual({ moeda: "EUR", reservado: 153450n });
+    expect(res.valores).toEqual({ moeda: "EUR", totalDaReserva: 153450n });
     const hotel = res.servicos.find((s) => s.categoria === "hotel")!;
     expect(hotel.valores?.reservado).toBe(120010n);
     expect(hotel.valores?.moeda).toBe("EUR");
@@ -726,11 +740,20 @@ describe("reservasDaViagem", () => {
     const r = await como(c.finOperacional, () => reservasDaViagem(c.viagem.id));
     expect(r.podeVincular).toBe(false);
     expect(r.reservas).toHaveLength(1);
+    // Camada estratégica (D16 = veCamadaEstrategica): vê os valores.
+    expect(r.reservas[0].valores).toEqual({ moeda: "EUR", totalDaReserva: 153450n });
+    expect(r.reservas[0].servicos.find((x) => x.categoria === "hotel")!.valores?.reservado).toBe(120010n);
     const s = usarServidor(servidorFalso({ reservas: { "778214": comId(778214) } }));
     const v = await como(c.finOperacional, () =>
       vincularReserva({ viagemId: c.viagem.id, operadora: "newage", reservaId: "778214", associacoes: {} }),
     );
     expect(v).toEqual(SEM_PERMISSAO);
+    expect(await como(c.finOperacional, () => buscarReservaPorNumero(c.viagem.id, "newage", "778214"))).toEqual(SEM_PERMISSAO);
+    expect(await como(c.finOperacional, () => previaDoVinculo(c.viagem.id, "newage", "778214"))).toEqual(SEM_PERMISSAO);
+    expect(await como(c.finOperacional, () => reservasRecentes(c.viagem.id, "newage"))).toEqual(SEM_PERMISSAO);
+    const [servico] = await db.select().from(reservasOperadoraServicos);
+    expect(await como(c.finOperacional, () => associarServico(servico.id, null))).toEqual(SEM_PERMISSAO);
+    expect(await como(c.finOperacional, () => desvincularReserva(r.reservas[0].id))).toEqual(SEM_PERMISSAO);
     expect(s.consultadas).toHaveLength(0);
     // Outro consultor também não; nem chega à operadora.
     expect((await como(c.outroConsultor, () => reservasDaViagem(c.viagem.id))).podeVincular).toBe(false);
@@ -802,7 +825,7 @@ describe("vincularReserva", () => {
     usarServidor(servidorFalso({ reservas: { "778213": comId(999) } }));
     const base = { viagemId: c.viagem.id, operadora: "newage", associacoes: {} };
     const r1 = await como(c.diretor, () => vincularReserva({ ...base, reservaId: "778213" }));
-    expect(r1.ok).toBe(false);
+    expect(r1).toEqual({ ok: false, erro: "Não foi possível consultar a New Age (Erro no serviço)" });
     const r2 = await como(c.diretor, () => vincularReserva({ ...base, reservaId: "12A" }));
     expect(r2).toEqual({ ok: false, erro: "Digite só os números da reserva" });
     const r3 = await como(c.diretor, () => vincularReserva({ ...base, operadora: "outra", reservaId: "778213" }));
@@ -839,7 +862,20 @@ describe("buscarReservaPorNumero, previaDoVinculo e reservasRecentes", () => {
       ok: false,
       erro: "Digite só os números da reserva",
     });
+    for (const zeros of ["0", "000"]) {
+      expect(await como(c.consultor, () => buscarReservaPorNumero(c.viagem.id, "newage", zeros))).toEqual({
+        ok: false,
+        erro: "Digite só os números da reserva",
+      });
+    }
     expect(s.consultadas).toHaveLength(0);
+  });
+
+  it("zeros à esquerda saem antes de chamar a operadora", async () => {
+    const s = usarServidor(servidorFalso());
+    const r = await como(c.consultor, () => buscarReservaPorNumero(c.viagem.id, "newage", "00778213"));
+    expect(r).toMatchObject({ ok: true, reserva: { reservaId: "778213" } });
+    expect(s.consultadas).toEqual(["778213"]);
   });
 
   it("busca pelo número: resumo sem valor nem URL; inexistente → mensagem", async () => {
@@ -873,7 +909,9 @@ describe("buscarReservaPorNumero, previaDoVinculo e reservasRecentes", () => {
     const ids = [778213, 99999, ...Array.from({ length: 24 }, (_, i) => 778400 + i)];
     const reservas: Record<string, unknown> = Object.fromEntries(ids.map((id) => [String(id), comId(id)]));
     delete reservas["778422"]; // detalhe que falha (404): pulado
-    const s = usarServidor(servidorFalso({ busca: ids.map((id) => ({ id, status: "CONFIRMED" })), reservas, esperaMs: 5 }));
+    // 1e21 é inteiro para o JSON, mas vira "1e+21": fica fora, sem lançar.
+    const busca = [...ids, 1e21].map((id) => ({ id, status: "CONFIRMED" }));
+    const s = usarServidor(servidorFalso({ busca, reservas, esperaMs: 5 }));
     const r = await como(c.consultor, () => reservasRecentes(c.viagem.id, "newage"));
     expect(r.ok).toBe(true);
     if (!r.ok) return;
@@ -890,6 +928,17 @@ describe("buscarReservaPorNumero, previaDoVinculo e reservasRecentes", () => {
       Array.from({ length: 20 }, (_, i) => String(778423 - i)).filter((x) => x !== "778422"),
     );
     expect(comoJson(r)).not.toMatch(/valor|reservado|moeda|153450|120010|voucher|"EUR"/i);
+  });
+
+  it("recentes: havia reservas e todos os detalhes falharam → erro da operadora, não lista vazia", async () => {
+    usarServidor(servidorFalso({ busca: [{ id: 778500, status: "CONFIRMED" }, { id: 778501, status: "CONFIRMED" }], detalheStatus: 500 }));
+    expect(await como(c.consultor, () => reservasRecentes(c.viagem.id, "newage"))).toEqual({
+      ok: false,
+      erro: "Não foi possível consultar a New Age (Erro no serviço)",
+    });
+    // Sem nenhuma candidata: lista vazia, não erro.
+    usarServidor(servidorFalso({ busca: [] }));
+    expect(await como(c.consultor, () => reservasRecentes(c.viagem.id, "newage"))).toEqual({ ok: true, reservas: [] });
   });
 });
 
@@ -913,7 +962,7 @@ describe("associarServico, desvincularReserva e linkDoArquivoDaReserva", () => {
     expect((await como(c.consultor, () => reservasDaViagem(c.viagem.id))).reservas).toHaveLength(0);
   });
 
-  it("link: cópia → assinado; sem cópia → url de origem; viagem excluída → não encontrado", async () => {
+  it("link: cópia → assinado; sem cópia → url de origem; vínculo desfeito ou viagem excluída → não encontrado", async () => {
     const id = await vinculoOk();
     const { buscar } = servidorFalso({ arquivos: { [VOUCHER]: PDF, [CONFIRMACAO]: HTML } });
     await copiarArquivosPendentes(id, clienteInfotera(configInfotera("newage")!, buscar));
@@ -924,6 +973,12 @@ describe("associarServico, desvincularReserva e linkDoArquivoDaReserva", () => {
     expect(l1).toMatchObject({ ok: true });
     expect((l1 as { url: string }).url).toContain("token=");
     expect(await como(c.outroConsultor, () => linkDoArquivoDaReserva(conf.id))).toEqual({ ok: true, url: CONFIRMACAO });
+    // Vínculo desfeito: a seção não mostra mais, e o link também não sai.
+    await db.transaction((tx) => desvincularNa(tx, c.consultor, id));
+    expect(await como(c.diretor, () => linkDoArquivoDaReserva(voucher.id))).toEqual({ ok: false, erro: "Arquivo não encontrado" });
+    expect(await como(c.diretor, () => linkDoArquivoDaReserva(conf.id))).toEqual({ ok: false, erro: "Arquivo não encontrado" });
+    await db.update(reservasOperadora).set({ desvinculadaEm: null, desvinculadaPor: null }).where(eq(reservasOperadora.id, id));
+    expect(await como(c.diretor, () => linkDoArquivoDaReserva(conf.id))).toEqual({ ok: true, url: CONFIRMACAO });
     await db.update(viagens).set({ excluidoEm: new Date() }).where(eq(viagens.id, c.viagem.id));
     expect(await como(c.diretor, () => linkDoArquivoDaReserva(conf.id))).toEqual({ ok: false, erro: "Arquivo não encontrado" });
   });

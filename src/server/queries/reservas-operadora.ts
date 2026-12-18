@@ -91,8 +91,8 @@ export type ReservaNaViagem = {
   nomesFora: string[];
   arquivos: ArquivoNaViagem[];
   servicos: ServicoNaViagem[];
-  /** Só para a camada estratégica: total da reserva. */
-  valores?: { moeda: string | null; reservado: bigint | null };
+  /** Só para a camada estratégica: total da reserva (`bookingAmount`), não o custo da agência. */
+  valores?: { moeda: string | null; totalDaReserva: bigint | null };
 };
 
 export type ReservasDaViagem = { ligada: boolean; podeVincular: boolean; reservas: ReservaNaViagem[] };
@@ -243,7 +243,7 @@ async function acrescentarValores(reservas: ReservaNaViagem[]): Promise<void> {
 
   for (const r of reservas) {
     const t = totais.find((x) => x.id === r.id);
-    r.valores = { moeda: t?.moeda ?? null, reservado: t?.valorTotal ?? null };
+    r.valores = { moeda: t?.moeda ?? null, totalDaReserva: t?.valorTotal ?? null };
     const cfg = configInfotera(r.operadora);
     for (const s of r.servicos) {
       const l = porId.get(s.id);

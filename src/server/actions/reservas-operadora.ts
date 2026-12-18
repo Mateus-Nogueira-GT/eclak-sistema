@@ -52,10 +52,13 @@ const ARQUIVO_NAO_ENCONTRADO = "Arquivo não encontrado";
 // Operadora desconhecida = integração desligada (não diz quais existem).
 const operadora = z.enum(OPERADORAS_INFOTERA, { error: DESLIGADA });
 const viagemId = z.string({ error: VIAGEM_NAO_ENCONTRADA }).uuid(VIAGEM_NAO_ENCONTRADA);
+// Zeros à esquerda saem (a operadora numera sem eles); "0" ou "000" não é reserva.
 const numero = z
   .string({ error: SO_DIGITOS })
   .trim()
-  .regex(/^\d{1,20}$/, SO_DIGITOS);
+  .regex(/^\d{1,20}$/, SO_DIGITOS)
+  .transform((n) => n.replace(/^0+/, ""))
+  .refine((n) => n !== "", SO_DIGITOS);
 const itemId = z.string({ error: ITEM_NAO_ENCONTRADO }).uuid(ITEM_NAO_ENCONTRADO);
 
 const leituraSchema = z.object({ viagemId, operadora });
@@ -151,14 +154,22 @@ export async function reservasRecentes(viagemIdEntrada: string, operadoraEntrada
           .where(and(eq(reservasOperadora.operadora, op), isNull(reservasOperadora.desvinculadaEm), isNull(viagens.excluidoEm)))
       ).map((v) => v.reservaId),
     );
-    // Número decrescente (como número: "99999" < "100000").
+    // Só números decimais sem zero à esquerda ("1e+21" e "-5" ficam fora), em ordem decrescente de valor: mais
+    // dígitos primeiro e, com o mesmo tamanho, a ordem do texto ("99999" < "100000"), sem converter para número.
     const candidatas = [...new Set(lista.ids.map((x) => x.id))]
-      .filter((id) => !vinculadas.has(id))
-      .sort((a, b) => (BigInt(b) > BigInt(a) ? 1 : BigInt(b) < BigInt(a) ? -1 : 0))
+      .filter((id) => /^[1-9]\d*$/.test(id) && !vinculadas.has(id))
+      .sort((a, b) => b.length - a.length || (b > a ? 1 : b < a ? -1 : 0))
       .slice(0, LIMITE_RECENTES);
 
-    const detalhes = await comLimite(candidatas, CONCORRENCIA_RECENTES, (id) => lerDetalhe(pronto.cliente, op, id));
-    const reservas = detalhes.flatMap((d) => (d?.ok ? [resumoDaReserva(d.reserva)] : []));
+    const detalhes = await comLimite(candidatas, CONCORRENCIA_RECENTES, (id) => pronto.cliente.detalhe(id));
+    const reservas: ResumoReserva[] = [];
+    let primeiraFalha: ClasseErro | null = null;
+    detalhes.forEach((d, i) => {
+      if (d?.ok && d.reserva.reservaId === candidatas[i]) reservas.push(resumoDaReserva(d.reserva));
+      else primeiraFalha ??= d && !d.ok ? d.classe : "servidor";
+    });
+    // Havia reservas e nenhum detalhe veio: é falha da operadora, não "nenhuma reserva".
+    if (candidatas.length > 0 && reservas.length === 0) return erroDaOperadora(op, primeiraFalha ?? "servidor", false);
     return { ok: true, reservas };
   });
 }
@@ -278,7 +289,7 @@ export async function desvincularReserva(vinculoId: string) {
 
 /**
  * Link para abrir um arquivo da reserva: a cópia, por URL assinada de 60 s; sem cópia, a URL de origem (só https,
- * "Abrir na operadora"). Viagem excluída: não encontrado. Funciona com a integração desligada (é só leitura).
+ * "Abrir na operadora"). Vínculo desfeito ou viagem excluída: não encontrado. Funciona com a integração desligada (é só leitura).
  */
 export async function linkDoArquivoDaReserva(arquivoId: string) {
   return comPerfil([...PERFIS_GERAIS], async (): Promise<{ ok: true; url: string } | Falha> => {
@@ -289,7 +300,7 @@ export async function linkDoArquivoDaReserva(arquivoId: string) {
       .from(reservasOperadoraArquivos)
       .innerJoin(reservasOperadora, eq(reservasOperadora.id, reservasOperadoraArquivos.reservaOperadoraId))
       .innerJoin(viagens, eq(viagens.id, reservasOperadora.viagemId))
-      .where(and(eq(reservasOperadoraArquivos.id, e.data), isNull(viagens.excluidoEm)));
+      .where(and(eq(reservasOperadoraArquivos.id, e.data), isNull(reservasOperadora.desvinculadaEm), isNull(viagens.excluidoEm)));
     if (!a) return falha(ARQUIVO_NAO_ENCONTRADO);
     const url = a.caminho ? await linkAssinado(a.caminho) : linkHttps(a.urlOrigem);
     return url ? { ok: true, url } : falha("Não foi possível abrir o arquivo. Tente de novo.");
