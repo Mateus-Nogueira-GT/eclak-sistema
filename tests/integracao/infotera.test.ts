@@ -233,6 +233,24 @@ describe("vincularNa", () => {
     expect(await db.select().from(reservasOperadora)).toHaveLength(1);
   });
 
+  it("reserva presa a viagem excluída é liberada: vincula na nova e desvincula a antiga, com auditoria", async () => {
+    const antigo = await vinculoOk();
+    await db.update(viagens).set({ excluidoEm: new Date() }).where(eq(viagens.id, c.viagem.id));
+    const b = await criarViagem(c.consultor.id);
+    const r = await vincular(c.diretor, b.id, c.reserva);
+    expect(r.ok).toBe(true);
+    const [a] = await db.select().from(reservasOperadora).where(eq(reservasOperadora.id, antigo));
+    expect(a.desvinculadaEm).not.toBeNull();
+    expect(a.desvinculadaPor).toBe(c.diretor.id);
+    const ativos = await db.select().from(reservasOperadora).where(isNull(reservasOperadora.desvinculadaEm));
+    expect(ativos.map((x) => x.viagemId)).toEqual([b.id]);
+    const [aud] = await db
+      .select()
+      .from(auditoria)
+      .where(and(eq(auditoria.tabela, "reservas_operadora"), eq(auditoria.acao, "excluir"), eq(auditoria.registroId, antigo)));
+    expect(aud).toMatchObject({ usuarioId: c.diretor.id });
+  });
+
   it("duas pessoas ao mesmo tempo em viagens diferentes: uma vincula, a outra recebe a mensagem", async () => {
     const outra = await criarViagem(c.consultor.id);
     const rs = await Promise.all([vincular(c.diretor, c.viagem.id, c.reserva), vincular(c.operacional, outra.id, c.reserva)]);

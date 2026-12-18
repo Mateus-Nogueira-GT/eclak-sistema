@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { and, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import { OPERADORAS_INFOTERA, type OperadoraInfotera, type ReservaNormalizada } from "@/domain/infotera";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { registrarAuditoria } from "@/server/auditoria";
@@ -185,6 +185,48 @@ async function mensagemJaVinculadaNa(tx: Transacao, operadora: OperadoraInfotera
 }
 
 /**
+ * Vínculo ativo da mesma reserva numa viagem EXCLUÍDA não prende a reserva: é desvinculado aqui (com auditoria
+ * `excluir`), na mesma transação e antes do insert. Viagem não excluída continua decidida pelo índice único.
+ */
+async function liberarDeViagemExcluidaNa(
+  tx: Transacao,
+  u: UsuarioAtual,
+  operadora: OperadoraInfotera,
+  reservaId: string,
+  agora: Date,
+): Promise<void> {
+  const presos = await tx
+    .select({ id: reservasOperadora.id, viagemId: reservasOperadora.viagemId })
+    .from(reservasOperadora)
+    .innerJoin(viagens, eq(viagens.id, reservasOperadora.viagemId))
+    .where(
+      and(
+        eq(reservasOperadora.operadora, operadora),
+        eq(reservasOperadora.reservaId, reservaId),
+        isNull(reservasOperadora.desvinculadaEm),
+        isNotNull(viagens.excluidoEm),
+      ),
+    )
+    .for("update", { of: reservasOperadora });
+  for (const p of presos) {
+    const soltos = await tx
+      .update(reservasOperadora)
+      .set({ desvinculadaEm: agora, desvinculadaPor: u.id })
+      .where(and(eq(reservasOperadora.id, p.id), isNull(reservasOperadora.desvinculadaEm)))
+      .returning({ id: reservasOperadora.id });
+    if (soltos.length === 0) continue;
+    await registrarAuditoria(tx, {
+      usuarioId: u.id,
+      tabela: "reservas_operadora",
+      registroId: p.id,
+      acao: "excluir",
+      antes: { operadora, reservaId, viagemId: p.viagemId, desvinculadaEm: null, motivo: "viagem excluída" },
+      depois: { desvinculadaEm: agora, desvinculadaPor: u.id },
+    });
+  }
+}
+
+/**
  * Vincula a reserva (já lida da operadora, fora da transação) à viagem: confere viagem e permissão (R-I3) e os itens
  * escolhidos, grava vínculo, serviços, arquivos pendentes e a auditoria. A reserva ativa em outra viagem é decidida
  * pelo índice único parcial (savepoint), mesmo com duas pessoas ao mesmo tempo.
@@ -211,6 +253,7 @@ export async function vincularNa(
   if (!(await itensDaViagemNa(tx, viagemId, associacoes.map(([, id]) => id)))) return ITEM_NAO_ENCONTRADO;
 
   const agora = new Date();
+  await liberarDeViagemExcluidaNa(tx, u, operadora, reserva.reservaId, agora);
   let vinculoId: string;
   try {
     vinculoId = await tx.transaction(async (sp) => {
