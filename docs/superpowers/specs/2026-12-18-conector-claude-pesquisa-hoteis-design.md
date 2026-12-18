@@ -198,3 +198,17 @@ As instruções do servidor descrevem o que o conector faz e o formato da pesqui
    - com uma cotação anexada, pesquisa os hotéis e salva;
    - a pesquisa aparece na viagem.
 3. Se o painel do Chrome não juntar imagem, navegação e conector numa conversa, o fluxo continua no claude.ai, com a busca na web do próprio Claude. Isso vai para o HANDOFF.
+
+## Emendas da execução (18/12)
+
+Mudanças de comportamento da revisão final da branch. Valem por cima das seções acima, que ficam como foram desenhadas.
+
+- **Limpeza de clientes (§6.1):** só sai o cliente registrado há mais de 30 dias, sem nenhuma concessão (viva, vencida ou revogada) e sem código criado nos últimos 30 dias (no lugar de "24 h sem concessão").
+- **Limpeza de códigos e tokens:** o cron `integracoes` apaga os códigos vencidos há mais de 30 dias e os tokens vencidos há mais de 1 dia. As concessões ficam, como histórico. O JSON do cron traz `conector: { clientesApagados, codigosApagados, tokensApagados }`.
+- **Corpo e registro (§6.3):** registro e token aceitam corpo de até 16 KB, pelo `Content-Length` ou contando os bytes lidos (413 `invalid_request` acima). No máximo 60 clientes registrados por hora, somando todos (429 `temporarily_unavailable` acima).
+- **`resource` (§6.3):** opcional no pedido de autorização e na troca do código. Ausente, vale o único recurso (`<site>/api/mcp`; na troca, o gravado no código). Informado, tem de ser exatamente ele.
+- **`token_endpoint_auth_method` (§6.3):** qualquer valor é aceito no registro, que registra e devolve `none` (RFC 7591 §3.2.1).
+- **`volta` do login:** aceita `://` na consulta (o `redirect_uri` do pedido chega cru). Continuam recusados o começo `//`, a barra invertida e os caracteres de controle.
+- **Desligado (§6.3):** as rotas do MCP, do OAuth e dos metadados respondem 404 em qualquer método. Ligado, os métodos não atendidos respondem 405 com `Allow` (OPTIONS inclusive). O 401 `invalid_client` não leva mais `WWW-Authenticate: Basic`.
+- **Conexões no Admin (§6.5):** as conexões de quem foi desativado continuam listadas, com "pessoa desativada" ao lado do nome (revogar ainda importa se a pessoa for reativada).
+- **Máscara de nomes (§3 e §6.4):** o Claude não recebe nome como campo. No texto livre, o grupo do cliente, o nome completo e a forma primeiro nome mais último nome de cada pessoa do cadastro viram `[NOME]`; os e-mails viram `[EMAIL]`. Um primeiro nome sozinho escrito no texto livre pode passar.

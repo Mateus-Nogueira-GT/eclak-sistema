@@ -559,21 +559,20 @@ export async function limparClientesSemConcessao(agora: Date = new Date()): Prom
 }
 
 /**
- * Apaga os códigos e os tokens vencidos há mais de 1 dia. As concessões ficam (histórico do Admin). Um token de
- * renovação usado mas ainda no prazo não sai: é ele que denuncia o reuso (R-C4); depois que vence, a concessão também
- * venceu e o reuso não importa mais.
+ * Apaga os códigos vencidos há mais de 30 dias (a limpeza de clientes olha os códigos dos últimos 30 dias) e os tokens
+ * vencidos há mais de 1 dia. As concessões ficam (histórico do Admin). Um token de renovação usado mas ainda no prazo não
+ * sai: é ele que denuncia o reuso (R-C4); depois que vence, a concessão também venceu e o reuso não importa mais.
  */
 export async function limparCodigosETokensVencidos(
   agora: Date = new Date(),
 ): Promise<{ codigosApagados: number; tokensApagados: number }> {
-  const limite = new Date(agora.getTime() - DIA_MS);
   const codigos = await db
     .delete(conectorCodigos)
-    .where(lt(conectorCodigos.expiraEm, limite))
+    .where(lt(conectorCodigos.expiraEm, new Date(agora.getTime() - 30 * DIA_MS)))
     .returning({ h: conectorCodigos.codigoHash });
   const tokens = await db
     .delete(conectorTokens)
-    .where(lt(conectorTokens.expiraEm, limite))
+    .where(lt(conectorTokens.expiraEm, new Date(agora.getTime() - DIA_MS)))
     .returning({ h: conectorTokens.tokenHash });
   return { codigosApagados: codigos.length, tokensApagados: tokens.length };
 }

@@ -799,7 +799,7 @@ describe("limparClientesSemConcessao", () => {
 });
 
 describe("limparCodigosETokensVencidos", () => {
-  it("apaga códigos e tokens vencidos há mais de 1 dia; mantém os recentes, o refresh usado e as concessões", async () => {
+  it("apaga códigos vencidos há mais de 30 dias e tokens vencidos há mais de 1 dia; mantém o resto e as concessões", async () => {
     const agora = new Date();
     const u = await usuario();
     const antiga = await conectar(u);
@@ -815,14 +815,15 @@ describe("limparCodigosETokensVencidos", () => {
     const doisDias = new Date(agora.getTime() - 2 * 86_400_000);
     await db.update(conectorTokens).set({ expiraEm: doisDias }).where(eq(conectorTokens.concessaoId, cAntiga.id));
     await db.update(conectorConcessoes).set({ expiraEm: doisDias }).where(eq(conectorConcessoes.id, cAntiga.id));
-    // Os códigos das duas conexões já usados e vencidos há 2 dias; o da pendente segue no prazo.
+    // Códigos ficam 30 dias depois de vencer (a limpeza de clientes olha os códigos dos últimos 30 dias): o vencido há
+    // 31 dias sai; o vencido há 2 dias e o da pendente, no prazo, ficam.
     await db
       .update(conectorCodigos)
-      .set({ expiraEm: doisDias })
+      .set({ expiraEm: new Date(agora.getTime() - 31 * 86_400_000) })
       .where(eq(conectorCodigos.codigoHash, hashDe(antiga.code)));
     await db
       .update(conectorCodigos)
-      .set({ expiraEm: new Date(agora.getTime() - 12 * 3_600_000) })
+      .set({ expiraEm: doisDias })
       .where(eq(conectorCodigos.codigoHash, hashDe(atual.code)));
     // Um refresh usado mas ainda no prazo (a conexão atual renovada) não sai: é ele que denuncia o reuso.
     const atualRenovada = await trocarToken(formRenovar(atual.tokens.refresh_token, atual.clientId), cfg());

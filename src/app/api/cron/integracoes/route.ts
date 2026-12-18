@@ -8,8 +8,8 @@ import { processarFila } from "@/server/integracoes/fila";
 // Chamado pelo serviço cron do Railway: `POST` com `Authorization: Bearer <CRON_SECRET>`. Manda o que está na fila
 // das integrações (pendentes cuja próxima tentativa chegou), limpa propostas/anexos vencidos do chat e, com a
 // Infotera (New Age) configurada, consulta as reservas vinculadas às viagens. Também limpa o Conector do Claude: os
-// clientes registrados há mais de 30 dias sem concessão nem código recente, e os códigos e tokens vencidos há mais de
-// 1 dia.
+// clientes registrados há mais de 30 dias sem concessão nem código recente, os códigos vencidos há mais de 30 dias e os
+// tokens vencidos há mais de 1 dia.
 export async function POST(request: Request): Promise<Response> {
   const recusa = exigirCron(request);
   if (recusa) return recusa;
