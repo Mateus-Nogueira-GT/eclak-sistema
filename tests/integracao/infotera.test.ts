@@ -1730,6 +1730,24 @@ describe("segunda revisão de 18/12/2026", () => {
     expect(depois.find((a) => a.urlOrigem === NOVO)).toMatchObject({ tipo: "voucher" });
   });
 
+  it("o teto não desfaz o 'uma vez restrito, continua': documento restrito antigo não sai para dar lugar e não volta como voucher", async () => {
+    const id = await vinculoOk();
+    const url = (i: number) => `https://voucher.exemplo.test/antigo/${i}.pdf`;
+    const antigos = Array.from({ length: 38 }, (_, i) => ({ type: "VOUCHER", url: url(i) }));
+    // Vínculo cheio: a confirmação da fixture (restrita) + o voucher + 38 vouchers antigos.
+    expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": { ...fixture, attachments: [...fixture.attachments, ...antigos] } } }).buscar, semCopiar)).toBe("ok");
+    // Uma leitura só com 5 arquivos novos: saem vouchers antigos, a confirmação (restrita) fica.
+    const novos = Array.from({ length: 5 }, (_, i) => ({ type: "VOUCHER", url: `https://voucher.exemplo.test/novo/${i}.pdf` }));
+    expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": { ...fixture, urlVoucher: novos[0].url, attachments: novos } } }).buscar, semCopiar)).toBe("ok");
+    const depois = await arquivosDe(id);
+    expect(depois).toHaveLength(40);
+    expect(depois.find((a) => a.urlOrigem === CONFIRMACAO)).toMatchObject({ tipo: "confirmacao" });
+    for (const n of novos) expect(depois.some((a) => a.urlOrigem === n.url)).toBe(true);
+    // A mesma URL da confirmação volta classificada como voucher: continua restrita.
+    expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": { ...fixture, attachments: [{ type: "VOUCHER", url: CONFIRMACAO }] } } }).buscar, semCopiar)).toBe("ok");
+    expect((await arquivosDe(id)).find((a) => a.urlOrigem === CONFIRMACAO)).toMatchObject({ tipo: "confirmacao" });
+  });
+
   it("P2: o envio ao Storage que estoura o prazo no último arquivo aparece como parada por prazo", async () => {
     const id = await vinculoOk();
     await db.delete(reservasOperadoraArquivos).where(and(eq(reservasOperadoraArquivos.reservaOperadoraId, id), eq(reservasOperadoraArquivos.urlOrigem, CONFIRMACAO)));

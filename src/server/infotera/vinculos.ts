@@ -227,18 +227,25 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
   }
   if (porHash.size === 0) return;
   const gravadosArq = await tx
-    .select({ id: reservasOperadoraArquivos.id, hash: reservasOperadoraArquivos.urlHash, caminho: reservasOperadoraArquivos.caminho })
+    .select({
+      id: reservasOperadoraArquivos.id,
+      hash: reservasOperadoraArquivos.urlHash,
+      caminho: reservasOperadoraArquivos.caminho,
+      tipo: reservasOperadoraArquivos.tipo,
+    })
     .from(reservasOperadoraArquivos)
     .where(eq(reservasOperadoraArquivos.reservaOperadoraId, vinculoId))
     .orderBy(reservasOperadoraArquivos.criadoEm, reservasOperadoraArquivos.id);
   const conhecidos = new Set(gravadosArq.map((a) => a.hash));
   // URLs novas desta leitura, o voucher primeiro (é o que todo perfil abre).
   const novas = [...porHash].filter(([hash]) => !conhecidos.has(hash)).sort((a, b) => Number(b[1].tipo === "voucher") - Number(a[1].tipo === "voucher"));
-  // Teto de linhas por vínculo (a operadora pode mandar uma URL nova a cada leitura). Sem vaga, sai primeiro o que
-  // não está mais na reserva e nunca foi copiado, do mais antigo para o mais novo: o arquivo atual tem prioridade sobre
-  // um link que a operadora já não manda. Arquivo com cópia não é apagado aqui.
+  // Teto de linhas por vínculo (a operadora pode mandar uma URL nova a cada leitura). Sem vaga, sai o VOUCHER que não
+  // está mais na reserva e nunca foi copiado, do mais antigo para o mais novo: o arquivo atual tem prioridade sobre um
+  // link que a operadora já não manda. Arquivo com cópia não é apagado aqui, e documento restrito (confirmação,
+  // contrato, recibo) nunca sai: a linha é a memória de que aquela URL é restrita (se saísse, a mesma URL poderia
+  // voltar depois como voucher, aberta a todos).
   const falta = gravadosArq.length + novas.length - MAXIMO_ARQUIVOS;
-  const saem = falta > 0 ? gravadosArq.filter((a) => a.caminho === null && !porHash.has(a.hash)).slice(0, falta) : [];
+  const saem = falta > 0 ? gravadosArq.filter((a) => a.tipo === "voucher" && a.caminho === null && !porHash.has(a.hash)).slice(0, falta) : [];
   if (saem.length > 0) {
     await tx.delete(reservasOperadoraArquivos).where(inArray(reservasOperadoraArquivos.id, saem.map((a) => a.id)));
   }
