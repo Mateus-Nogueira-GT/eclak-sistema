@@ -244,15 +244,16 @@ function ehReservaJaVinculada(e: unknown): boolean {
   return false;
 }
 
-async function mensagemJaVinculadaNa(tx: Transacao, operadora: OperadoraInfotera, reservaId: string): Promise<FalhaVinculo> {
+async function mensagemJaVinculadaNa(tx: Transacao, operadora: OperadoraInfotera, reservaId: string, viagemId: string): Promise<FalhaVinculo> {
   const [v] = await tx
-    .select({ codigo: clientes.codigo, seq: viagens.seq })
+    .select({ codigo: clientes.codigo, seq: viagens.seq, viagemId: viagens.id })
     .from(reservasOperadora)
     .innerJoin(viagens, eq(viagens.id, reservasOperadora.viagemId))
     .innerJoin(clientes, eq(clientes.id, viagens.clienteId))
     .where(
       and(eq(reservasOperadora.operadora, operadora), eq(reservasOperadora.reservaId, reservaId), isNull(reservasOperadora.desvinculadaEm)),
     );
+  if (v?.viagemId === viagemId) return { ok: false, erro: "Esta reserva já está vinculada a esta viagem" };
   return {
     ok: false,
     erro: v ? `Esta reserva já está vinculada à ${formatarCodigoViagem(v.codigo, v.seq)}` : "Esta reserva já está vinculada a outra viagem",
@@ -339,7 +340,7 @@ export async function vincularNa(
       return linha.id;
     });
   } catch (e) {
-    if (ehReservaJaVinculada(e)) return mensagemJaVinculadaNa(tx, operadora, reserva.reservaId);
+    if (ehReservaJaVinculada(e)) return mensagemJaVinculadaNa(tx, operadora, reserva.reservaId, viagemId);
     throw erroSemDados(e);
   }
 

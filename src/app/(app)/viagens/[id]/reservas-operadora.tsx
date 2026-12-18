@@ -65,6 +65,16 @@ function dinheiro(centavos: bigint | null | undefined, moeda: string | null): st
   return `${negativo ? "-" : ""}${moeda ? `${moeda} ` : ""}${texto}`;
 }
 
+/** "Passeio: Sintra"; quando a operadora não manda o nome (trem, ônibus), só a categoria, sem "Trem: Trem". */
+function tituloDoServico(s: { categoria: CategoriaServico; descricao: string }): { categoria: string; nome: string | null } {
+  const categoria = ROTULO_CATEGORIA[s.categoria];
+  return { categoria, nome: s.descricao.trim().toLowerCase() === categoria.toLowerCase() ? null : s.descricao };
+}
+const textoDoServico = (s: { categoria: CategoriaServico; descricao: string }): string => {
+  const t = tituloDoServico(s);
+  return t.nome ? `${t.categoria}: ${t.nome}` : t.categoria;
+};
+
 function periodo(inicio: string | null, fim: string | null): string {
   if (!inicio && !fim) return "Sem data";
   if (!fim || fim === inicio) return dataBr(inicio ?? fim);
@@ -283,8 +293,8 @@ function ServicoLinha({
       <div className="min-w-0">
         <RotuloCelular>Serviço</RotuloCelular>
         <p className="break-words">
-          <span className="font-semibold text-texto">{ROTULO_CATEGORIA[s.categoria]}</span>
-          <span className="text-texto">: {s.descricao}</span>
+          <span className="font-semibold text-texto">{tituloDoServico(s).categoria}</span>
+          {tituloDoServico(s).nome && <span className="text-texto">: {tituloDoServico(s).nome}</span>}
         </p>
         {(s.localizador || (s.rotuloStatus && s.status !== statusDaReserva)) && (
           <p className="mt-0.5 break-words text-[12.5px] text-cinza">
@@ -349,7 +359,12 @@ function ServicoLinha({
               ) : (
                 <span className="num text-cinza">—</span>
               )}
-              {s.valores?.somaDe && <span className="mt-0.5 block text-[11.5px] text-cinza">soma de {s.valores.somaDe} serviços neste item</span>}
+              {s.valores?.somaDe && (
+                <span className="mt-0.5 block text-[11.5px] text-cinza">
+                  soma de {s.valores.somaDe} serviços neste item
+                  {s.valores.somaEmReservas ? `, em ${s.valores.somaEmReservas} reservas` : ""}
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -469,7 +484,7 @@ function ResumoLinha({ r, acao }: { r: ResumoReserva; acao: ReactNode }) {
         <p className="mt-0.5 break-words text-[13px] text-texto">{r.nomes.length > 0 ? r.nomes.join(", ") : "Sem nomes"}</p>
         {r.servicos.length > 0 && (
           <p className="mt-0.5 break-words text-[12.5px] text-cinza">
-            {r.servicos.map((s) => `${ROTULO_CATEGORIA[s.categoria]}: ${s.descricao}`).join(" · ")}
+            {r.servicos.map(textoDoServico).join(" · ")}
           </p>
         )}
       </div>
@@ -711,7 +726,8 @@ function PreviaDoVinculoJanela({
               <li key={s.chave} className="grid gap-x-4 gap-y-2 px-4 py-3 text-[13.5px] md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                 <div className="min-w-0">
                   <p className="break-words">
-                    <span className="font-semibold">{ROTULO_CATEGORIA[s.categoria]}</span>: {s.descricao}
+                    <span className="font-semibold">{tituloDoServico(s).categoria}</span>
+                    {tituloDoServico(s).nome && <>: {tituloDoServico(s).nome}</>}
                   </p>
                   <p className="mt-0.5 break-words text-[12.5px] tabular-nums text-cinza">
                     {periodo(s.inicio, s.fim)}

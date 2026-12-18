@@ -51,6 +51,8 @@ export type ValoresServicoNaViagem = {
    * sozinho contra a cotação inteira daria uma diferença falsa): quantos serviços entraram na soma. Ausente = só este.
    */
   somaDe?: number;
+  /** Em quantas reservas desta viagem estão os serviços somados, quando é mais de uma (pode ser reserva em dobro). */
+  somaEmReservas?: number;
 };
 
 export type ServicoNaViagem = {
@@ -274,13 +276,13 @@ async function acrescentarValores(reservas: ReservaNaViagem[]): Promise<void> {
 
   // Serviços vivos (reserva e serviço fora de cancelado/expirado/negado/removido) por item: a cotação do item é
   // comparada com a soma deles. Um serviço sem valor ou em outra moeda no grupo deixa o grupo sem comparação.
-  const vivosPorItem = new Map<string, { moeda: string | null; custo: bigint | null }[]>();
+  const vivosPorItem = new Map<string, { moeda: string | null; custo: bigint | null; reserva: string }[]>();
   const vivo = (r: ReservaNaViagem, s: ServicoNaViagem) => !r.statusFinal && s.status !== "REMOVIDO" && !(s.status && ehStatusFinal(s.status));
   for (const r of reservas) {
     for (const s of r.servicos) {
       const l = porId.get(s.id);
       if (!l || !s.itemId || !vivo(r, s)) continue;
-      vivosPorItem.set(s.itemId, [...(vivosPorItem.get(s.itemId) ?? []), { moeda: l.moeda, custo: l.valorVenda ?? l.valorNet }]);
+      vivosPorItem.set(s.itemId, [...(vivosPorItem.get(s.itemId) ?? []), { moeda: l.moeda, custo: l.valorVenda ?? l.valorNet, reserva: r.id }]);
     }
   }
 
@@ -315,7 +317,11 @@ async function acrescentarValores(reservas: ReservaNaViagem[]): Promise<void> {
         valores.cotado = comparavel?.valorOriginal ?? null;
         const soma = grupo.reduce((total, g) => total + (g.custo ?? 0n), 0n);
         valores.diferenca = comparavel ? (divergencia({ ...normalizado, valorVenda: soma, valorNet: null }, comparavel)?.diferenca ?? null) : null;
-        if (comparavel && grupo.length > 1) valores.somaDe = grupo.length;
+        if (comparavel && grupo.length > 1) {
+          valores.somaDe = grupo.length;
+          const emReservas = new Set(grupo.map((g) => g.reserva)).size;
+          if (emReservas > 1) valores.somaEmReservas = emReservas;
+        }
       }
       s.valores = valores;
     }

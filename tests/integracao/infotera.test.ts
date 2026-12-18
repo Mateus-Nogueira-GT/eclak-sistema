@@ -1551,6 +1551,9 @@ describe("revisão de 18/12/2026", () => {
     const valores = async () =>
       Object.fromEntries((await como(c.diretor, () => reservasDaViagem(c.viagem.id))).reservas[0].servicos.filter((x) => x.categoria === "transfer").map((x) => [x.descricao, x.valores]));
 
+    // Vincular de novo a mesma reserva na mesma viagem: a mensagem fala desta viagem, não de um código.
+    expect(await vincular(c.consultor, c.viagem.id, r)).toEqual({ ok: false, erro: "Esta reserva já está vinculada a esta viagem" });
+
     // 80 + 80 = 160 contra a cotação de 150: +10,00 (cada um sozinho daria −70,00, falso).
     const juntos = { moeda: "EUR", reservado: 8000n, cotado: 15000n, diferenca: 1000n, somaDe: 2 };
     expect(await valores()).toEqual({ Chegada: juntos, Saída: juntos });
