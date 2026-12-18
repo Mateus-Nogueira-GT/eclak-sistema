@@ -17,12 +17,14 @@ import { cabecalhoDaViagem } from "@/server/queries/operacao";
 import { reembolsosDaViagem } from "@/server/queries/reembolsos";
 import { obterVendaOperacional, obterViagemVendida } from "@/server/queries/vendas";
 import { previaDaNegociacao } from "@/server/queries/negociacoes";
+import { pesquisasDaViagem } from "@/server/queries/pesquisas-hoteis";
 import { reservasDaViagem } from "@/server/queries/reservas-operadora";
 import { cadastroDaViagem, obterPrecificacao } from "@/server/queries/viagens";
 import { ReembolsosDaViagem } from "../../financeiro/reembolsos/reembolsos";
 import { CaixaExperiencia } from "./caixa-experiencia";
 import { BlocoNegociacao, PreviaEfeito } from "./negociacao";
 import { Painel, type Extras } from "./painel";
+import { PesquisasHoteis } from "./pesquisas-hoteis";
 import { ReservasOperadora } from "./reservas-operadora";
 import { SelosDoCliente } from "./selos-cliente";
 import { Trilha } from "./trilha";
@@ -149,6 +151,18 @@ async function reservasProtegidas(viagemId: string): Promise<Awaited<ReturnType<
   }
 }
 
+/** A seção "Pesquisas de hotéis" também não derruba a página: se a consulta falhar, ela não aparece. */
+async function pesquisasProtegidas(viagemId: string): Promise<Awaited<ReturnType<typeof pesquisasDaViagem>> | null> {
+  try {
+    return await pesquisasDaViagem(viagemId);
+  } catch (e) {
+    unstable_rethrow(e);
+    if (e instanceof ErroAcesso) throw e;
+    console.error("Erro ao montar as pesquisas de hotéis da viagem", { erro: e instanceof Error ? e.name : typeof e });
+    return null;
+  }
+}
+
 export default async function Pagina({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ criada?: string | string[] }> }) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   const usuario = await exigirPerfil();
@@ -160,11 +174,13 @@ export default async function Pagina({ params, searchParams }: { params: Promise
   const agora = instanteDoServidor();
   const secaoReservas = (dados: Awaited<ReturnType<typeof reservasProtegidas>>) =>
     dados ? <ReservasOperadora viagemId={id} dados={dados} itens={itensParaAssociar(ficha)} agora={agora} /> : null;
+  const secaoPesquisas = (dados: Awaited<ReturnType<typeof pesquisasProtegidas>>) =>
+    dados ? <PesquisasHoteis codigo={ficha.codigo} dados={dados} /> : null;
 
   if (ficha.status === "vendida") {
     const estrategico = veCamadaEstrategica(usuario.perfil);
     const negociacao = ficha.negociacao;
-    const [cabecalho, caixa, editor, previa, reservas] = await Promise.all([
+    const [cabecalho, caixa, editor, previa, reservas, pesquisas] = await Promise.all([
       cabecalhoDaViagem(id),
       caixaDaViagem(id),
       // Com a negociação em andamento: as pessoas do cliente (passageiros e nomes da prévia) e, aberta, o editor.
@@ -172,6 +188,7 @@ export default async function Pagina({ params, searchParams }: { params: Promise
       // Prévia "Efeito na venda": só para a camada estratégica (a query exige o perfil).
       negociacao && estrategico ? previaProtegida(id) : null,
       reservasProtegidas(id),
+      pesquisasProtegidas(id),
     ]);
     const fichaDoCliente = cadastro && !cadastro.clienteExcluido ? `/clientes/${cadastro.clienteId}` : null;
     const cab = <>{selos}<BlocoEmbarque avisos={avisos} ficha={fichaDoCliente} />{cabecalho && <Trilha viagem={cabecalho} ativa="viagem" />}</>;
@@ -225,6 +242,7 @@ export default async function Pagina({ params, searchParams }: { params: Promise
             caixa={await blocoCaixa(v.filial, v.somenteLeitura)}
             negociacao={blocoNegociacao(v.somenteLeitura)}
             reservas={secaoReservas(reservas)}
+            pesquisas={secaoPesquisas(pesquisas)}
           />
         </div>
       );
@@ -253,12 +271,13 @@ export default async function Pagina({ params, searchParams }: { params: Promise
           margemAlteradaPorReembolso={margemAlteradaDepoisDaConciliacao(v.conciliadaEm, reembolsos)}
           negociacao={blocoNegociacao(v.conciliadaEm !== null)}
           reservasOperadora={secaoReservas(reservas)}
+          pesquisasHoteis={secaoPesquisas(pesquisas)}
         />
       </div>
     );
   }
 
-  const [{ pessoas, removidos, fornecedores, extras }, reservas] = await Promise.all([dadosDoEditor(ficha), reservasProtegidas(id)]);
+  const [{ pessoas, removidos, fornecedores, extras }, reservas, pesquisas] = await Promise.all([dadosDoEditor(ficha), reservasProtegidas(id), pesquisasProtegidas(id)]);
 
   return (
     <div className="mx-auto max-w-[1240px]">
@@ -274,6 +293,7 @@ export default async function Pagina({ params, searchParams }: { params: Promise
         podeAprovar={usuario.perfil === "diretor"}
       />
       {reservas && <div className="mt-6">{secaoReservas(reservas)}</div>}
+      {pesquisas && <div className={reservas ? undefined : "mt-6"}>{secaoPesquisas(pesquisas)}</div>}
     </div>
   );
 }

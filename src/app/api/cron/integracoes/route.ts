@@ -1,4 +1,5 @@
 import { exigirCron } from "@/server/cron";
+import { limparClientesSemConcessao } from "@/server/conector/oauth";
 import { limparChat } from "@/server/ia/limpeza";
 import { PRAZO_CONSULTA_MS, sincronizarReservas } from "@/server/infotera/sincronizar";
 import { configInfotera } from "@/server/integracoes/config";
@@ -6,7 +7,8 @@ import { processarFila } from "@/server/integracoes/fila";
 
 // Chamado pelo serviço cron do Railway: `POST` com `Authorization: Bearer <CRON_SECRET>`. Manda o que está na fila
 // das integrações (pendentes cuja próxima tentativa chegou), limpa propostas/anexos vencidos do chat e, com a
-// Infotera (New Age) configurada, consulta as reservas vinculadas às viagens.
+// Infotera (New Age) configurada, consulta as reservas vinculadas às viagens. Também apaga os clientes do Conector do
+// Claude registrados há mais de 24 h que nunca ganharam concessão.
 export async function POST(request: Request): Promise<Response> {
   const recusa = exigirCron(request);
   if (recusa) return recusa;
@@ -15,7 +17,8 @@ export async function POST(request: Request): Promise<Response> {
   const r = await processarFila();
   const limpeza = await limparChat();
   const infotera = configInfotera("newage") ? { infotera: await consultarInfotera(prazoAte) } : {};
-  return Response.json({ ...r, ...limpeza, ...infotera });
+  const conector = { conector: await limparConector() };
+  return Response.json({ ...r, ...limpeza, ...infotera, ...conector });
 }
 
 /**
@@ -29,6 +32,17 @@ async function consultarInfotera(prazoAte: number): Promise<Awaited<ReturnType<t
   } catch (e) {
     const x = e as { code?: string; cause?: { code?: string } } | null;
     console.error("Falha na consulta periódica da Infotera", { code: x?.cause?.code ?? x?.code ?? "desconhecido" });
+    return { erro: "servidor" };
+  }
+}
+
+/** Apaga os clientes do Conector do Claude que nunca ganharam concessão; uma falha aqui não derruba a rota. */
+async function limparConector(): Promise<{ clientesApagados: number } | { erro: "servidor" }> {
+  try {
+    return { clientesApagados: await limparClientesSemConcessao() };
+  } catch (e) {
+    const x = e as { code?: string; cause?: { code?: string } } | null;
+    console.error("Falha na limpeza do Conector do Claude", { code: x?.cause?.code ?? x?.code ?? "desconhecido" });
     return { erro: "servidor" };
   }
 }

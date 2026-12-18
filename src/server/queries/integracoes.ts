@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import {
   ehIntegracaoFila,
   INTEGRACOES,
@@ -14,7 +14,7 @@ import {
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { exigirPerfil } from "@/server/auth";
 import { db } from "@/server/db/client";
-import { auditoria, clientes, integracaoEnvios, viagens } from "@/server/db/schema";
+import { auditoria, clientes, conectorConcessoes, integracaoEnvios, usuarios, viagens } from "@/server/db/schema";
 import { estadoIntegracao } from "@/server/integracoes/config";
 import { temTesteDeConexao } from "@/server/integracoes/testes";
 
@@ -184,4 +184,18 @@ export async function obterIntegracoes(): Promise<Integracoes> {
     ultimoTeste: testes.get(i) ?? null,
   }));
   return { cartoes, fila: { pendentes, falhas, enviadosRecentes } };
+}
+
+export type ConexaoConector = { id: string; pessoa: string; desde: Date; ultimoUso: Date | null; expiraEm: Date };
+
+/** Conexões vivas do Conector do Claude (R-C12): não revogadas e não vencidas. Só o Diretor; nunca token nem hash. */
+export async function conexoesDoConector(): Promise<ConexaoConector[]> {
+  await exigirPerfil("diretor");
+  const c = conectorConcessoes;
+  return db
+    .select({ id: c.id, pessoa: usuarios.nome, desde: c.criadaEm, ultimoUso: c.ultimoUsoEm, expiraEm: c.expiraEm })
+    .from(c)
+    .innerJoin(usuarios, eq(usuarios.id, c.usuarioId))
+    .where(and(isNull(c.revogadaEm), gt(c.expiraEm, new Date())))
+    .orderBy(desc(c.criadaEm), asc(c.id));
 }

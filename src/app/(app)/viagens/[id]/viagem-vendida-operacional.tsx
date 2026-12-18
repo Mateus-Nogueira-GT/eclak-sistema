@@ -12,9 +12,9 @@ import { Versoes } from "./versoes";
 
 /**
  * `negociacao`: o bloco "Negociação" montado pela página (sem dado financeiro), logo abaixo do bilhete. `reservas`: a
- * seção "Reservas na operadora", fora das abas (o aviso da central leva direto a ela).
+ * seção "Reservas na operadora", fora das abas (o aviso da central leva direto a ela). `pesquisas`: a seção "Pesquisas de hotéis", logo abaixo.
  */
-export function ViagemVendidaOperacional({ v, ficha, caixa, negociacao, reservas }: { v: VendaOperacional; ficha: FichaPrecificacao; caixa: ReactNode; negociacao?: ReactNode; reservas?: ReactNode }) {
+export function ViagemVendidaOperacional({ v, ficha, caixa, negociacao, reservas, pesquisas }: { v: VendaOperacional; ficha: FichaPrecificacao; caixa: ReactNode; negociacao?: ReactNode; reservas?: ReactNode; pesquisas?: ReactNode }) {
   const [aba, setAba] = useState<"venda" | "precificacao">("venda");
   const { venda } = v;
   return (
@@ -47,6 +47,7 @@ export function ViagemVendidaOperacional({ v, ficha, caixa, negociacao, reservas
         </>
       )}
       {reservas}
+      {pesquisas}
     </>
   );
 }

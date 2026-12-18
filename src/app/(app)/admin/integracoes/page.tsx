@@ -3,8 +3,9 @@ import type { ReactNode } from "react";
 import { Badge, Card, CardHeader, Eyebrow, PageHeader } from "@/components/ui";
 import { Grade } from "@/components/kit";
 import { ROTULO_CLASSE_ERRO } from "@/domain/integracoes";
-import { obterIntegracoes, type CartaoIntegracao, type EnvioLista } from "@/server/queries/integracoes";
-import { Reenviar, TestarConexao } from "./acoes";
+import { configConector } from "@/server/integracoes/config";
+import { conexoesDoConector, obterIntegracoes, type CartaoIntegracao, type ConexaoConector, type EnvioLista } from "@/server/queries/integracoes";
+import { CopiarEndereco, Reenviar, RevogarConexao, TestarConexao } from "./acoes";
 
 // Admin › Integrações: estado real (pelo ambiente; só nomes de variáveis, nunca valores), teste de conexão e fila.
 
@@ -78,7 +79,56 @@ function Rota({ metodo, caminho, quando: q, faz }: { metodo: string; caminho: st
   );
 }
 
-function CorpoDoCartao({ c, site }: { c: CartaoIntegracao; site: string }) {
+function Conexoes({ conexoes }: { conexoes: ConexaoConector[] }) {
+  return (
+    <div>
+      <Eyebrow>Conexões ativas</Eyebrow>
+      {conexoes.length === 0 ? (
+        <p className="mt-1.5 text-[13px] text-cinza">Nenhuma pessoa conectou o Claude ainda.</p>
+      ) : (
+        <ul className="mt-1.5 space-y-2">
+          {conexoes.map((x) => (
+            <li key={x.id} className="rounded-[5px] border border-linha px-3 py-2.5">
+              <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+                <div className="min-w-0 flex-1 basis-[200px]">
+                  <p className="break-words text-[14px] font-semibold text-texto">{x.pessoa}</p>
+                  <p className="mt-0.5 text-[12.5px] leading-relaxed text-cinza">
+                    Desde {dataHora(x.desde)} · {x.ultimoUso ? `último uso ${dataHora(x.ultimoUso)}` : "nunca usada"} · vale até {dataHora(x.expiraEm)}
+                  </p>
+                </div>
+                <RevogarConexao id={x.id} pessoa={x.pessoa} />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function CorpoDoConector({ c, recurso, conexoes }: { c: CartaoIntegracao; recurso: string | null; conexoes: ConexaoConector[] }) {
+  if (!c.estado.configurada || !recurso) return <Desligada faltam={c.estado.faltam} />;
+  return (
+    <div className="space-y-4">
+      <p className="text-[14px] leading-relaxed text-texto">Ligado. Cada pessoa entra com o próprio usuário do sistema e só vê o que o perfil dela permite.</p>
+      <div>
+        <Eyebrow>Endereço do conector</Eyebrow>
+        <div className="mt-1.5">
+          <CopiarEndereco url={recurso} />
+        </div>
+      </div>
+      <ol className="list-decimal space-y-1 pl-5 text-[13px] leading-relaxed text-texto">
+        <li>No Claude, abra Configurações e depois Conectores.</li>
+        <li>Escolha adicionar um conector personalizado e cole o endereço acima.</li>
+        <li>Conecte e entre com seu usuário do sistema. Depois, na conversa, anexe a cotação da operadora e peça a pesquisa dos hotéis da viagem pelo código (por exemplo, ECL-0147-01).</li>
+      </ol>
+      <Conexoes conexoes={conexoes} />
+    </div>
+  );
+}
+
+function CorpoDoCartao({ c, site, recurso, conexoes }: { c: CartaoIntegracao; site: string; recurso: string | null; conexoes: ConexaoConector[] }) {
+  if (c.integracao === "conector_claude") return <CorpoDoConector c={c} recurso={recurso} conexoes={conexoes} />;
   if (c.integracao === "hotelaria") {
     return (
       <p className="text-[14px] leading-relaxed text-texto">
@@ -144,7 +194,7 @@ const SO_LEITURA: Partial<Record<CartaoIntegracao["integracao"], string>> = {
     "O teste só lê a pasta raiz. Para os envios e ações pelo chat, a conta de serviço precisa ser Editor (ou Gerente de conteúdo) do drive compartilhado.",
 };
 
-function Cartao({ c, site }: { c: CartaoIntegracao; site: string }) {
+function Cartao({ c, site, recurso, conexoes }: { c: CartaoIntegracao; site: string; recurso: string | null; conexoes: ConexaoConector[] }) {
   const ligada = c.estado.configurada;
   return (
     <Card className="flex flex-col pb-5">
@@ -154,7 +204,7 @@ function Cartao({ c, site }: { c: CartaoIntegracao; site: string }) {
         right={<Badge tom={ligada ? "verde" : "cinza"}>{ligada ? (c.integracao === "agendador" ? "Ligado" : "Ligada") : "Desligada"}</Badge>}
       />
       <div className="mt-4 px-6">
-        <CorpoDoCartao c={c} site={site} />
+        <CorpoDoCartao c={c} site={site} recurso={recurso} conexoes={conexoes} />
       </div>
     </Card>
   );
@@ -197,6 +247,8 @@ function Secao({ titulo, vazio, children, vazia }: { titulo: string; vazio: stri
 
 export default async function Pagina() {
   const { cartoes, fila } = await obterIntegracoes();
+  const recurso = configConector()?.recurso ?? null;
+  const conexoes = recurso ? await conexoesDoConector() : [];
   const semAgendador = cartoes.some((c) => c.integracao === "agendador" && !c.estado.configurada);
   const site = (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/+$/, "");
 
@@ -206,7 +258,7 @@ export default async function Pagina() {
 
       <div className="mb-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
         {cartoes.map((c) => (
-          <Cartao key={c.integracao} c={c} site={site} />
+          <Cartao key={c.integracao} c={c} site={site} recurso={recurso} conexoes={conexoes} />
         ))}
       </div>
 
