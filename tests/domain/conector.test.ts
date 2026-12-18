@@ -75,6 +75,40 @@ describe("voltaSegura", () => {
   });
 });
 
+describe("voltaSegura: controle e codificação", () => {
+  it.each(["/\t/evil.test", "/\n/evil.test", "/\r/evil.test", "/a\u0000b", "/a\u007fb"])("recusa %j", (v) => {
+    expect(voltaSegura(v)).toBeNull();
+  });
+  it("mantém %2F%2F como caminho interno (o navegador não decodifica o caminho)", () => {
+    expect(voltaSegura("/%2F%2Fevil.test")).toBe("/%2F%2Fevil.test");
+  });
+});
+
+describe("mensagens de formato", () => {
+  const semPrecoWeb = () => {
+    const { preco_web: _, ...resto } = ficha();
+    return resto;
+  };
+  it("preco_web omitido", () => {
+    expect(mensagens(pesquisa([semPrecoWeb()]))).toContain("fichas[0].preco_web: ");
+  });
+  it("preco_web como texto", () => {
+    expect(mensagens(pesquisa([ficha({ preco_web: "180" })]))).toContain("fichas[0].preco_web: use um objeto");
+  });
+  it("preco_cotacao como texto", () => {
+    expect(mensagens(pesquisa([ficha({ preco_cotacao: "x" })]))).toContain("fichas[0].preco_cotacao: use um objeto");
+  });
+  it("ficha número", () => {
+    expect(mensagens(pesquisa([ficha(), 5]))).toContain("fichas[1]: use um objeto");
+  });
+  it.each([null, "x", 5])("raiz %j", (v) => {
+    expect(mensagens(v)).toContain("pesquisa: envie um objeto");
+  });
+  it("nenhuma mensagem em inglês", () => {
+    expect(mensagens(pesquisa([semPrecoWeb()]))).not.toMatch(/Invalid|expected/);
+  });
+});
+
 describe("pesquisaSchema", () => {
   it("aceita pesquisa válida com preco_web nulo", () => {
     expect(pesquisaSchema.safeParse(pesquisa()).success).toBe(true);

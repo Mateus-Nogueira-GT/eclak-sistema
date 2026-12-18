@@ -34,6 +34,7 @@ export function retornoPermitido(uri: string): boolean {
 export function voltaSegura(v: unknown): string | null {
   if (typeof v !== "string" || v.length > 2000) return null;
   if (!v.startsWith("/")) return null;
+  if (/[\u0000-\u001f\u007f]/.test(v)) return null;
   if (v.startsWith("//") || v.includes("\\") || v.includes("://")) return null;
   return v;
 }
@@ -55,12 +56,13 @@ function caminho(path: readonly PropertyKey[]): string {
   for (const p of path) {
     s += typeof p === "number" ? `[${p}]` : s ? `.${String(p)}` : String(p);
   }
-  return s;
+  return s || "pesquisa";
 }
 
 /** Mensagem "campo.caminho: formato esperado", para o Claude corrigir sozinho. */
 function msg(formato: string) {
-  return (iss: { path?: readonly PropertyKey[] }) => `${caminho(iss.path ?? [])}: ${formato}`;
+  return (iss: { path?: readonly PropertyKey[] }) =>
+    `${caminho(iss.path ?? [])}: ${formato}`;
 }
 
 const texto = (max: number) =>
@@ -70,20 +72,31 @@ const texto = (max: number) =>
 
 const linkHttps = z
   .string({ error: msg("use um link que comece com https://") })
-  .max(LIMITES_PESQUISA.link, { error: msg(`use até ${LIMITES_PESQUISA.link} caracteres`) })
+  .max(LIMITES_PESQUISA.link, {
+    error: msg(`use até ${LIMITES_PESQUISA.link} caracteres`),
+  })
   .refine((s) => /^https:\/\/[^\s]+$/.test(s), {
     error: msg("use um link que comece com https:// e sem espaços"),
   });
 
-export const precoSchema = z.object({
-  moeda: z
-    .string({ error: msg("use o código de 3 letras maiúsculas, como EUR") })
-    .regex(/^[A-Z]{3}$/, { error: msg("use o código de 3 letras maiúsculas, como EUR") }),
-  valor: z
-    .string({ error: msg("use número com ponto, como 1234.50") })
-    .regex(/^\d{1,9}(\.\d{1,2})?$/, { error: msg("use número com ponto, como 1234.50") }),
-  base: z.enum(["por_noite", "total"], { error: msg('use "por_noite" ou "total"') }),
-});
+export const precoSchema = z.object(
+  {
+    moeda: z
+      .string({ error: msg("use o código de 3 letras maiúsculas, como EUR") })
+      .regex(/^[A-Z]{3}$/, {
+        error: msg("use o código de 3 letras maiúsculas, como EUR"),
+      }),
+    valor: z
+      .string({ error: msg("use número com ponto, como 1234.50") })
+      .regex(/^\d{1,9}(\.\d{1,2})?$/, {
+        error: msg("use número com ponto, como 1234.50"),
+      }),
+    base: z.enum(["por_noite", "total"], {
+      error: msg('use "por_noite" ou "total"'),
+    }),
+  },
+  { error: msg("use um objeto {moeda, valor, base}, ou null se não houver") },
+);
 
 export const precoWebSchema = precoSchema.extend({
   site: texto(100),
@@ -91,29 +104,43 @@ export const precoWebSchema = precoSchema.extend({
   datas: texto(100),
 });
 
-export const fichaSchema = z.object({
-  nome: texto(LIMITES_PESQUISA.nome).min(1, { error: msg("informe o nome do hotel") }),
-  categoria: texto(100).nullish(),
-  endereco: texto(300).nullish(),
-  avaliacao: texto(50).nullish(),
-  avaliacao_fonte: texto(100).nullish(),
-  preco_web: precoWebSchema.nullable(),
-  preco_cotacao: precoSchema.nullable(),
-  pontos_atencao: texto(LIMITES_PESQUISA.pontosAtencao).nullish(),
-  links: z
-    .array(linkHttps, { error: msg("use uma lista de links https://") })
-    .max(LIMITES_PESQUISA.links, { error: msg(`use até ${LIMITES_PESQUISA.links} links`) }),
-});
+export const fichaSchema = z.object(
+  {
+    nome: texto(LIMITES_PESQUISA.nome).min(1, {
+      error: msg("informe o nome do hotel"),
+    }),
+    categoria: texto(100).nullish(),
+    endereco: texto(300).nullish(),
+    avaliacao: texto(50).nullish(),
+    avaliacao_fonte: texto(100).nullish(),
+    preco_web: precoWebSchema.nullable(),
+    preco_cotacao: precoSchema.nullable(),
+    pontos_atencao: texto(LIMITES_PESQUISA.pontosAtencao).nullish(),
+    links: z
+      .array(linkHttps, { error: msg("use uma lista de links https://") })
+      .max(LIMITES_PESQUISA.links, {
+        error: msg(`use até ${LIMITES_PESQUISA.links} links`),
+      }),
+  },
+  { error: msg("use um objeto com os dados do hotel") },
+);
 
-export const pesquisaSchema = z.object({
-  operadora: texto(LIMITES_PESQUISA.operadora).min(1, { error: msg("informe a operadora") }),
-  data_cotacao: dataSchema.nullish(),
-  resumo: texto(LIMITES_PESQUISA.resumo),
-  fichas: z
-    .array(fichaSchema, { error: msg("use uma lista de fichas") })
-    .min(1, { error: msg("envie ao menos uma ficha") })
-    .max(LIMITES_PESQUISA.fichas, { error: msg(`use até ${LIMITES_PESQUISA.fichas} fichas`) }),
-});
+export const pesquisaSchema = z.object(
+  {
+    operadora: texto(LIMITES_PESQUISA.operadora).min(1, {
+      error: msg("informe a operadora"),
+    }),
+    data_cotacao: dataSchema.nullish(),
+    resumo: texto(LIMITES_PESQUISA.resumo),
+    fichas: z
+      .array(fichaSchema, { error: msg("use uma lista de fichas") })
+      .min(1, { error: msg("envie ao menos uma ficha") })
+      .max(LIMITES_PESQUISA.fichas, {
+        error: msg(`use até ${LIMITES_PESQUISA.fichas} fichas`),
+      }),
+  },
+  { error: msg("envie um objeto {operadora, resumo, fichas}") },
+);
 
 export type Preco = z.infer<typeof precoSchema>;
 export type PrecoWeb = z.infer<typeof precoWebSchema>;
