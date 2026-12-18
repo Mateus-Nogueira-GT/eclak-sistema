@@ -84,7 +84,11 @@ async function executar(u: UsuarioAtual, ferramenta: string, fn: () => Promise<C
 }
 
 export function criarServidorMcp(u: UsuarioAtual): McpServer {
-  const servidor = new McpServer({ name: "eclak-sistema", version: "1.0.0" }, { instructions: INSTRUCOES });
+  // A lista de ferramentas não muda durante a conexão: sem `listChanged`, o cliente não abre assinatura de avisos.
+  const servidor = new McpServer(
+    { name: "eclak-sistema", version: "1.0.0" },
+    { instructions: INSTRUCOES, capabilities: { tools: { listChanged: false } } },
+  );
 
   servidor.registerTool(
     "buscar_viagens",

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/server/supabase", async () => (await import("../helpers/db")).mockSupabase());
 import { createHash, randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { DELETE, GET, POST } from "@/app/api/mcp/route";
+import { DELETE, GET, OPTIONS, PATCH, POST, PUT } from "@/app/api/mcp/route";
 import { usuarioAtivoPorId, type UsuarioAtual } from "@/server/auth";
 import { emitirCodigo, registrarCliente, trocarToken, validarPedido } from "@/server/conector/oauth";
 import { db } from "@/server/db/client";
@@ -331,15 +331,14 @@ describe("acesso", () => {
     vi.stubEnv("CONECTOR_CLAUDE_LIGADO", "");
     expect((await POST(pedidoMcp(token, "tools/list"))).status).toBe(404);
     expect((await POST(pedidoMcp(null, "tools/list"))).status).toBe(404);
-    expect((await GET()).status).toBe(404);
-    expect((await DELETE()).status).toBe(404);
+    for (const metodo of [GET, DELETE, PUT, PATCH, OPTIONS]) expect((await metodo()).status).toBe(404);
     ligar();
     const m = await rpc(token, "tools/list");
     expect((m.result?.tools as unknown[]).length).toBe(3);
   });
 
-  it("GET e DELETE → 405 com o conector ligado", async () => {
-    for (const metodo of [GET, DELETE]) {
+  it("GET, DELETE e os demais métodos → 405 com o conector ligado", async () => {
+    for (const metodo of [GET, DELETE, PUT, PATCH, OPTIONS]) {
       const r = await metodo();
       expect(r.status).toBe(405);
       expect(r.headers.get("allow")).toBe("POST");
@@ -373,7 +372,7 @@ describe("protocolo", () => {
       clientInfo: { name: "teste", version: "1" },
     });
     const r = m.result as { instructions: string; capabilities: { tools?: unknown } };
-    expect(r.capabilities.tools).toBeDefined();
+    expect(r.capabilities.tools).toEqual({ listChanged: false });
     expect(r.instructions).toContain("pesquisa");
     expect(r.instructions).toContain("ECL-");
   });
@@ -389,7 +388,7 @@ describe("protocolo", () => {
     expect(JSON.parse(r.content[0].text).viagem.codigo).toBe("ECL-0001-01");
     semSigilo(JSON.stringify(m));
     const outro = await rpc(await tokenDe(c.outroConsultor), "tools/call", { name: "ler_viagem", arguments: { codigo: "ECL-0001-01" } }, "2026-07-28");
-    expect(outro.result).toMatchObject({ isError: true, content: [{ type: "text", text: "Viagem não encontrada." }] });
+    expect(outro.result).toMatchObject({ isError: true, content: [{ type: "text", text: "Viagem não encontrada" }] });
   });
 
   it("tools/list → as 3 ferramentas com títulos e dicas", async () => {
@@ -526,7 +525,7 @@ describe("ler_viagem", () => {
       texto: "Use o código da viagem, como ECL-0147-01.",
     });
     for (const codigo of ["ECL-0002-01", "ECL-0002", "ECL-0001-04", "ECL-0009-01"]) {
-      expect(await chamar(token, "ler_viagem", { codigo })).toMatchObject({ erro: true, texto: "Viagem não encontrada." });
+      expect(await chamar(token, "ler_viagem", { codigo })).toMatchObject({ erro: true, texto: "Viagem não encontrada" });
     }
     const curto = await chamar(token, "ler_viagem", { codigo: "ECL-0001" });
     expect(curto.erro).toBe(true);
@@ -557,20 +556,22 @@ describe("salvar_pesquisa_hoteis", () => {
 
   it("grava com a viagem em edição e audita com o usuário do token", async () => {
     const token = await tokenDe(c.consultor);
-    const r = await chamar(token, "salvar_pesquisa_hoteis", pesquisa({ extra: "ignorado" }));
+    const gravada = pesquisa();
+    // Chaves fora do esquema (na pesquisa e dentro da ficha) não são gravadas.
+    const enviada = pesquisa({ extra: "ignorado", fichas: [{ ...gravada.fichas[0], html: "<script>x</script>" }] });
+    const r = await chamar(token, "salvar_pesquisa_hoteis", enviada);
     expect(r.erro).toBe(false);
     expect(r.dados).toEqual({ codigo: "ECL-0001-01", caminho: `/viagens/${c.v1.id}#pesquisas-hoteis` });
     const [p] = await db.select().from(pesquisasHoteis);
-    const gravada = pesquisa();
     expect(p).toMatchObject({
       viagemId: c.v1.id,
       operadora: "Operadora Alfa",
       dataCotacao: "2026-12-15",
       resumo: gravada.resumo,
-      fichas: gravada.fichas,
       criadaPor: c.consultor.id,
       excluidaEm: null,
     });
+    expect(p.fichas).toEqual(gravada.fichas);
     const auds = await db
       .select()
       .from(auditoria)
@@ -627,7 +628,7 @@ describe("salvar_pesquisa_hoteis", () => {
 
   it("outro consultor → Viagem não encontrada; formato errado → mensagem do formato", async () => {
     const outro = await chamar(await tokenDe(c.outroConsultor), "salvar_pesquisa_hoteis", pesquisa());
-    expect(outro).toMatchObject({ erro: true, texto: "Viagem não encontrada." });
+    expect(outro).toMatchObject({ erro: true, texto: "Viagem não encontrada" });
     const formato = await chamar(await tokenDe(c.consultor), "salvar_pesquisa_hoteis", pesquisa({ codigo: "xyz" }));
     expect(formato).toMatchObject({ erro: true, texto: "Use o código da viagem, como ECL-0147-01." });
     expect(await db.select().from(pesquisasHoteis)).toHaveLength(0);

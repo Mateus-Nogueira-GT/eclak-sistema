@@ -25,5 +25,10 @@ export async function POST(request: Request): Promise<Response> {
   });
 }
 
-export const GET = () => comConector(() => metodoNaoPermitido("POST"));
-export const DELETE = () => comConector(() => metodoNaoPermitido("POST"));
+// Os demais métodos: desligado, 404; ligado, 405 (sem sessão, GET e DELETE não têm uso).
+const naoPermitido = () => comConector(() => metodoNaoPermitido("POST"));
+export const GET = naoPermitido;
+export const DELETE = naoPermitido;
+export const PUT = naoPermitido;
+export const PATCH = naoPermitido;
+export const OPTIONS = naoPermitido;

@@ -32,7 +32,7 @@ import { conhecidosDoSistema } from "@/server/ia/alcance";
 // telefone, nascimento, observações, preço de venda, câmbio, comissão ou margem. Todo texto livre passa pela máscara.
 
 export const MSG_FORMATO = "Use o código da viagem, como ECL-0147-01.";
-export const MSG_NAO_ENCONTRADA = "Viagem não encontrada.";
+export const MSG_NAO_ENCONTRADA = "Viagem não encontrada";
 
 export type SituacaoBusca = "em_edicao" | "devolvido" | "todas";
 
