@@ -23,6 +23,23 @@ export const DIAS_APOS_FIM = 7;
 
 const operadorasLigadas = (): OperadoraInfotera[] => OPERADORAS_INFOTERA.filter((op) => configInfotera(op) !== null);
 
+/**
+ * `buscar` com pelo menos `esperaMs` entre o fim de uma chamada e o começo da próxima (login, detalhe e arquivos de
+ * todos os vínculos do lote, uma por vez).
+ */
+function espacado(buscar: Buscar, esperaMs: number): Buscar {
+  let ultima: number | null = null;
+  return (async (...args: Parameters<Buscar>) => {
+    const falta = ultima === null ? 0 : ultima + esperaMs - Date.now();
+    if (falta > 0) await new Promise((r) => setTimeout(r, falta));
+    try {
+      return await buscar(...args);
+    } finally {
+      ultima = Date.now();
+    }
+  }) as Buscar;
+}
+
 const codigoDe = (e: unknown): string => {
   const x = e as { code?: string; cause?: { code?: string } } | null;
   return x?.cause?.code ?? x?.code ?? "desconhecido";
@@ -71,8 +88,8 @@ export async function sincronizarVinculo(vinculoId: string, buscar: Buscar = fet
 
 /**
  * Agendador: até `limite` vínculos ativos, fora dos status finais, de viagem não excluída com `fim >= hoje − 7`
- * (Cuiabá), os mais antigos sem consulta primeiro; um por vez, com `esperaMs` entre eles. Um erro num vínculo conta
- * como falha e não para o lote.
+ * (Cuiabá), os mais antigos sem consulta primeiro; um por vez, com pelo menos `esperaMs` entre quaisquer duas chamadas
+ * à operadora. Um erro num vínculo conta como falha e não para o lote.
  */
 export async function sincronizarReservas(
   opcoes: { limite?: number; buscar?: Buscar; esperaMs?: number } = {},
@@ -97,13 +114,13 @@ export async function sincronizarReservas(
     .orderBy(sql`${reservasOperadora.consultadaEm} asc nulls first`, reservasOperadora.vinculadaEm, reservasOperadora.id)
     .limit(limite);
 
+  const umaPorVez = espacado(buscar, esperaMs);
   let consultadas = 0;
   let falhas = 0;
-  for (const [i, { id }] of lote.entries()) {
-    if (i > 0 && esperaMs > 0) await new Promise((r) => setTimeout(r, esperaMs));
+  for (const { id } of lote) {
     consultadas++;
     try {
-      const r = await sincronizarVinculo(id, buscar);
+      const r = await sincronizarVinculo(id, umaPorVez);
       if (r !== "ok") falhas++;
     } catch (e) {
       falhas++;

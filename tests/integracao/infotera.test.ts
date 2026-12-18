@@ -20,7 +20,7 @@ import {
 } from "@/server/db/schema";
 import { copiarArquivosPendentes } from "@/server/infotera/arquivos";
 import { sincronizarReservas, sincronizarVinculo } from "@/server/infotera/sincronizar";
-import { associarNa, desvincularNa, vincularNa } from "@/server/infotera/vinculos";
+import { associarNa, desvincularNa, gravarReserva, vincularNa } from "@/server/infotera/vinculos";
 import { configInfotera } from "@/server/integracoes/config";
 import { clienteInfotera, esquecerTokensInfotera } from "@/server/integracoes/infotera";
 import { BUCKET_ANEXOS } from "@/server/storage";
@@ -396,6 +396,25 @@ describe("sincronizarReservas", () => {
     expect([...s2.consultadas].sort()).toEqual(["778213", "778303"]);
   });
 
+  it("pelo menos esperaMs entre quaisquer duas chamadas à operadora (login, detalhe e arquivos)", async () => {
+    await vinculoOk();
+    await vinculoOk(c.consultor, normalizarReserva(comId(778320))!);
+    const s = servidorFalso({ reservas: { "778213": fixture, "778320": comId(778320) } });
+    const janelas: { inicio: number; fim: number }[] = [];
+    const medindo = (async (...a: Parameters<typeof fetch>) => {
+      const inicio = performance.now();
+      try {
+        return await s.buscar(...a);
+      } finally {
+        janelas.push({ inicio, fim: performance.now() });
+      }
+    }) as typeof fetch;
+    expect(await sincronizarReservas({ buscar: medindo, esperaMs: 40 })).toEqual({ consultadas: 2, falhas: 0 });
+    // login + 2 detalhes + 2 arquivos do primeiro (os do segundo têm as mesmas URLs, mas é outro vínculo: + 2).
+    expect(janelas.length).toBeGreaterThanOrEqual(5);
+    for (let i = 1; i < janelas.length; i++) expect(janelas[i].inicio - janelas[i - 1].fim).toBeGreaterThanOrEqual(38);
+  });
+
   it("conta a falha e segue para o próximo", async () => {
     await vinculoOk();
     await vinculoOk(c.consultor, normalizarReserva(comId(778310))!);
@@ -456,6 +475,18 @@ describe("copiarArquivosPendentes", () => {
 });
 
 describe("dados pessoais", () => {
+  it("erro de banco ao gravar a reserva não leva URL de arquivo nem nomes na mensagem", async () => {
+    const inexistente = "00000000-0000-4000-8000-000000000000";
+    // Sem serviços: quem falha (FK) é o insert dos arquivos, cujos parâmetros têm a URL.
+    const semServicos = { ...c.reserva, servicos: [] };
+    const erro = await db.transaction((tx) => gravarReserva(tx, inexistente, semServicos, new Date())).catch((e: unknown) => e);
+    expect(erro).toBeInstanceOf(Error);
+    const texto = `${(erro as Error).message} ${JSON.stringify(erro)}`;
+    expect(texto).toMatch(/23503/);
+    expect(texto).not.toContain("voucher.exemplo.test");
+    expect(texto).not.toContain("Souza");
+  });
+
   it("nenhuma linha guarda documento nem nascimento da fixture", async () => {
     const id = await vinculoOk();
     await sincronizarVinculo(id, servidorFalso().buscar);

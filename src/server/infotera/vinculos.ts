@@ -59,6 +59,18 @@ async function itensDaViagemNa(tx: Transacao, viagemId: string, ids: string[]): 
   return achados.length === unicos.length;
 }
 
+type ErroPg = { code?: string; constraint_name?: string; constraint?: string; cause?: ErroPg };
+
+/**
+ * O Drizzle põe a query e os PARÂMETROS na mensagem do erro (URL de arquivo, nomes). Para fora daqui só sai um erro
+ * com o código do Postgres.
+ */
+function erroSemDados(e: unknown): Error {
+  let codigo: string | undefined;
+  for (let x = e as ErroPg | undefined, n = 0; x && n < 3 && !codigo; x = x.cause, n++) codigo = x.code;
+  return Object.assign(new Error(`Falha ao gravar a reserva vinculada (${codigo ?? "desconhecido"})`), { code: codigo });
+}
+
 const hashUrl = (url: string) => createHash("sha256").update(url).digest("hex");
 
 /**
@@ -67,6 +79,14 @@ const hashUrl = (url: string) => createHash("sha256").update(url).digest("hex");
  * associação mantidas); o que reaparece volta ao status real. Zera `erro_consulta`. Sem auditoria (é a consulta).
  */
 export async function gravarReserva(tx: Transacao, vinculoId: string, r: ReservaNormalizada, agora: Date): Promise<void> {
+  try {
+    await gravarReservaSemTratar(tx, vinculoId, r, agora);
+  } catch (e) {
+    throw erroSemDados(e);
+  }
+}
+
+async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: ReservaNormalizada, agora: Date): Promise<void> {
   await tx
     .update(reservasOperadora)
     .set({
@@ -141,8 +161,6 @@ export async function gravarReserva(tx: Transacao, vinculoId: string, r: Reserva
   }
 }
 
-type ErroPg = { code?: string; constraint_name?: string; constraint?: string; cause?: ErroPg };
-
 /** Violação do índice único parcial da reserva ativa (no erro ou no `cause` que o Drizzle embrulha). */
 function ehReservaJaVinculada(e: unknown): boolean {
   for (let x = e as ErroPg | undefined, n = 0; x && n < 3; x = x.cause, n++) {
@@ -204,7 +222,7 @@ export async function vincularNa(
     });
   } catch (e) {
     if (ehReservaJaVinculada(e)) return mensagemJaVinculadaNa(tx, operadora, reserva.reservaId);
-    throw e;
+    throw erroSemDados(e);
   }
 
   await gravarReserva(tx, vinculoId, reserva, agora);
