@@ -353,6 +353,40 @@ describe("fila da credencial (S2)", () => {
     expect((await semPrazo).ok).toBe(true);
   });
 
+  it("3ª revisão: com o prazo já vencido e sem token, nenhuma chamada sai (nem o login)", async () => {
+    const { buscar, inicios } = cronometrado();
+    const cliente = clienteInfotera(cfg, buscar, { prazoAte: Date.now() - 1 });
+    expect(await cliente.detalhe("778213")).toEqual({ ok: false, classe: "rede", semTempo: true });
+    expect(await cliente.baixarArquivo("https://api.exemplo.com.br/files/v.pdf")).toEqual({ ok: false, classe: "rede", status: null, semTempo: true });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(inicios).toHaveLength(0);
+  });
+
+  it("3ª revisão: o login que ninguém mais espera é cancelado; com outro chamador esperando, continua", async () => {
+    const abortos: boolean[] = [];
+    let soltar!: () => void;
+    const porta = new Promise<void>((r) => (soltar = r));
+    const lento = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).endsWith("/authenticate")) {
+        const i = abortos.push(false) - 1;
+        await Promise.race([porta, new Promise((_, rej) => init?.signal?.addEventListener("abort", () => { abortos[i] = true; rej(new Error("abortado")); }))]);
+        return new Response(JSON.stringify({ accessToken: "t", expire_seconds: 86400 }), { status: 200 });
+      }
+      return new Response(reserva, { status: 200 });
+    }) as typeof fetch;
+    // Só o cron (com prazo) espera: quando ele desiste, o login não fica rodando sozinho.
+    expect(await clienteInfotera(cfg, lento, { prazoAte: Date.now() + 30 }).detalhe("778213")).toMatchObject({ ok: false, semTempo: true });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(abortos).toEqual([true]);
+    // Um novo chamador começa outro login (o cancelado não fica na frente).
+    const outro = clienteInfotera(cfg, lento).detalhe("778213");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(abortos).toHaveLength(2);
+    soltar();
+    expect((await outro).ok).toBe(true);
+    expect(abortos[1]).toBe(false);
+  });
+
   it("3ª passada: desistir da vez por falta de tempo vem marcado (não é falha de rede)", async () => {
     const { buscar } = cronometrado();
     const cliente = clienteInfotera({ ...cfg, intervaloMs: 200 }, buscar, { prazoAte: Date.now() + 150 });
@@ -411,8 +445,10 @@ describe("configInfotera", () => {
   it("hosts de arquivos: lista por vírgula ou espaço, em minúsculas, só nomes de host; intervalo de 0 a 5000 ms", () => {
     const c = configInfotera("newage", { ...env, INFOTERA_NEWAGE_HOSTS_ARQUIVOS: " Arquivos.Exemplo.net, .cdn.exemplo.org  https://x.test/a 10.0.0.1/8 localhost", INFOTERA_INTERVALO_MS: "0" });
     expect(c?.hostsArquivos).toEqual(["arquivos.exemplo.net", ".cdn.exemplo.org"]);
-    // Fora do servidor falso local, a fila não pode ser desligada: o mínimo é 50 ms.
-    expect(c?.intervaloMs).toBe(50);
+    // Fora do servidor falso local, o intervalo não desce abaixo do que a cota de 10 chamadas por segundo permite.
+    expect(c?.intervaloMs).toBe(125);
+    expect(configInfotera("newage", { ...env, INFOTERA_INTERVALO_MS: "50" })?.intervaloMs).toBe(125);
+    expect(1000 / configInfotera("newage", { ...env, INFOTERA_INTERVALO_MS: "1" })!.intervaloMs).toBeLessThan(10);
     expect(configInfotera("newage", { ...env, INFOTERA_NEWAGE_URL: "http://127.0.0.1:4010", INFOTERA_INTERVALO_MS: "0" })?.intervaloMs).toBe(0);
     expect(configInfotera("newage", { ...env, INFOTERA_INTERVALO_MS: "9999" })?.intervaloMs).toBe(5000);
     expect(configInfotera("newage", { ...env, INFOTERA_INTERVALO_MS: "rápido" })?.intervaloMs).toBe(150);

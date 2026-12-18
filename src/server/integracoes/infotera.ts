@@ -20,9 +20,12 @@ const SEM_TEMPO: Falha = { ok: false, classe: "rede", semTempo: true };
 
 // Token, login em andamento e fila ficam num único lugar por processo. O Next pode carregar este módulo mais de uma
 // vez (rotas e Server Actions em pacotes separados); em `globalThis` a fila da credencial é uma só para todos.
+/** Login em andamento: quantos chamadores ainda esperam por ele e como cancelá-lo quando não sobra nenhum. */
+type LoginEmCurso = { promessa: Promise<{ ok: true; token: string } | Falha>; esperando: number; cancelar: AbortController };
+
 type EstadoInfotera = {
   tokens: Map<OperadoraInfotera, { token: string; expiraEm: number }>;
-  logins: Map<OperadoraInfotera, Promise<{ ok: true; token: string } | Falha>>;
+  logins: Map<OperadoraInfotera, LoginEmCurso>;
   vagas: Map<OperadoraInfotera, { cauda: Promise<void>; ultimo: number }>;
 };
 const global = globalThis as typeof globalThis & { __eclakInfotera?: EstadoInfotera };
@@ -59,8 +62,10 @@ function atePrazo<T>(p: Promise<T>, prazoAte: number | undefined, noPrazo: T): P
  * Espera a vez desta chamada na fila da credencial. `false` quando a vez não chega antes do prazo: a chamada nem
  * começa (e não conta como saída).
  */
-async function aguardarVez(op: OperadoraInfotera, intervaloMs: number, prazoAte: number | undefined): Promise<boolean> {
-  const semTempo = () => prazoAte !== undefined && Date.now() >= prazoAte;
+async function aguardarVez(op: OperadoraInfotera, intervaloMs: number, prazoAte: number | undefined, sinal?: AbortSignal): Promise<boolean> {
+  const semTempo = () => (prazoAte !== undefined && Date.now() >= prazoAte) || sinal?.aborted === true;
+  // Quem foi cancelado (o login que ninguém mais espera) sai da fila na hora, sem gastar a vez.
+  const cancelado = new Promise<false>((r) => sinal?.addEventListener("abort", () => r(false), { once: true }));
   if (intervaloMs <= 0) return !semTempo();
   const fila = vagas.get(op) ?? { cauda: Promise.resolve(), ultimo: 0 };
   vagas.set(op, fila);
@@ -70,12 +75,13 @@ async function aguardarVez(op: OperadoraInfotera, intervaloMs: number, prazoAte:
   fila.cauda = anterior.then(() => minha);
   try {
     // Quem está na frente sai primeiro (ou desiste); quem desiste pelo prazo não segura a fila.
-    if (!(await atePrazo(anterior.then(() => true), prazoAte, false))) return false;
+    if (!(await Promise.race([atePrazo(anterior.then(() => true), prazoAte, false), cancelado]))) return false;
     for (;;) {
+      if (semTempo()) return false;
       const falta = fila.ultimo + intervaloMs - Date.now();
       if (falta <= 0) break;
       if (prazoAte !== undefined && Date.now() + falta >= prazoAte) return false;
-      await dormir(falta);
+      await Promise.race([dormir(falta), cancelado]);
     }
     if (semTempo()) return false;
     fila.ultimo = Date.now();
@@ -91,12 +97,12 @@ const FOLGA_MS = 60_000;
 
 /**
  * `prazoAte`: instante (ms) em que toda chamada desta leva acaba (o lote do cron); sem ele, só o timeout de cada uma.
- * `intervaloMs`: troca o intervalo da fila da credencial (os testes passam 0).
+ * `intervaloMs`: troca o intervalo da fila da credencial (os testes passam 0). `sinal`: cancela a espera e a chamada.
  */
-type Prazo = { prazoAte?: number; intervaloMs?: number };
+type Prazo = { prazoAte?: number; intervaloMs?: number; sinal?: AbortSignal };
 
 const vez = (cfg: ConfigInfotera, prazo: Prazo): Promise<boolean> =>
-  aguardarVez(cfg.operadora, prazo.intervaloMs ?? cfg.intervaloMs, prazo.prazoAte);
+  aguardarVez(cfg.operadora, prazo.intervaloMs ?? cfg.intervaloMs, prazo.prazoAte, prazo.sinal);
 
 async function autenticarUmaVez(cfg: ConfigInfotera, buscar: Buscar, prazo: Prazo): Promise<{ ok: true; token: string } | Falha> {
   const { prazoAte } = prazo;
@@ -104,6 +110,7 @@ async function autenticarUmaVez(cfg: ConfigInfotera, buscar: Buscar, prazo: Praz
   // `redirect: "manual"`: um 307/308 reenviaria o corpo com a senha para outro endereço; 3xx vira `recusado`.
   const r = await chamar(buscar, `${cfg.base}/authenticate`, {
     prazoAte,
+    signal: prazo.sinal,
     redirect: "manual",
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -128,19 +135,36 @@ async function autenticarUmaVez(cfg: ConfigInfotera, buscar: Buscar, prazo: Praz
 }
 
 /**
- * Um login por vez por operadora, compartilhado: ele roda SEM o prazo de quem o começou (só com o timeout da chamada),
- * para não derrubar quem entrou depois sem prazo (o aviso da operadora). Cada um espera só até o PRÓPRIO prazo.
+ * Um login por vez por operadora, compartilhado entre quem precisa dele ao mesmo tempo:
+ * - com o prazo de quem pede já vencido, nada começa;
+ * - o login roda SEM o prazo de quem o começou (só com o timeout da chamada), para não derrubar quem entrou depois sem
+ *   prazo (o aviso da operadora); cada um espera só até o PRÓPRIO prazo;
+ * - quando o último que esperava desiste, o login é cancelado (inclusive a espera dele na fila): não fica chamada à
+ *   operadora rodando depois de o lote do cron ter terminado. Se outro ainda espera, o login segue para ele.
  */
-function autenticar(cfg: ConfigInfotera, buscar: Buscar, prazo: Prazo): Promise<{ ok: true; token: string } | Falha> {
+async function autenticar(cfg: ConfigInfotera, buscar: Buscar, prazo: Prazo): Promise<{ ok: true; token: string } | Falha> {
+  if (prazo.prazoAte !== undefined && Date.now() >= prazo.prazoAte) return SEM_TEMPO;
   let em = logins.get(cfg.operadora);
   if (!em) {
-    const p = autenticarUmaVez(cfg, buscar, { intervaloMs: prazo.intervaloMs }).finally(() => {
-      if (logins.get(cfg.operadora) === p) logins.delete(cfg.operadora);
+    const cancelar = new AbortController();
+    const novo: LoginEmCurso = { esperando: 0, cancelar, promessa: Promise.resolve(SEM_TEMPO) };
+    novo.promessa = autenticarUmaVez(cfg, buscar, { intervaloMs: prazo.intervaloMs, sinal: cancelar.signal }).finally(() => {
+      if (logins.get(cfg.operadora) === novo) logins.delete(cfg.operadora);
     });
-    logins.set(cfg.operadora, p);
-    em = p;
+    logins.set(cfg.operadora, novo);
+    em = novo;
   }
-  return atePrazo<{ ok: true; token: string } | Falha>(em, prazo.prazoAte, SEM_TEMPO);
+  em.esperando++;
+  try {
+    return await atePrazo<{ ok: true; token: string } | Falha>(em.promessa, prazo.prazoAte, SEM_TEMPO);
+  } finally {
+    em.esperando--;
+    // Ninguém mais espera e o login ainda não terminou (se tivesse terminado, já teria saído do mapa): cancela.
+    if (em.esperando === 0 && logins.get(cfg.operadora) === em) {
+      logins.delete(cfg.operadora);
+      em.cancelar.abort();
+    }
+  }
 }
 
 async function tokenValido(cfg: ConfigInfotera, buscar: Buscar, prazo: Prazo): Promise<{ ok: true; token: string } | Falha> {

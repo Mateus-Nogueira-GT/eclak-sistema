@@ -164,6 +164,8 @@ export type ConfigInfotera = {
 
 /** 150 ms entre inícios = no máximo ~6,7 chamadas por segundo, com folga sob o limite de 10/s da Infotravel. */
 export const INTERVALO_INFOTERA_MS = 150;
+/** Cota da credencial na Infotravel (R-I6: vale o menor dos dois números da documentação). */
+export const COTA_INFOTERA_POR_SEGUNDO = 10;
 
 function hostsDe(valor: string | null): string[] {
   return (valor ?? "")
@@ -172,8 +174,11 @@ function hostsDe(valor: string | null): string[] {
     .filter((h) => /^\.?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(h));
 }
 
-/** Menor intervalo aceito fora do servidor falso local: a fila da credencial não se desliga em produção. */
-export const INTERVALO_INFOTERA_MINIMO_MS = 50;
+/**
+ * Menor intervalo aceito fora do servidor falso local: 125 ms, ou 8 chamadas por segundo. A configuração não consegue
+ * passar da cota (100 ms dariam exatamente 10/s, sem folga para duas chamadas caírem no mesmo segundo da operadora).
+ */
+export const INTERVALO_INFOTERA_MINIMO_MS = Math.ceil(1000 / (COTA_INFOTERA_POR_SEGUNDO - 2));
 
 function intervaloDe(valor: string | null, local: boolean): number {
   if (valor === null || !/^\d{1,4}$/.test(valor)) return INTERVALO_INFOTERA_MS;

@@ -18,6 +18,11 @@ export async function subirObjeto(
   tipo: TipoAnexo,
   opcoes: { prazoAte?: number } = {},
 ): Promise<{ ok: true } | { ok: false }> {
+  // Com o prazo já vencido, o envio nem começa (não fica chamada em andamento depois de quem chamou ter terminado).
+  if (opcoes.prazoAte !== undefined && Date.now() >= opcoes.prazoAte) {
+    console.error("Falha ao subir o anexo no Storage", { code: "prazo" });
+    return { ok: false };
+  }
   const envio = bucket()
     .upload(caminho, bytes, { contentType: tipo, upsert: false })
     .then(

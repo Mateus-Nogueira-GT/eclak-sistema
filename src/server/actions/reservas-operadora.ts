@@ -8,10 +8,11 @@ import {
   CONCORRENCIA_RECENTES,
   DIAS_RECENTES,
   MAXIMO_CHAVE,
+  MAXIMO_SERVICOS,
   LIMITE_RECENTES,
   NOME_OPERADORA,
   OPERADORAS_INFOTERA,
-  arquivoVisivel,
+  arquivoAberto,
   resumoDaReserva,
   sugerirItem,
   type OperadoraInfotera,
@@ -73,16 +74,16 @@ const vincularSchema = z.object({
   // A chave tem o mesmo teto com que o normalizador a gera (`MAXIMO_CHAVE`): o que a prévia mostra, a ação aceita.
   associacoes: z
     .record(z.string().max(MAXIMO_CHAVE), itemId.nullable(), { error: ITEM_NAO_ENCONTRADO })
-    .refine((a) => Object.keys(a).length <= 200, ITEM_NAO_ENCONTRADO),
+    .refine((a) => Object.keys(a).length <= MAXIMO_SERVICOS, ITEM_NAO_ENCONTRADO),
   marcas: z
     .record(z.string().max(MAXIMO_CHAVE), z.string().max(64), { error: RESERVA_MUDOU })
-    .refine((a) => Object.keys(a).length <= 200, RESERVA_MUDOU),
+    .refine((a) => Object.keys(a).length <= MAXIMO_SERVICOS, RESERVA_MUDOU),
 });
 const associarSchema = z.object({
   servicoId: z.string({ error: SERVICO_NAO_ENCONTRADO }).uuid(SERVICO_NAO_ENCONTRADO),
   itemId: itemId.nullable(),
-  // A descrição que a tela mostrava na linha (para recusar se a linha já for de outro serviço).
-  descricaoVista: z.string().max(500).optional(),
+  // A marca da linha como a tela a mostrava (para recusar se a linha mudou depois).
+  marcaVista: z.string().max(64).optional(),
 });
 const idVinculo = z.string({ error: VINCULO_NAO_ENCONTRADO }).uuid(VINCULO_NAO_ENCONTRADO);
 const idArquivo = z.string({ error: ARQUIVO_NAO_ENCONTRADO }).uuid(ARQUIVO_NAO_ENCONTRADO);
@@ -116,6 +117,15 @@ async function lerDetalhe(cliente: Cliente, op: OperadoraInfotera, reservaId: st
   if (d.reserva.reservaId !== reservaId) return erroDaOperadora(op, "servidor", true);
   return d;
 }
+
+/**
+ * O teto de serviços por reserva é dito ANTES de abrir a conferência (a tela manda uma linha por serviço na
+ * confirmação, e a ação aceita no máximo `MAXIMO_SERVICOS`): a prévia nunca mostra o que a confirmação recusaria.
+ */
+const servicosDemais = (r: ReservaNormalizada): Falha | null =>
+  r.servicos.length > MAXIMO_SERVICOS
+    ? falha(`Esta reserva tem ${r.servicos.length} serviços. O sistema vincula reservas de até ${MAXIMO_SERVICOS} serviços.`)
+    : null;
 
 /** `fn` sobre cada item com no máximo `limite` ao mesmo tempo, mantendo a ordem. Falha de um item vira `null`. */
 async function comLimite<T, R>(itens: T[], limite: number, fn: (t: T) => Promise<R>): Promise<(R | null)[]> {
@@ -207,6 +217,8 @@ export async function previaDoVinculo(viagemIdEntrada: string, operadoraEntrada:
     if (!pronto.ok) return pronto;
     const d = await lerDetalhe(pronto.cliente, e.data.operadora, e.data.numero);
     if (!d.ok) return d;
+    const demais = servicosDemais(d.reserva);
+    if (demais) return demais;
 
     // A taxa de roteiro (automática) não é serviço de operadora: fica fora do seletor e da sugestão.
     const itens = await db
@@ -262,6 +274,8 @@ export async function vincularReserva(entrada: {
     if (!pronto.ok) return pronto;
     const d = await lerDetalhe(pronto.cliente, op, reservaId);
     if (!d.ok) return d;
+    const demais = servicosDemais(d.reserva);
+    if (demais) return demais;
     const lidas = marcasDaReserva(op, d.reserva);
     const conferidas = Object.keys(associacoes);
     const mesmaReserva =
@@ -276,10 +290,10 @@ export async function vincularReserva(entrada: {
   });
 }
 
-/** Troca o item de um serviço vinculado (ou "Sem item" com `null`). `descricaoVista`: a descrição mostrada na linha. */
-export async function associarServico(servicoId: string, itemIdEntrada: string | null, descricaoVista?: string) {
+/** Troca o item de um serviço vinculado (ou "Sem item" com `null`). `marcaVista`: a marca da linha na tela. */
+export async function associarServico(servicoId: string, itemIdEntrada: string | null, marcaVista?: string) {
   return comPerfil(VINCULO, async (u): Promise<{ ok: true } | Falha> => {
-    const e = associarSchema.safeParse({ servicoId, itemId: itemIdEntrada, descricaoVista });
+    const e = associarSchema.safeParse({ servicoId, itemId: itemIdEntrada, marcaVista });
     if (!e.success) return falha(primeiraMensagem(e.error, SERVICO_NAO_ENCONTRADO));
     const [s] = await db
       .select({ operadora: reservasOperadora.operadora, viagemId: reservasOperadora.viagemId })
@@ -289,7 +303,7 @@ export async function associarServico(servicoId: string, itemIdEntrada: string |
     if (!s) return falha(SERVICO_NAO_ENCONTRADO);
     // Desligada: a seção fica só leitura.
     if (!configInfotera(s.operadora)) return falha(DESLIGADA);
-    const r = await db.transaction((tx) => associarNa(tx, u, e.data.servicoId, e.data.itemId, e.data.descricaoVista));
+    const r = await db.transaction((tx) => associarNa(tx, u, e.data.servicoId, e.data.itemId, e.data.marcaVista));
     if (r.ok) revalidarViagem(s.viagemId);
     return r;
   });
@@ -329,12 +343,21 @@ export async function linkDoArquivoDaReserva(arquivoId: string) {
         caminho: reservasOperadoraArquivos.caminho,
         urlOrigem: reservasOperadoraArquivos.urlOrigem,
         operadora: reservasOperadora.operadora,
+        incompletos: reservasOperadora.arquivosIncompletos,
       })
       .from(reservasOperadoraArquivos)
       .innerJoin(reservasOperadora, eq(reservasOperadora.id, reservasOperadoraArquivos.reservaOperadoraId))
       .innerJoin(viagens, eq(viagens.id, reservasOperadora.viagemId))
-      .where(and(eq(reservasOperadoraArquivos.id, e.data), isNull(reservasOperadora.desvinculadaEm), isNull(viagens.excluidoEm)));
-    if (!a || !arquivoVisivel(a.tipo, veCamadaEstrategica(u.perfil))) return falha(ARQUIVO_NAO_ENCONTRADO);
+      .where(
+        and(
+          eq(reservasOperadoraArquivos.id, e.data),
+          // Linha fora da lista não é arquivo que se abra.
+          eq(reservasOperadoraArquivos.foraDaLista, false),
+          isNull(reservasOperadora.desvinculadaEm),
+          isNull(viagens.excluidoEm),
+        ),
+      );
+    if (!a || !arquivoAberto(a.tipo, veCamadaEstrategica(u.perfil), a.incompletos)) return falha(ARQUIVO_NAO_ENCONTRADO);
     const cfg = configInfotera(a.operadora);
     if (!a.caminho && cfg && destinoDoArquivo(cfg, a.urlOrigem).daApi) return falha("Este arquivo ainda não foi copiado da operadora. Tente de novo mais tarde.");
     const url = a.caminho ? await linkAssinado(a.caminho) : linkHttps(a.urlOrigem);

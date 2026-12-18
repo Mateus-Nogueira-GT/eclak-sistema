@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, date, index, integer, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, date, index, integer, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { OPERADORAS_INFOTERA, type CategoriaServico, type OperadoraInfotera } from "@/domain/infotera";
 import { usuarios } from "./usuarios";
 import { itensViagem, viagens } from "./viagens";
@@ -45,6 +45,9 @@ export const reservasOperadora = pgTable(
     consultaPedida: integer("consulta_pedida").notNull().default(0),
     consultaGravada: integer("consulta_gravada").notNull().default(0),
     consultaResultado: integer("consulta_resultado").notNull().default(0),
+    // A última leitura não conseguiu guardar a classificação de todos os arquivos (resposta grande demais): enquanto
+    // for assim, voucher também é tratado como documento restrito (uma leitura conclusiva desfaz).
+    arquivosIncompletos: boolean("arquivos_incompletos").notNull().default(false),
   },
   (t) => [
     check("reservas_operadora_operadora", sql`${t.operadora} IN (${lista(OPERADORAS_INFOTERA)})`),
@@ -99,6 +102,10 @@ export const reservasOperadoraArquivos = pgTable(
     mime: text("mime"),
     tamanho: integer("tamanho"),
     baixadoEm: timestamp("baixado_em", { withTimezone: true }),
+    // Fora da lista de arquivos da reserva (não aparece, não é copiada, não conta no teto): a linha só guarda que a
+    // URL é de um documento restrito, para ela nunca entrar depois como voucher. É a memória da classificação, que
+    // não pode depender de haver vaga entre os 40 arquivos mostrados.
+    foraDaLista: boolean("fora_da_lista").notNull().default(false),
     criadoEm: timestamp("criado_em", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

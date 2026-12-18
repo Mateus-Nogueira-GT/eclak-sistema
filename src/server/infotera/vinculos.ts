@@ -1,11 +1,12 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
-import { MAXIMO_ARQUIVOS, OPERADORAS_INFOTERA, descricaoTrocada, gemeosAmbiguos, normalizarNome, reChavear, reChavearGemeos, type OperadoraInfotera, type ReservaNormalizada, type TipoArquivoReserva } from "@/domain/infotera";
+import { and, eq, inArray, isNotNull, isNull, ne, notInArray, sql } from "drizzle-orm";
+import { MAXIMO_ARQUIVOS, OPERADORAS_INFOTERA, descricaoTrocada, gemeosAmbiguos, reChavear, reChavearGemeos, type OperadoraInfotera, type ReservaNormalizada, type TipoArquivoReserva } from "@/domain/infotera";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { registrarAuditoria } from "@/server/auditoria";
 import type { UsuarioAtual } from "@/server/auth";
 import type { db, Transacao } from "@/server/db/client";
+import { marcaDaLinha } from "./previa";
 import {
   clientes,
   itensViagem,
@@ -115,6 +116,7 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
       valorTotal: r.valorTotal,
       consultadaEm: agora,
       erroConsulta: null,
+      arquivosIncompletos: r.classificacaoIncompleta,
     })
     .where(eq(reservasOperadora.id, vinculoId));
 
@@ -228,17 +230,15 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
     const atual = porHash.get(hash);
     if (!atual || atual.tipo === "voucher") porHash.set(hash, a);
   }
-  // Restrita que não coube na leitura: só reclassifica a linha que já existir (nunca cria linha).
-  const tipos = ["confirmacao", "contrato", "recibo"] as const;
-  for (const tipo of tipos) {
-    const hashes = r.restritasForaDoTeto.filter((a) => a.tipo === tipo && a.url.startsWith("https://")).map((a) => hashUrl(a.url));
-    if (hashes.length === 0) continue;
+  // A classificação restrita é guardada à parte das 40 linhas mostradas. Restrita que não coube na leitura entra como
+  // linha FORA DA LISTA (não aparece, não é copiada, não conta no teto); se a URL já tem linha, só o tipo é restringido.
+  const restritasFora = r.restritasForaDoTeto.filter((a) => a.url.startsWith("https://"));
+  if (restritasFora.length > 0) {
+    const unicas = new Map(restritasFora.map((a) => [hashUrl(a.url), a]));
     await tx
-      .update(reservasOperadoraArquivos)
-      .set({ tipo })
-      .where(
-        and(eq(reservasOperadoraArquivos.reservaOperadoraId, vinculoId), eq(reservasOperadoraArquivos.tipo, "voucher"), inArray(reservasOperadoraArquivos.urlHash, hashes)),
-      );
+      .insert(reservasOperadoraArquivos)
+      .values([...unicas].map(([hash, a]) => ({ reservaOperadoraId: vinculoId, tipo: a.tipo, urlHash: hash, urlOrigem: a.url, foraDaLista: true })))
+      .onConflictDoUpdate({ target: [reservasOperadoraArquivos.reservaOperadoraId, reservasOperadoraArquivos.urlHash], set: { tipo: TIPO_MAIS_RESTRITO } });
   }
   if (porHash.size === 0) return [];
   const gravadosArq = await tx
@@ -247,50 +247,63 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
       hash: reservasOperadoraArquivos.urlHash,
       caminho: reservasOperadoraArquivos.caminho,
       tipo: reservasOperadoraArquivos.tipo,
+      foraDaLista: reservasOperadoraArquivos.foraDaLista,
     })
     .from(reservasOperadoraArquivos)
     .where(eq(reservasOperadoraArquivos.reservaOperadoraId, vinculoId))
     .orderBy(reservasOperadoraArquivos.criadoEm, reservasOperadoraArquivos.id);
-  const conhecidos = new Set(gravadosArq.map((a) => a.hash));
-  // URLs novas desta leitura, o voucher primeiro (é o que todo perfil abre).
-  const novas = [...porHash].filter(([hash]) => !conhecidos.has(hash)).sort((a, b) => Number(b[1].tipo === "voucher") - Number(a[1].tipo === "voucher"));
-  // Teto de linhas por vínculo (a operadora pode mandar uma URL nova a cada leitura). Sem vaga, sai o VOUCHER que não
-  // está mais na reserva: primeiro os que nunca foram copiados, depois os copiados, do mais antigo para o mais novo. O
-  // arquivo atual tem prioridade sobre um link que a operadora já não manda (o objeto da cópia é removido depois do
-  // commit). Documento restrito (confirmação, contrato, recibo) nunca sai: a linha é a memória de que aquela URL é
-  // restrita (se saísse, a mesma URL poderia voltar depois como voucher, aberta a todos).
-  const falta = gravadosArq.length + novas.length - MAXIMO_ARQUIVOS;
-  const antigos = gravadosArq.filter((a) => a.tipo === "voucher" && !porHash.has(a.hash));
-  const saem = falta > 0 ? [...antigos.filter((a) => a.caminho === null), ...antigos.filter((a) => a.caminho !== null)].slice(0, falta) : [];
+  const naLista = gravadosArq.filter((a) => !a.foraDaLista);
+  const hashesNaLista = new Set(naLista.map((a) => a.hash));
+  // O que desta leitura ainda não está na lista (URL nova, ou linha que estava fora dela), o voucher primeiro.
+  const entram = [...porHash].filter(([hash]) => !hashesNaLista.has(hash)).sort((a, b) => Number(b[1].tipo === "voucher") - Number(a[1].tipo === "voucher"));
+  // Teto de `MAXIMO_ARQUIVOS` linhas na lista. Sem vaga, sai o que não está mais na reserva, nesta ordem: voucher sem
+  // cópia, voucher com cópia, documento restrito; em cada grupo, do mais antigo para o mais novo. O voucher que sai é
+  // apagado (o objeto da cópia é removido depois do commit). O documento restrito que sai NÃO é apagado: vai para fora
+  // da lista e continua guardando que a URL é restrita. Como tudo o que não está na leitura pode sair, sempre há lugar
+  // para os arquivos da leitura atual (ela mesma tem no máximo `MAXIMO_ARQUIVOS`), inclusive o voucher de hoje.
+  const falta = naLista.length + entram.length - MAXIMO_ARQUIVOS;
+  const antigos = naLista.filter((a) => !porHash.has(a.hash));
+  const ordemDeSaida = [
+    ...antigos.filter((a) => a.tipo === "voucher" && a.caminho === null),
+    ...antigos.filter((a) => a.tipo === "voucher" && a.caminho !== null),
+    ...antigos.filter((a) => a.tipo !== "voucher"),
+  ];
+  const saem = falta > 0 ? ordemDeSaida.slice(0, falta).map((a) => a.id) : [];
   let objetosSoltos: string[] = [];
-  let sairam = 0;
   if (saem.length > 0) {
-    // O `returning` pega o caminho de uma cópia que tenha terminado entre a leitura acima e este delete.
+    // A linha pode ter sido reclassificada ou copiada entre a leitura acima e agora: o tipo é conferido de novo aqui,
+    // e o `returning` pega o caminho de uma cópia recém-terminada.
+    await tx
+      .update(reservasOperadoraArquivos)
+      .set({ foraDaLista: true })
+      .where(and(inArray(reservasOperadoraArquivos.id, saem), ne(reservasOperadoraArquivos.tipo, "voucher")));
     const apagadas = await tx
       .delete(reservasOperadoraArquivos)
-      .where(and(inArray(reservasOperadoraArquivos.id, saem.map((a) => a.id)), eq(reservasOperadoraArquivos.tipo, "voucher")))
+      .where(and(inArray(reservasOperadoraArquivos.id, saem), eq(reservasOperadoraArquivos.tipo, "voucher")))
       .returning({ caminho: reservasOperadoraArquivos.caminho });
-    sairam = apagadas.length;
     objetosSoltos = apagadas.map((a) => a.caminho).filter((c): c is string => c !== null);
   }
-  const vagas = MAXIMO_ARQUIVOS - (gravadosArq.length - sairam);
-  if (novas.length > vagas) console.warn("Arquivos da reserva além do teto do vínculo ficaram de fora", { quantos: novas.length - vagas });
-  // As já conhecidas entram sempre (é aqui que o tipo é reclassificado); as novas, até onde há vaga.
-  const linhas = [...[...porHash].filter(([hash]) => conhecidos.has(hash)), ...novas.slice(0, Math.max(0, vagas))];
+  const vagas = MAXIMO_ARQUIVOS - (naLista.length - saem.length);
+  if (entram.length > vagas) console.warn("Arquivos da reserva além do teto do vínculo ficaram de fora", { quantos: entram.length - vagas });
+  // As que já estão na lista entram sempre (é aqui que o tipo é restringido); as outras, até onde há vaga. Quem entra
+  // volta para a lista (`fora_da_lista = false`), mas o tipo restrito de uma linha nunca volta a voucher.
+  const linhas = [...[...porHash].filter(([hash]) => hashesNaLista.has(hash)), ...entram.slice(0, Math.max(0, vagas))];
   if (linhas.length === 0) return objetosSoltos;
   await tx
     .insert(reservasOperadoraArquivos)
     .values(linhas.map(([hash, a]) => ({ reservaOperadoraId: vinculoId, tipo: a.tipo, urlHash: hash, urlOrigem: a.url })))
     .onConflictDoUpdate({
       target: [reservasOperadoraArquivos.reservaOperadoraId, reservasOperadoraArquivos.urlHash],
-      // O arquivo que era voucher e passou a vir como confirmação, contrato ou recibo fica restrito (Ruling J). O
-      // contrário não: uma vez restrito, continua (o conteúdo pode trazer valores).
-      set: {
-        tipo: sql`case when ${reservasOperadoraArquivos.tipo} = 'voucher' then excluded.tipo else ${reservasOperadoraArquivos.tipo} end`,
-      },
+      set: { tipo: TIPO_MAIS_RESTRITO, foraDaLista: false },
     });
   return objetosSoltos;
 }
+
+/**
+ * No conflito por URL: o arquivo que era voucher e passou a vir como confirmação, contrato ou recibo fica restrito
+ * (Ruling J). O contrário não: uma vez restrito, continua (o conteúdo pode trazer valores).
+ */
+const TIPO_MAIS_RESTRITO = sql`case when ${reservasOperadoraArquivos.tipo} = 'voucher' then excluded.tipo else ${reservasOperadoraArquivos.tipo} end`;
 
 /** Violação do índice único parcial da reserva ativa (no erro ou no `cause` que o Drizzle embrulha). */
 function ehReservaJaVinculada(e: unknown): boolean {
@@ -418,27 +431,34 @@ export async function vincularNa(
   return { ok: true, vinculoId };
 }
 
-/** A linha passou a mostrar outro serviço depois que a tela foi carregada. */
+/** A linha passou a mostrar outra coisa depois que a tela foi carregada. */
 export const SERVICO_MUDOU = "Este serviço mudou na operadora. Atualize a página e confira de novo.";
+export const SERVICO_REMOVIDO = "Este serviço saiu da reserva na operadora: não dá para associar um item a ele.";
 
 /**
- * Troca o item de um serviço (ou "Sem item" com `null`), com auditoria. `descricaoVista`: a descrição que a tela
- * mostrava; se a linha já mostra outra (uma consulta trocou o serviço daquela linha), a associação é recusada em vez
- * de ir para um serviço que a pessoa não viu.
+ * Troca o item de um serviço (ou "Sem item" com `null`), com auditoria. `marcaVista`: a marca da linha como a tela a
+ * mostrava (`marcaDaLinha`: descrição, datas, localizador, status). Conferida sob a trava da linha: se uma consulta
+ * mudou qualquer um desses dados (ou tirou o serviço da reserva), a associação é recusada em vez de ir para um serviço
+ * que a pessoa não viu. Serviço removido não recebe item novo (o que ele tinha pode ser tirado).
  */
 export async function associarNa(
   tx: Transacao,
   u: UsuarioAtual,
   servicoId: string,
   itemId: string | null,
-  descricaoVista?: string,
+  marcaVista?: string,
 ): Promise<{ ok: true } | FalhaVinculo> {
   if (!UUID.test(servicoId)) return SERVICO_NAO_ENCONTRADO;
   const [s] = await tx
     .select({
       id: reservasOperadoraServicos.id,
       itemId: reservasOperadoraServicos.itemId,
+      categoria: reservasOperadoraServicos.categoria,
       descricao: reservasOperadoraServicos.descricao,
+      inicio: reservasOperadoraServicos.inicio,
+      fim: reservasOperadoraServicos.fim,
+      localizador: reservasOperadoraServicos.localizador,
+      status: reservasOperadoraServicos.status,
       viagemId: reservasOperadora.viagemId,
       desvinculadaEm: reservasOperadora.desvinculadaEm,
     })
@@ -450,7 +470,8 @@ export async function associarNa(
   const permitida = await viagemPermitidaNa(tx, u, s.viagemId);
   if (!permitida.ok) return permitida;
   if (s.desvinculadaEm) return VINCULO_DESFEITO;
-  if (descricaoVista !== undefined && normalizarNome(descricaoVista) !== normalizarNome(s.descricao)) return { ok: false, erro: SERVICO_MUDOU };
+  if (marcaVista !== undefined && marcaVista !== marcaDaLinha(s)) return { ok: false, erro: SERVICO_MUDOU };
+  if (itemId !== null && s.status === STATUS_REMOVIDO) return { ok: false, erro: SERVICO_REMOVIDO };
   if (itemId !== null && !(await itensDaViagemNa(tx, s.viagemId, [itemId]))) return ITEM_NAO_ENCONTRADO;
   if (s.itemId === itemId) return { ok: true };
 

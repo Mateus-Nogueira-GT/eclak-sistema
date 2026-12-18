@@ -1,0 +1,2 @@
+ALTER TABLE "reservas_operadora" ADD COLUMN "arquivos_incompletos" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "reservas_operadora_arquivos" ADD COLUMN "fora_da_lista" boolean DEFAULT false NOT NULL;

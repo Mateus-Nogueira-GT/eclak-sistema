@@ -3,7 +3,7 @@ import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import {
   NOME_OPERADORA,
   OPERADORAS_INFOTERA,
-  arquivoVisivel,
+  arquivoAberto,
   divergencia,
   custoDaAgencia,
   ehStatusFinal,
@@ -30,6 +30,7 @@ import {
 } from "@/server/db/schema";
 import { viagemPermitidaNa } from "@/server/infotera/vinculos";
 import { configInfotera } from "@/server/integracoes/config";
+import { marcaDaLinha } from "@/server/infotera/previa";
 import { destinoDoArquivo } from "@/server/integracoes/infotera";
 
 // Seção "Reservas na operadora" da viagem (spec §6.4). Vê: PERFIS_GERAIS. Segurança: valores (`valor_*`, `moeda`,
@@ -70,6 +71,10 @@ export type ServicoNaViagem = {
   itemRotulo: string | null;
   /** Aviso "Sem item na viagem". */
   semItem: boolean;
+  /** O serviço saiu da reserva: não recebe item novo (o que tinha pode ser tirado). */
+  removido: boolean;
+  /** Marca do que esta linha mostra (`marcaDaLinha`); volta ao associar, para recusar se a linha mudou. */
+  marca: string;
   /** Só para a camada estratégica. */
   valores?: ValoresServicoNaViagem;
 };
@@ -151,6 +156,7 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
       vinculadaEm: reservasOperadora.vinculadaEm,
       consultadaEm: reservasOperadora.consultadaEm,
       erroConsulta: reservasOperadora.erroConsulta,
+      arquivosIncompletos: reservasOperadora.arquivosIncompletos,
     })
     .from(reservasOperadora)
     .where(and(eq(reservasOperadora.viagemId, viagemId), isNull(reservasOperadora.desvinculadaEm)))
@@ -190,7 +196,8 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
       baixadoEm: reservasOperadoraArquivos.baixadoEm,
     })
     .from(reservasOperadoraArquivos)
-    .where(inArray(reservasOperadoraArquivos.reservaOperadoraId, ids))
+    // Só a lista da reserva: a linha fora dela guarda a classificação de uma URL, não é um arquivo a mostrar.
+    .where(and(inArray(reservasOperadoraArquivos.reservaOperadoraId, ids), eq(reservasOperadoraArquivos.foraDaLista, false)))
     .orderBy(asc(reservasOperadoraArquivos.criadoEm), asc(reservasOperadoraArquivos.id));
 
   const passageiros = (
@@ -209,6 +216,9 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
     return a.baixadoEm ? "indisponivel" : "copiando";
   };
 
+  // Com a classificação da última leitura incompleta, voucher também é documento restrito (`arquivoAberto`).
+  const aberto = (v: (typeof vinculos)[number], a: (typeof arquivos)[number]) => arquivoAberto(a.tipo, estrategico, v.arquivosIncompletos);
+
   const reservas: ReservaNaViagem[] = vinculos.map((v) => ({
     id: v.id,
     operadora: v.operadora,
@@ -223,11 +233,11 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
     nomes: [...v.nomes],
     nomesFora: nomesForaDaViagem(v.nomes, passageiros),
     arquivos: arquivos
-      .filter((a) => a.vinculoId === v.id && arquivoVisivel(a.tipo, estrategico))
+      .filter((a) => a.vinculoId === v.id && aberto(v, a))
       // Sempre na mesma ordem (voucher primeiro); dentro do tipo, a da gravação.
       .sort((a, b) => ORDEM_DOS_ARQUIVOS.indexOf(a.tipo) - ORDEM_DOS_ARQUIVOS.indexOf(b.tipo))
       .map((a) => ({ id: a.id, tipo: a.tipo, temCopia: a.caminho !== null, abre: comoAbre(v.operadora, a) })),
-    arquivosRestritos: arquivos.filter((a) => a.vinculoId === v.id && !arquivoVisivel(a.tipo, estrategico)).length,
+    arquivosRestritos: arquivos.filter((a) => a.vinculoId === v.id && !aberto(v, a)).length,
     servicos: servicos
       .filter((s) => s.vinculoId === v.id)
       .map((s) => ({
@@ -242,6 +252,8 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
         itemId: s.itemId,
         itemRotulo: s.itemServico,
         semItem: s.itemId === null,
+        removido: s.status === "REMOVIDO",
+        marca: marcaDaLinha(s),
       })),
   }));
 

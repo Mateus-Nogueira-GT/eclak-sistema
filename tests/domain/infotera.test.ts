@@ -293,6 +293,20 @@ describe("normalizarReserva", () => {
     expect(cheia.restritasForaDoTeto).toEqual([{ tipo: "recibo", url: U }]);
     expect(normalizarReserva(fixture)!.restritasForaDoTeto).toEqual([]);
   });
+  it("3ª revisão: a ocorrência que restringe um documento vale em qualquer posição da resposta (sem recorte da lista)", () => {
+    const U = "https://a.test/doc.pdf";
+    const muitos = Array.from({ length: 2500 }, (_, i) => ({ type: "VOUCHER", url: `https://a.test/v/${i}.pdf` }));
+    const r = normalizarReserva({ id: 40, status: "CONFIRMED", urlVoucher: U, attachments: [{ type: "VOUCHER", url: U }, ...muitos, { type: "CONFIRMATION", url: U }] })!;
+    expect(r.arquivos.find((a) => a.url === U)).toEqual({ tipo: "confirmacao", url: U });
+    expect(r.classificacaoIncompleta).toBe(false);
+  });
+  it("3ª revisão: quando não dá para guardar todas as restritas, a leitura se declara incompleta", () => {
+    const restritas = Array.from({ length: 2100 }, (_, i) => ({ type: "CONTRACT", url: `https://a.test/c/${i}.pdf` }));
+    const r = normalizarReserva({ id: 41, status: "CONFIRMED", attachments: restritas })!;
+    expect(r.arquivos).toHaveLength(40);
+    expect(r.restritasForaDoTeto).toHaveLength(2000);
+    expect(r.classificacaoIncompleta).toBe(true);
+  });
   it("3ª passada: venda presente mas ilegível em todas as tarifas não deixa o net passar por custo", () => {
     const x = normalizarReserva({
       id: 32,

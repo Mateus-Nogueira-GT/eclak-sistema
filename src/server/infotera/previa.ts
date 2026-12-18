@@ -35,6 +35,24 @@ export function marcaDoServico(operadora: OperadoraInfotera, reservaId: string, 
   return createHmac("sha256", segredo()).update(conteudo).digest("base64url").slice(0, 22);
 }
 
+/**
+ * Marca de uma linha de serviço JÁ vinculada, como a tela a mostra: id, categoria, descrição, datas, localizador e
+ * status (sem valores). A tela devolve a marca ao associar; se uma consulta mudou a linha nesse meio tempo (outro
+ * serviço na mesma linha, outra data, "Removido da reserva"), a marca não bate e a associação é recusada.
+ */
+export function marcaDaLinha(s: {
+  id: string;
+  categoria: string;
+  descricao: string;
+  inicio: string | null;
+  fim: string | null;
+  localizador: string | null;
+  status: string | null;
+}): string {
+  const conteudo = JSON.stringify(["infotera:linha:v1", s.id, s.categoria, s.descricao, s.inicio, s.fim, s.localizador, s.status]);
+  return createHmac("sha256", segredo()).update(conteudo).digest("base64url").slice(0, 22);
+}
+
 /** A marca de cada serviço, pela `chave`. */
 export function marcasDaReserva(operadora: OperadoraInfotera, r: ReservaNormalizada): Record<string, string> {
   return Object.fromEntries(r.servicos.map((s) => [s.chave, marcaDoServico(operadora, r.reservaId, s)]));

@@ -284,7 +284,8 @@ function ServicoLinha({
   const acao = useAcao();
   const [escolhido, setEscolhido] = useState(s.itemId ?? "");
   // Item associado que não está no seletor (ex.: a taxa de roteiro): continua como opção, com o rótulo do servidor.
-  const opcoes = s.itemId && !itens.some((i) => i.id === s.itemId) ? [{ id: s.itemId, rotulo: s.itemRotulo ?? "Item da viagem" }] : [];
+  // (No serviço removido a lista de itens não aparece, então o item que ele tem também entra por aqui.)
+  const opcoes = s.itemId && (s.removido || !itens.some((i) => i.id === s.itemId)) ? [{ id: s.itemId, rotulo: s.itemRotulo ?? "Item da viagem" }] : [];
   const valor = acao.erro ? (s.itemId ?? "") : escolhido;
   const moeda = s.valores?.moeda ?? null;
 
@@ -318,16 +319,18 @@ function ServicoLinha({
             className="w-full max-w-full !py-1.5 !text-[13.5px]"
             onChange={(v) => {
               setEscolhido(v);
-              acao.executar(() => associarServico(s.id, v === "" ? null : v, s.descricao));
+              acao.executar(() => associarServico(s.id, v === "" ? null : v, s.marca));
             }}
           >
             <option value="">Sem item</option>
             {opcoes.map((o) => (
               <option key={o.id} value={o.id}>{o.rotulo}</option>
             ))}
-            {itens.map((i) => (
-              <option key={i.id} value={i.id}>{rotuloItem(i)}</option>
-            ))}
+            {/* Serviço que saiu da reserva não recebe item novo: só dá para tirar o que ele tinha. */}
+            {!s.removido &&
+              itens.map((i) => (
+                <option key={i.id} value={i.id}>{rotuloItem(i)}</option>
+              ))}
           </Select>
         ) : (
           !s.semItem && <span className="break-words">{s.itemRotulo}</span>

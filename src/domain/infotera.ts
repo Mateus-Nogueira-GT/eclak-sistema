@@ -142,7 +142,15 @@ export type ReservaNormalizada = {
    * deixa um documento restrito continuar aberto como voucher.
    */
   restritasForaDoTeto: { tipo: "confirmacao" | "contrato" | "recibo"; url: string }[];
+  /**
+   * A classificação dos arquivos desta leitura não é conclusiva (havia mais anexos ou mais URLs restritas do que dá
+   * para examinar e guardar). Quem grava trata os vouchers do vínculo como restritos até uma leitura conclusiva.
+   */
+  classificacaoIncompleta: boolean;
 };
+
+/** Serviços por reserva que a prévia mostra e a confirmação aceita (o mesmo teto nos dois caminhos). */
+export const MAXIMO_SERVICOS = 300;
 
 export type TipoArquivoReserva = ReservaNormalizada["arquivos"][number]["tipo"];
 
@@ -152,6 +160,14 @@ export type TipoArquivoReserva = ReservaNormalizada["arquivos"][number]["tipo"];
  */
 export function arquivoVisivel(tipo: TipoArquivoReserva, camadaEstrategica: boolean): boolean {
   return tipo === "voucher" || camadaEstrategica;
+}
+
+/**
+ * `arquivoVisivel` para um arquivo de um vínculo: com a classificação da última leitura incompleta
+ * (`arquivos_incompletos`), não se sabe se um "voucher" é mesmo só voucher, então ele também fica restrito.
+ */
+export function arquivoAberto(tipo: TipoArquivoReserva, camadaEstrategica: boolean, classificacaoIncompleta: boolean): boolean {
+  return camadaEstrategica || (tipo === "voucher" && !classificacaoIncompleta);
 }
 
 export const CATEGORIA_PARA_ITEM: Record<CategoriaServico, TipoItem> = {
@@ -671,8 +687,12 @@ const TIPO_ARQUIVO: Record<string, ReservaNormalizada["arquivos"][number]["tipo"
 const MAXIMO_URL = 2000;
 /** Arquivos por leitura e por vínculo (a gravação usa o mesmo teto). */
 export const MAXIMO_ARQUIVOS = 40;
-/** Quantos anexos da resposta são examinados (só para a resposta não ditar o custo da leitura). */
-const MAXIMO_ANEXOS_LIDOS = 2000;
+/**
+ * Limites de segurança (a resposta já veio inteira; isto só impede que ela dite o custo da gravação). Passou de
+ * qualquer um dos dois, a leitura é `classificacaoIncompleta`: nenhum documento fica aberto por ter sobrado do recorte.
+ */
+const MAXIMO_ANEXOS_LIDOS = 50_000;
+const MAXIMO_RESTRITAS_FORA = 2000;
 
 function ehHttps(u: string): boolean {
   try {
@@ -704,7 +724,8 @@ export function normalizarReserva(json: unknown): ReservaNormalizada | null {
     // restrita: confirmação, contrato e recibo podem trazer valores (Ruling J), e o conteúdo é o mesmo arquivo. A
     // classificação é decidida sobre a lista INTEIRA, antes do teto: uma ocorrência restrita depois do 40º anexo vale
     // tanto quanto a primeira, inclusive para a URL que também é o `urlVoucher`.
-    const anexos = lista(r.attachments)
+    const todosOsAnexos = lista(r.attachments);
+    const anexos = todosOsAnexos
       .slice(0, MAXIMO_ANEXOS_LIDOS)
       .map(obj)
       .map((o) => ({
@@ -730,8 +751,11 @@ export function normalizarReserva(json: unknown): ReservaNormalizada | null {
     const arquivos: ReservaNormalizada["arquivos"] = escolhidas.map((url) => ({ tipo: tipoPorUrl.get(url) ?? "voucher", url }));
     const dentro = new Set(escolhidas);
     const restritasForaDoTeto: ReservaNormalizada["restritasForaDoTeto"] = [];
+    let classificacaoIncompleta = todosOsAnexos.length > MAXIMO_ANEXOS_LIDOS;
     for (const [url, tipo] of tipoPorUrl) {
-      if (tipo !== "voucher" && !dentro.has(url)) restritasForaDoTeto.push({ tipo, url });
+      if (tipo === "voucher" || dentro.has(url)) continue;
+      if (restritasForaDoTeto.length < MAXIMO_RESTRITAS_FORA) restritasForaDoTeto.push({ tipo, url });
+      else classificacaoIncompleta = true;
     }
 
     const criada = texto(r.createdAt) ? new Date(r.createdAt as string) : null;
@@ -746,6 +770,7 @@ export function normalizarReserva(json: unknown): ReservaNormalizada | null {
       servicos,
       arquivos,
       restritasForaDoTeto,
+      classificacaoIncompleta,
     };
   } catch {
     return null;
