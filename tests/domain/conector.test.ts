@@ -265,6 +265,18 @@ describe("mascararNomesEmails", () => {
     expect(mascararNomesEmails("Mandar para JOANA@EXEMPLO", [], ["joana@exemplo"])).toBe("Mandar para [EMAIL]");
   });
 
+  it("nomes com hífen e metacaracteres de regex não quebram e são trocados", () => {
+    const especiais = ["D'Ávila (Neto)", "Ana-Maria Souza", "João.Silva Costa", "Maria+ Souza", "Jean-Luc Prado Pereira"];
+    expect(() => mascararNomesEmails("texto qualquer", especiais)).not.toThrow();
+    expect(mascararNomesEmails("Sr. d'avila (neto) chega", especiais)).toBe("Sr. [NOME] chega");
+    expect(mascararNomesEmails("Quarto de ANA-MARIA SOUZA", especiais)).toBe("Quarto de [NOME]");
+    expect(mascararNomesEmails("joão.silva costa e maria+ souza", especiais)).toBe("[NOME] e [NOME]");
+    expect(mascararNomesEmails("Jean-Luc Pereira e Jean-Luc Prado Pereira", especiais)).toBe("[NOME] e [NOME]");
+    // O ponto do nome é literal, não "qualquer caractere".
+    expect(mascararNomesEmails("JoãoXSilva Costa", especiais)).toBe("JoãoXSilva Costa");
+    expect(mascararNomesEmails("Mandar a ana-maria@exemplo", [], ["ana-maria@exemplo"])).toBe("Mandar a [EMAIL]");
+  });
+
   it("texto sem nada a trocar volta igual", () => {
     expect(mascararNomesEmails("Hotel Lumière, Paris", nomes)).toBe("Hotel Lumière, Paris");
     expect(mascararNomesEmails("", nomes)).toBe("");

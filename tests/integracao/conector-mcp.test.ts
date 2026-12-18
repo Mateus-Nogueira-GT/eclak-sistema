@@ -226,6 +226,7 @@ async function cenario() {
       { clienteId: c1.id, ordem: 3, nome: "Ana Beatriz Sigilosa", nascimento: "2012-01-05" },
       { clienteId: c1.id, ordem: 4, nome: "Tio Sigiloso", nascimento: null },
       { clienteId: c1.id, ordem: 5, nome: "Avó Sigilosa", nascimento: "1950-05-05", removidoEm: new Date() },
+      { clienteId: c1.id, ordem: 6, nome: "Jean-Luc Sigiloso Pereira", nascimento: null, removidoEm: new Date() },
     ])
     .returning();
   await db.insert(viagemPassageiros).values(ps.map((p) => ({ viagemId: v1.id, pessoaId: p.id })));
@@ -242,7 +243,8 @@ async function cenario() {
         viagemId: v1.id,
         ordem: 5,
         tipo: "Passeio",
-        servico: "Passeio de Joana Sigilosa, ana sigilosa e avo sigilosa (Família Sigilosa Souza), joana.contato@exemplo.test",
+        servico:
+          "Passeio de Joana Sigilosa, ana sigilosa, avo sigilosa e Jean-Luc Pereira (Família Sigilosa Souza), joana.contato@exemplo.test",
         cidade: "Sintra, nasc 15/03/1980, passaporte Y99887766",
       },
     ])
@@ -521,7 +523,7 @@ describe("ler_viagem", () => {
     // A máscara recebe os valores conhecidos: nascimento em dd/mm/aaaa e passaporte fora do padrão só saem por eles.
     expect(itens[2]).toMatchObject({
       tipo: "Passeio",
-      servico: "Passeio de [NOME], [NOME] e [NOME] ([NOME]), [EMAIL]",
+      servico: "Passeio de [NOME], [NOME], [NOME] e [NOME] ([NOME]), [EMAIL]",
       cidade: "Sintra, nasc [NASCIMENTO], passaporte [DOCUMENTO]",
     });
     semSigilo(r.bruto);
