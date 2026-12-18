@@ -1,0 +1,157 @@
+import { describe, expect, it } from "vitest";
+import {
+  ESCOPO_CONECTOR,
+  LIMITES_PESQUISA,
+  RETORNOS_CLAUDE,
+  passageirosParaPesquisa,
+  pesquisaSchema,
+  retornoPermitido,
+  textoPrecoWeb,
+  voltaSegura,
+} from "@/domain/conector";
+
+function ficha(p: Record<string, unknown> = {}) {
+  return {
+    nome: "Hotel Tal",
+    categoria: "4 estrelas",
+    endereco: "Rua A, 10, Paris",
+    avaliacao: "8,7/10",
+    avaliacao_fonte: "booking.com",
+    preco_web: null,
+    preco_cotacao: { moeda: "EUR", valor: "170.00", base: "por_noite" },
+    pontos_atencao: "Taxa de turismo não inclusa.",
+    links: ["https://exemplo.com/hotel"],
+    ...p,
+  };
+}
+
+function pesquisa(fichas: unknown[] = [ficha()], resumo = "Resumo") {
+  return { operadora: "Operadora X", data_cotacao: "2026-12-10", resumo, fichas };
+}
+
+function mensagens(entrada: unknown): string {
+  const r = pesquisaSchema.safeParse(entrada);
+  if (r.success) return "";
+  return r.error.issues.map((i) => i.message).join(" | ");
+}
+
+describe("constantes", () => {
+  it("escopo e limites", () => {
+    expect(ESCOPO_CONECTOR).toBe("pesquisa-hoteis");
+    expect(LIMITES_PESQUISA.fichas).toBe(20);
+  });
+});
+
+describe("retornoPermitido", () => {
+  it("aceita as duas URLs do Claude", () => {
+    expect(RETORNOS_CLAUDE).toHaveLength(2);
+    expect(retornoPermitido("https://claude.ai/api/mcp/auth_callback")).toBe(true);
+    expect(retornoPermitido("https://claude.com/api/mcp/auth_callback")).toBe(true);
+  });
+  it("recusa variações", () => {
+    expect(retornoPermitido("https://claude.ai/api/mcp/auth_callback/")).toBe(false);
+    expect(retornoPermitido("http://claude.ai/api/mcp/auth_callback")).toBe(false);
+    expect(retornoPermitido("https://evil.test/api/mcp/auth_callback")).toBe(false);
+    expect(retornoPermitido("https://claude.ai.evil.test/api/mcp/auth_callback")).toBe(false);
+  });
+});
+
+describe("voltaSegura", () => {
+  it("aceita caminho interno", () => {
+    expect(voltaSegura("/conector/autorizar?client_id=x&state=y")).toBe(
+      "/conector/autorizar?client_id=x&state=y",
+    );
+  });
+  it.each(["//evil.test", "https://evil.test", "/\\evil", "javascript:alert(1)", "", 123, null])(
+    "recusa %j",
+    (v) => {
+      expect(voltaSegura(v)).toBeNull();
+    },
+  );
+  it("recusa `://` no meio e acima de 2.000 caracteres", () => {
+    expect(voltaSegura("/a?u=https://evil.test")).toBeNull();
+    expect(voltaSegura("/" + "a".repeat(2000))).toBeNull();
+    expect(voltaSegura("/" + "a".repeat(1999))).not.toBeNull();
+  });
+});
+
+describe("pesquisaSchema", () => {
+  it("aceita pesquisa válida com preco_web nulo", () => {
+    expect(pesquisaSchema.safeParse(pesquisa()).success).toBe(true);
+  });
+  it("aceita preço da web completo", () => {
+    const preco_web = {
+      moeda: "EUR",
+      valor: "180.00",
+      base: "total",
+      site: "booking.com",
+      consultado_em: "2026-12-18",
+      datas: "10 a 14/06/2027",
+    };
+    expect(pesquisaSchema.safeParse(pesquisa([ficha({ preco_web })])).success).toBe(true);
+  });
+  it("recusa 21 fichas", () => {
+    const f = Array.from({ length: 21 }, () => ficha());
+    expect(pesquisaSchema.safeParse(pesquisa(f)).success).toBe(false);
+  });
+  it("recusa link http: e javascript:", () => {
+    expect(pesquisaSchema.safeParse(pesquisa([ficha({ links: ["http://a.com"] })])).success).toBe(false);
+    expect(pesquisaSchema.safeParse(pesquisa([ficha({ links: ["javascript:alert(1)"] })])).success).toBe(false);
+  });
+  it("recusa moeda minúscula, com mensagem com o caminho", () => {
+    const m = mensagens(pesquisa([ficha(), ficha({ preco_cotacao: { moeda: "eur", valor: "1.00", base: "total" } })]));
+    expect(m).toContain("fichas[1].preco_cotacao.moeda");
+  });
+  it.each(["1.234,50", "€ 180"])("recusa valor %s com o caminho do campo", (valor) => {
+    const f = [ficha(), ficha(), ficha({ preco_cotacao: { moeda: "EUR", valor, base: "total" } })];
+    const m = mensagens(pesquisa(f));
+    expect(m).toContain("fichas[2].preco_cotacao.valor");
+    expect(m).toContain("1234.50");
+  });
+  it("recusa resumo com 4.001 caracteres", () => {
+    expect(pesquisaSchema.safeParse(pesquisa([ficha()], "a".repeat(4001))).success).toBe(false);
+    expect(pesquisaSchema.safeParse(pesquisa([ficha()], "a".repeat(4000))).success).toBe(true);
+  });
+  it("recusa data de consulta inválida", () => {
+    const preco_web = {
+      moeda: "EUR", valor: "1.00", base: "total", site: "x.com", consultado_em: "18/12/2026", datas: "d",
+    };
+    expect(mensagens(pesquisa([ficha({ preco_web })]))).toContain("fichas[0].preco_web.consultado_em");
+  });
+});
+
+describe("passageirosParaPesquisa", () => {
+  it("separa adultos, crianças e sem nascimento", () => {
+    expect(passageirosParaPesquisa(["1990-01-01", "2015-06-10", "2015-06-11", null], "2027-06-10")).toEqual({
+      adultos: 1,
+      idadesCriancas: [12, 11],
+      semNascimento: 1,
+    });
+  });
+  it("lista vazia", () => {
+    expect(passageirosParaPesquisa([], "2027-06-10")).toEqual({ adultos: 0, idadesCriancas: [], semNascimento: 0 });
+  });
+  it("quem faz 18 no dia do início é adulto", () => {
+    expect(passageirosParaPesquisa(["2009-06-10", "2009-06-11"], "2027-06-10")).toEqual({
+      adultos: 1,
+      idadesCriancas: [17],
+      semNascimento: 0,
+    });
+  });
+});
+
+describe("textoPrecoWeb", () => {
+  it("encontrado e não encontrado", () => {
+    expect(
+      textoPrecoWeb({
+        moeda: "EUR",
+        valor: "180.00",
+        base: "por_noite",
+        site: "booking.com",
+        consultado_em: "2026-12-18",
+        datas: "10 a 14/06/2027",
+      }),
+    ).toBe("encontrado em booking.com em 18/12/2026, para 10 a 14/06/2027");
+    expect(textoPrecoWeb(null)).toBe("não encontrado");
+  });
+});

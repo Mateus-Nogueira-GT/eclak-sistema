@@ -1,0 +1,140 @@
+import { z } from "zod";
+import { idade } from "@/domain/clientes";
+
+export const ESCOPO_CONECTOR = "pesquisa-hoteis";
+
+/** Únicos endereços de retorno aceitos no registro (R-C2). */
+export const RETORNOS_CLAUDE = [
+  "https://claude.ai/api/mcp/auth_callback",
+  "https://claude.com/api/mcp/auth_callback",
+] as const;
+
+export const PERFIS_CONECTOR = ["diretor", "operacional", "consultor"] as const;
+
+export const DURACAO_ACESSO_S = 3600;
+export const DURACAO_CODIGO_S = 600;
+export const DURACAO_CONCESSAO_DIAS = 30;
+
+export const LIMITES_PESQUISA = {
+  fichas: 20,
+  links: 10,
+  link: 500,
+  nome: 200,
+  resumo: 4000,
+  pontosAtencao: 1000,
+  operadora: 120,
+  porViagemPorDia: 30,
+} as const;
+
+export function retornoPermitido(uri: string): boolean {
+  return (RETORNOS_CLAUDE as readonly string[]).includes(uri);
+}
+
+/** Caminho interno seguro para redirecionar após o login; senão, null. */
+export function voltaSegura(v: unknown): string | null {
+  if (typeof v !== "string" || v.length > 2000) return null;
+  if (!v.startsWith("/")) return null;
+  if (v.startsWith("//") || v.includes("\\") || v.includes("://")) return null;
+  return v;
+}
+
+function caminho(path: readonly PropertyKey[]): string {
+  let s = "";
+  for (const p of path) {
+    s += typeof p === "number" ? `[${p}]` : s ? `.${String(p)}` : String(p);
+  }
+  return s;
+}
+
+/** Mensagem "campo.caminho: formato esperado", para o Claude corrigir sozinho. */
+function msg(formato: string) {
+  return (iss: { path?: readonly PropertyKey[] }) => `${caminho(iss.path ?? [])}: ${formato}`;
+}
+
+const texto = (max: number) =>
+  z
+    .string({ error: msg("use texto") })
+    .max(max, { error: msg(`use até ${max} caracteres`) });
+
+const linkHttps = z
+  .string({ error: msg("use um link que comece com https://") })
+  .max(LIMITES_PESQUISA.link, { error: msg(`use até ${LIMITES_PESQUISA.link} caracteres`) })
+  .refine((s) => /^https:\/\/[^\s]+$/.test(s), {
+    error: msg("use um link que comece com https:// e sem espaços"),
+  });
+
+export const precoSchema = z.object({
+  moeda: z
+    .string({ error: msg("use o código de 3 letras maiúsculas, como EUR") })
+    .regex(/^[A-Z]{3}$/, { error: msg("use o código de 3 letras maiúsculas, como EUR") }),
+  valor: z
+    .string({ error: msg("use número com ponto, como 1234.50") })
+    .regex(/^\d{1,9}(\.\d{1,2})?$/, { error: msg("use número com ponto, como 1234.50") }),
+  base: z.enum(["por_noite", "total"], { error: msg('use "por_noite" ou "total"') }),
+});
+
+export const precoWebSchema = precoSchema.extend({
+  site: texto(100),
+  consultado_em: z
+    .string({ error: msg("use a data como AAAA-MM-DD") })
+    .regex(/^\d{4}-\d{2}-\d{2}$/, { error: msg("use a data como AAAA-MM-DD") }),
+  datas: texto(100),
+});
+
+export const fichaSchema = z.object({
+  nome: texto(LIMITES_PESQUISA.nome).min(1, { error: msg("informe o nome do hotel") }),
+  categoria: texto(100).nullish(),
+  endereco: texto(300).nullish(),
+  avaliacao: texto(50).nullish(),
+  avaliacao_fonte: texto(100).nullish(),
+  preco_web: precoWebSchema.nullable(),
+  preco_cotacao: precoSchema.nullable(),
+  pontos_atencao: texto(LIMITES_PESQUISA.pontosAtencao).nullish(),
+  links: z
+    .array(linkHttps, { error: msg("use uma lista de links https://") })
+    .max(LIMITES_PESQUISA.links, { error: msg(`use até ${LIMITES_PESQUISA.links} links`) }),
+});
+
+export const pesquisaSchema = z.object({
+  operadora: texto(LIMITES_PESQUISA.operadora).min(1, { error: msg("informe a operadora") }),
+  data_cotacao: z
+    .string({ error: msg("use a data como AAAA-MM-DD") })
+    .regex(/^\d{4}-\d{2}-\d{2}$/, { error: msg("use a data como AAAA-MM-DD") })
+    .nullish(),
+  resumo: texto(LIMITES_PESQUISA.resumo),
+  fichas: z
+    .array(fichaSchema, { error: msg("use uma lista de fichas") })
+    .min(1, { error: msg("envie ao menos uma ficha") })
+    .max(LIMITES_PESQUISA.fichas, { error: msg(`use até ${LIMITES_PESQUISA.fichas} fichas`) }),
+});
+
+export type Preco = z.infer<typeof precoSchema>;
+export type PrecoWeb = z.infer<typeof precoWebSchema>;
+export type Ficha = z.infer<typeof fichaSchema>;
+export type PesquisaHoteis = z.infer<typeof pesquisaSchema>;
+
+/** Criança = menos de 18 anos na data de início da viagem. */
+export function passageirosParaPesquisa(
+  nascimentos: (string | null)[],
+  inicio: string,
+): { adultos: number; idadesCriancas: number[]; semNascimento: number } {
+  let adultos = 0;
+  let semNascimento = 0;
+  const idadesCriancas: number[] = [];
+  for (const n of nascimentos) {
+    if (!n) {
+      semNascimento += 1;
+      continue;
+    }
+    const anos = idade(n, inicio);
+    if (anos < 18) idadesCriancas.push(anos);
+    else adultos += 1;
+  }
+  return { adultos, idadesCriancas, semNascimento };
+}
+
+export function textoPrecoWeb(p: PrecoWeb | null): string {
+  if (!p) return "não encontrado";
+  const [a, m, d] = p.consultado_em.split("-");
+  return `encontrado em ${p.site} em ${d}/${m}/${a}, para ${p.datas}`;
+}
