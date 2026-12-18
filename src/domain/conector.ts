@@ -194,7 +194,7 @@ export function decimalDeCentavos(centavos: bigint): string {
 }
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
-/** Escapa só os metacaracteres de fora de classe: `\-` e `\/` são erro de sintaxe numa regex com a flag `u`. */
+/** Escapa só os metacaracteres de fora de classe: `\-` fora de classe é erro de sintaxe numa regex com a flag `u`. */
 const escaparRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**

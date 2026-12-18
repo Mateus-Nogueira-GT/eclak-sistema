@@ -186,14 +186,29 @@ export async function obterIntegracoes(): Promise<Integracoes> {
   return { cartoes, fila: { pendentes, falhas, enviadosRecentes } };
 }
 
-export type ConexaoConector = { id: string; pessoa: string; desde: Date; ultimoUso: Date | null; expiraEm: Date };
+export type ConexaoConector = {
+  id: string;
+  pessoa: string;
+  /** false: a pessoa foi desativada. A conexão continua listada (revogar ainda importa se ela for reativada). */
+  ativo: boolean;
+  desde: Date;
+  ultimoUso: Date | null;
+  expiraEm: Date;
+};
 
 /** Conexões vivas do Conector do Claude (R-C12): não revogadas e não vencidas. Só o Diretor; nunca token nem hash. */
 export async function conexoesDoConector(): Promise<ConexaoConector[]> {
   await exigirPerfil("diretor");
   const c = conectorConcessoes;
   return db
-    .select({ id: c.id, pessoa: usuarios.nome, desde: c.criadaEm, ultimoUso: c.ultimoUsoEm, expiraEm: c.expiraEm })
+    .select({
+      id: c.id,
+      pessoa: usuarios.nome,
+      ativo: usuarios.ativo,
+      desde: c.criadaEm,
+      ultimoUso: c.ultimoUsoEm,
+      expiraEm: c.expiraEm,
+    })
     .from(c)
     .innerJoin(usuarios, eq(usuarios.id, c.usuarioId))
     .where(and(isNull(c.revogadaEm), gt(c.expiraEm, new Date())))

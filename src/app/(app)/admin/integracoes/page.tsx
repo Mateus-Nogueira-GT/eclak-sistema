@@ -91,7 +91,10 @@ function Conexoes({ conexoes }: { conexoes: ConexaoConector[] }) {
             <li key={x.id} className="rounded-[5px] border border-linha px-3 py-2.5">
               <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
                 <div className="min-w-0 flex-1 basis-[200px]">
-                  <p className="break-words text-[14px] font-semibold text-texto">{x.pessoa}</p>
+                  <p className="break-words text-[14px] font-semibold text-texto">
+                    {x.pessoa}
+                    {!x.ativo && <span className="ml-2 text-[12.5px] font-normal text-cinza">pessoa desativada</span>}
+                  </p>
                   <p className="mt-0.5 text-[12.5px] leading-relaxed text-cinza">
                     Desde {dataHora(x.desde)} · {x.ultimoUso ? `último uso ${dataHora(x.ultimoUso)}` : "nunca usada"} · vale até {dataHora(x.expiraEm)}
                   </p>

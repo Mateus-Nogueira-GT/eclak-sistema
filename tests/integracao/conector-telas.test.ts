@@ -22,7 +22,7 @@ import {
   validarPedido,
 } from "@/server/conector/oauth";
 import { db } from "@/server/db/client";
-import { auditoria, clientes, conectorConcessoes, pesquisasHoteis, viagens } from "@/server/db/schema";
+import { auditoria, clientes, conectorConcessoes, pesquisasHoteis, usuarios, viagens } from "@/server/db/schema";
 import { configConector } from "@/server/integracoes/config";
 import { obterIntegracoes, conexoesDoConector } from "@/server/queries/integracoes";
 import { pesquisasDaViagem } from "@/server/queries/pesquisas-hoteis";
@@ -215,7 +215,8 @@ describe("conexões do conector", () => {
     await emitirToken(e.outroConsultor.id);
     const lista = await comSessao(e.diretor.id, () => conexoesDoConector());
     expect(lista).toHaveLength(1);
-    expect(Object.keys(lista[0]).sort()).toEqual(["desde", "expiraEm", "id", "pessoa", "ultimoUso"]);
+    expect(Object.keys(lista[0]).sort()).toEqual(["ativo", "desde", "expiraEm", "id", "pessoa", "ultimoUso"]);
+    expect(lista[0].ativo).toBe(true);
     expect(JSON.stringify(lista)).not.toContain(token);
     await expect(comSessao(e.consultor.id, () => conexoesDoConector())).rejects.toThrow();
   });
@@ -235,6 +236,17 @@ describe("conexões do conector", () => {
     expect(await comSessao(e.diretor.id, () => revogarConexaoConector(c.id))).toEqual({ ok: false, erro: "Conexão não encontrada ou já revogada" });
     const aud = await db.select().from(auditoria).where(and(eq(auditoria.tabela, "conector_concessoes"), eq(auditoria.registroId, c.id), eq(auditoria.acao, "excluir")));
     expect(aud).toHaveLength(1);
+  });
+
+  it("pessoa desativada continua na lista, com ativo false, e o Diretor ainda revoga", async () => {
+    const e = await cenario();
+    await emitirToken(e.consultor.id);
+    await db.update(usuarios).set({ ativo: false }).where(eq(usuarios.id, e.consultor.id));
+    const lista = await comSessao(e.diretor.id, () => conexoesDoConector());
+    expect(lista).toHaveLength(1);
+    expect(lista[0]).toMatchObject({ pessoa: "Teste consultor", ativo: false });
+    expect(await comSessao(e.diretor.id, () => revogarConexaoConector(lista[0].id))).toEqual({ ok: true });
+    expect(await comSessao(e.diretor.id, () => conexoesDoConector())).toEqual([]);
   });
 });
 

@@ -68,8 +68,8 @@ function FichaHotel({ f }: { f: Ficha }) {
       {f.pontos_atencao && <p className="mt-2.5 break-words text-[13px] text-texto"><b className="font-semibold">Atenção:</b> {f.pontos_atencao}</p>}
       {links.length > 0 && (
         <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
-          {links.map((l) => (
-            <a key={l} href={l} target="_blank" rel="noopener noreferrer nofollow" className="max-w-full break-all font-semibold text-verde hover:underline">
+          {links.map((l, i) => (
+            <a key={`${i}-${l}`} href={l} target="_blank" rel="noopener noreferrer nofollow" className="max-w-full break-all font-semibold text-verde hover:underline">
               {l.replace(/^https:\/\//, "").slice(0, 60)}
             </a>
           ))}
