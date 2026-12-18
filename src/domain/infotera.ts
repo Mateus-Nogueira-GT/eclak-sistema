@@ -191,9 +191,71 @@ function chaveTexto(s: string): string {
     .trim();
 }
 
+/**
+ * Identidade do serviço dentro da reserva (o banco upserta por ela e a associação ao item fica presa a ela). Com
+ * localizador: `categoria|localizador|inicio` (dois transfers sob o mesmo localizador do fornecedor se distinguem pela
+ * data, não pela ordem); sem: `categoria|inicio|descrição normalizada`. A troca de uma forma para a outra (o
+ * localizador aparece na confirmação) é resolvida por `reChavear` na gravação.
+ */
 export function chaveServico(categoria: CategoriaServico, localizador: string | null, inicio: string | null, descricao: string): string {
-  if (localizador) return `${categoria}|${localizador}`;
+  if (localizador) return `${categoria}|${localizador}|${inicio ?? ""}`;
   return `${categoria}|${inicio ?? ""}|${chaveTexto(descricao)}`;
+}
+
+/** Serviço já gravado no vínculo, com o que `reChavear` precisa para reconhecê-lo numa nova leitura. */
+export type ServicoGravado = {
+  id: string;
+  chave: string;
+  categoria: string;
+  inicio: string | null;
+  descricao: string;
+  localizador: string | null;
+  status: string | null;
+};
+
+/**
+ * Serviços gravados cuja `chave` sumiu da nova leitura, mas que continuam na reserva com outra chave (o localizador
+ * apareceu na confirmação, trocou de tipo ou a data mudou): devolve `{ id, chave nova }` para atualizar a linha no
+ * lugar, mantendo id e item. Só pareia quando é inequívoco nos dois sentidos, em dois passos: (1) mesma categoria e
+ * mesmo início; (2) mesma categoria e mesmo localizador. Empate: a descrição normalizada decide; depois, a linha não
+ * REMOVIDA. Linha já REMOVIDA também pode voltar (é o mesmo serviço reaparecendo com outra chave).
+ */
+export function reChavear(
+  gravados: ServicoGravado[],
+  novos: Pick<ServicoNormalizado, "chave" | "categoria" | "inicio" | "descricao" | "localizador">[],
+  removido = "REMOVIDO",
+): { id: string; chave: string }[] {
+  const chavesNovas = new Set(novos.map((n) => n.chave));
+  const chavesGravadas = new Set(gravados.map((g) => g.chave));
+  let sumindo = gravados.filter((g) => !chavesNovas.has(g.chave));
+  let livres = novos.filter((n) => !chavesGravadas.has(n.chave));
+  const pares: { id: string; chave: string }[] = [];
+  const mesmaDescricao = (g: ServicoGravado, n: (typeof novos)[number]) => chaveTexto(g.descricao) === chaveTexto(n.descricao);
+
+  const passos: ((g: ServicoGravado, n: (typeof novos)[number]) => boolean)[] = [
+    (g, n) => g.categoria === n.categoria && g.inicio === n.inicio,
+    (g, n) => g.categoria === n.categoria && g.localizador !== null && g.localizador === n.localizador,
+  ];
+  for (const casa of passos) {
+    // Cada linha que sumiu escolhe o seu único candidato (a descrição desempata)...
+    const escolha = new Map<ServicoGravado, (typeof novos)[number]>();
+    for (const g of sumindo) {
+      let cands = livres.filter((n) => casa(g, n));
+      if (cands.length > 1) cands = cands.filter((n) => mesmaDescricao(g, n));
+      if (cands.length === 1) escolha.set(g, cands[0]);
+    }
+    // ...e cada chave nova só fica com uma linha (descrição, depois a não REMOVIDA, desempatam).
+    for (const n of new Set(escolha.values())) {
+      let quem = [...escolha].filter(([, alvo]) => alvo === n).map(([g]) => g);
+      if (quem.length > 1) quem = quem.filter((g) => mesmaDescricao(g, n));
+      if (quem.length > 1) quem = quem.filter((g) => g.status !== removido);
+      if (quem.length !== 1) continue;
+      pares.push({ id: quem[0].id, chave: n.chave });
+      sumindo = sumindo.filter((g) => g !== quem[0]);
+      livres = livres.filter((x) => x !== n);
+    }
+  }
+  return pares;
 }
 
 function localizadorDe(v: unknown): string | null {

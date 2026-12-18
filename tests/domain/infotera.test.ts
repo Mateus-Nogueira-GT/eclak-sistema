@@ -9,6 +9,8 @@ import {
   divergencia,
   ehStatusFinal,
   nomesForaDaViagem,
+  reChavear,
+  type ServicoGravado,
   normalizarNome,
   normalizarReserva,
   rotuloStatus,
@@ -59,7 +61,7 @@ describe("normalizarReserva", () => {
     expect(h.inicio).toBe("2027-06-10");
     expect(h.fim).toBe("2027-06-14");
     expect(h.localizador).toBe("HTL-55012");
-    expect(h.chave).toBe("hotel|HTL-55012");
+    expect(h.chave).toBe("hotel|HTL-55012|2027-06-10");
   });
   it("passeio sem tarifa tem valores nulos", () => {
     const p = r!.servicos[2];
@@ -110,7 +112,7 @@ describe("normalizarReserva", () => {
       bookingBuses: [{ locators: [{ code: "B1" }] }],
       bookingPackages: [{ bookingBusList: [{ locators: [{ code: "B2" }] }] }],
     });
-    expect(x?.servicos.map((s) => s.chave)).toEqual(["outro|B1", "outro|B2"]);
+    expect(x?.servicos.map((s) => s.chave)).toEqual(["outro|B1|", "outro|B2|"]);
   });
   it("soma tarifas; hotel junta quartos e tarifas do topo; ignora valores inválidos", () => {
     const x = normalizarReserva({
@@ -191,7 +193,11 @@ describe("status", () => {
 });
 
 describe("chaveServico", () => {
-  it("com localizador", () => expect(chaveServico("hotel", "ABC", "2027-01-01", "x")).toBe("hotel|ABC"));
+  it("com localizador: categoria, localizador e início", () => {
+    expect(chaveServico("hotel", "ABC", "2027-01-01", "x")).toBe("hotel|ABC|2027-01-01");
+    // Dois transfers sob o mesmo localizador do fornecedor: a data os separa, não a ordem.
+    expect(chaveServico("transfer", "L1", "2027-06-10", "a")).not.toBe(chaveServico("transfer", "L1", "2027-06-15", "a"));
+  });
   it("sem localizador normaliza a descrição", () => {
     expect(chaveServico("hotel", null, "2027-06-10", "  Hotel  Ápice ")).toBe(chaveServico("hotel", null, "2027-06-10", "hotel apice"));
     expect(chaveServico("hotel", null, null, "Hotel")).toBe("hotel||hotel");
@@ -243,5 +249,68 @@ describe("nomes", () => {
   it("fora da viagem", () => {
     expect(nomesForaDaViagem(["JOÃO Silva"], ["Joao  silva"])).toEqual([]);
     expect(nomesForaDaViagem(["Ana Lima", "JOÃO Silva"], ["Joao silva"])).toEqual(["Ana Lima"]);
+  });
+});
+
+describe("reChavear", () => {
+  const gravado = (p: Partial<ServicoGravado> & { id: string; chave: string }): ServicoGravado => ({
+    categoria: "transfer",
+    inicio: "2027-06-10",
+    descricao: "Transfer aeroporto - hotel",
+    localizador: null,
+    status: "RESERVED",
+    ...p,
+  });
+  const novo = (p: Partial<ServicoNormalizado>) =>
+    servico({ categoria: "transfer", descricao: "Transfer aeroporto - hotel", inicio: "2027-06-10", ...p, chave: p.chave ?? chaveServico(p.categoria ?? "transfer", p.localizador ?? null, p.inicio === undefined ? "2027-06-10" : p.inicio, p.descricao ?? "Transfer aeroporto - hotel") });
+
+  it("sem localizador → com localizador: a linha ganha a chave nova", () => {
+    const antes = chaveServico("transfer", null, "2027-06-10", "Transfer aeroporto - hotel");
+    const depois = novo({ localizador: "TRF-1" });
+    expect(reChavear([gravado({ id: "a", chave: antes })], [depois])).toEqual([{ id: "a", chave: depois.chave }]);
+  });
+
+  it("chave que continua não é tocada; nada some → nada a fazer", () => {
+    const n = novo({ localizador: "TRF-1" });
+    expect(reChavear([gravado({ id: "a", chave: n.chave, localizador: "TRF-1" })], [n])).toEqual([]);
+  });
+
+  it("data mudou num serviço com localizador: pareia pelo localizador", () => {
+    const antes = gravado({ id: "a", chave: chaveServico("transfer", "L1", "2027-06-15", "x"), inicio: "2027-06-15", localizador: "L1" });
+    const fica = gravado({ id: "b", chave: chaveServico("transfer", "L1", "2027-06-10", "x"), localizador: "L1" });
+    const novos = [novo({ localizador: "L1", inicio: "2027-06-10" }), novo({ localizador: "L1", inicio: "2027-06-16" })];
+    expect(fica.chave).toBe(novos[0].chave);
+    expect(reChavear([antes, fica], novos)).toEqual([{ id: "a", chave: novos[1].chave }]);
+  });
+
+  it("dois candidatos no mesmo dia: a descrição desempata; sem desempate, não pareia", () => {
+    const antes = gravado({ id: "a", chave: "transfer|2027-06-10|transfer aeroporto - hotel" });
+    const ida = novo({ localizador: "L1", descricao: "Transfer aeroporto - hotel" });
+    const volta = novo({ localizador: "L2", descricao: "Transfer hotel - aeroporto" });
+    expect(reChavear([antes], [ida, volta])).toEqual([{ id: "a", chave: ida.chave }]);
+    const outra = gravado({ id: "a", chave: "transfer|2027-06-10|outro", descricao: "Outro" });
+    expect(reChavear([outra], [ida, volta])).toEqual([]);
+  });
+
+  it("duas linhas disputando a mesma chave nova: só a de mesma descrição; empate total → nenhuma", () => {
+    const n = novo({ localizador: "L1" });
+    const igual = gravado({ id: "a", chave: "transfer|2027-06-10|transfer aeroporto - hotel" });
+    const diferente = gravado({ id: "b", chave: "transfer|2027-06-10|outro", descricao: "Outro" });
+    expect(reChavear([igual, diferente], [n])).toEqual([{ id: "a", chave: n.chave }]);
+    const gemea = gravado({ id: "c", chave: "transfer|2027-06-10|transfer aeroporto - hotel#2" });
+    expect(reChavear([igual, gemea], [n])).toEqual([]);
+  });
+
+  it("empate entre uma linha viva e uma REMOVIDA: fica a viva", () => {
+    const n = novo({ localizador: "L1" });
+    const viva = gravado({ id: "a", chave: "transfer|2027-06-10|transfer aeroporto - hotel" });
+    const removida = gravado({ id: "b", chave: "transfer|2027-06-10|transfer aeroporto - hotel#2", status: "REMOVIDO" });
+    expect(reChavear([viva, removida], [n])).toEqual([{ id: "a", chave: n.chave }]);
+  });
+
+  it("outra categoria ou outro dia sem localizador em comum: não pareia", () => {
+    const antes = gravado({ id: "a", chave: "transfer|2027-06-10|transfer aeroporto - hotel" });
+    expect(reChavear([antes], [novo({ categoria: "passeio", localizador: "L1" })])).toEqual([]);
+    expect(reChavear([antes], [novo({ inicio: "2027-06-11", localizador: "L1" })])).toEqual([]);
   });
 });

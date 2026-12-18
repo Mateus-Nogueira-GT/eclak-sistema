@@ -437,6 +437,69 @@ describe("sincronizarVinculo", () => {
     expect(await db.select().from(auditoria).where(eq(auditoria.tabela, "reservas_operadora"))).toHaveLength(1);
   });
 
+  it("reservado sem localizador → confirmado com localizador: o transfer mantém linha e item, sem REMOVIDO", async () => {
+    const [transfer] = fixture.bookingTransfers;
+    const reservada = { ...fixture, status: "RESERVED", bookingTransfers: [{ ...transfer, status: "RESERVED", locators: [] }] };
+    const r = normalizarReserva(reservada)!;
+    const chaveSem = r.servicos.find((s) => s.categoria === "transfer")!.chave;
+    const [itemTransfer] = await db.insert(itensViagem).values({ viagemId: c.viagem.id, ordem: 3, tipo: "Transfer", servico: "Transfer" }).returning();
+    const v = await vincular(c.consultor, c.viagem.id, r, { [c.chaveHotel]: c.viagem.hotelId, [chaveSem]: itemTransfer.id });
+    if (!v.ok) throw new Error(v.erro);
+    const [antes] = await db
+      .select()
+      .from(reservasOperadoraServicos)
+      .where(and(eq(reservasOperadoraServicos.reservaOperadoraId, v.vinculoId), eq(reservasOperadoraServicos.categoria, "transfer")));
+    expect(antes).toMatchObject({ chave: chaveSem, itemId: itemTransfer.id, localizador: null });
+
+    // Confirmada: o localizador do fornecedor aparece (a fixture original).
+    expect(await sincronizarVinculo(v.vinculoId, servidorFalso().buscar)).toBe("ok");
+    const servicos = await db.select().from(reservasOperadoraServicos).where(eq(reservasOperadoraServicos.reservaOperadoraId, v.vinculoId));
+    expect(servicos).toHaveLength(4);
+    expect(servicos.filter((s) => s.status === "REMOVIDO")).toHaveLength(0);
+    const depois = servicos.find((s) => s.categoria === "transfer")!;
+    expect(depois).toMatchObject({ id: antes.id, itemId: itemTransfer.id, localizador: "TRF-9001", status: "CONFIRMED" });
+    expect(depois.chave).toBe(c.reserva.servicos.find((s) => s.categoria === "transfer")!.chave);
+  });
+
+  it("dois transfers sob o mesmo localizador, em datas diferentes: cada um fica com o seu item depois de trocar a ordem", async () => {
+    const [base] = fixture.bookingTransfers;
+    const ida = { ...base, locators: [{ code: "TRF-COMUM", type: "SUPPLIER" }], dateSelected: "2027-06-10T09:30:00", transfer: { name: "Transfer aeroporto - hotel" } };
+    const volta = { ...base, locators: [{ code: "TRF-COMUM", type: "SUPPLIER" }], dateSelected: "2027-06-15T06:00:00", transfer: { name: "Transfer hotel - aeroporto" } };
+    const r = normalizarReserva({ ...fixture, bookingTransfers: [ida, volta] })!;
+    const [chaveIda, chaveVolta] = r.servicos.filter((s) => s.categoria === "transfer").map((s) => s.chave);
+    expect(chaveIda).not.toBe(chaveVolta);
+    expect(`${chaveIda}${chaveVolta}`).not.toContain("#");
+    const [itemIda, itemVolta] = await db
+      .insert(itensViagem)
+      .values([
+        { viagemId: c.viagem.id, ordem: 3, tipo: "Transfer", servico: "Transfer de chegada" },
+        { viagemId: c.viagem.id, ordem: 4, tipo: "Transfer", servico: "Transfer de saída" },
+      ])
+      .returning();
+    const v = await vincular(c.consultor, c.viagem.id, r, { [chaveIda]: itemIda.id, [chaveVolta]: itemVolta.id });
+    if (!v.ok) throw new Error(v.erro);
+    const itemDe = async () =>
+      Object.fromEntries(
+        (await db.select().from(reservasOperadoraServicos).where(eq(reservasOperadoraServicos.reservaOperadoraId, v.vinculoId)))
+          .filter((s) => s.categoria === "transfer")
+          .map((s) => [s.inicio, s.itemId]),
+      );
+
+    // A operadora devolve na ordem inversa.
+    expect(await sincronizarVinculo(v.vinculoId, servidorFalso({ reservas: { "778213": { ...fixture, bookingTransfers: [volta, ida] } } }).buscar)).toBe("ok");
+    expect(await itemDe()).toEqual({ "2027-06-10": itemIda.id, "2027-06-15": itemVolta.id });
+
+    // A volta muda de dia: continua com o item dela (pareada pelo localizador), sem REMOVIDO.
+    const voltaMudou = { ...volta, dateSelected: "2027-06-16T06:00:00" };
+    expect(await sincronizarVinculo(v.vinculoId, servidorFalso({ reservas: { "778213": { ...fixture, bookingTransfers: [voltaMudou, ida] } } }).buscar)).toBe("ok");
+    expect(await itemDe()).toEqual({ "2027-06-10": itemIda.id, "2027-06-16": itemVolta.id });
+    const removidos = await db
+      .select()
+      .from(reservasOperadoraServicos)
+      .where(and(eq(reservasOperadoraServicos.reservaOperadoraId, v.vinculoId), eq(reservasOperadoraServicos.status, "REMOVIDO")));
+    expect(removidos).toHaveLength(0);
+  });
+
   it("falha na consulta grava erro_consulta e consultada_em e não mexe no resto", async () => {
     const id = await vinculoOk();
     const [antes] = await db.select().from(reservasOperadora).where(eq(reservasOperadora.id, id));

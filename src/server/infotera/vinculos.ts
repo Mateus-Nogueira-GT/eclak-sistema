@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
-import { OPERADORAS_INFOTERA, type OperadoraInfotera, type ReservaNormalizada } from "@/domain/infotera";
+import { OPERADORAS_INFOTERA, reChavear, type OperadoraInfotera, type ReservaNormalizada } from "@/domain/infotera";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { registrarAuditoria } from "@/server/auditoria";
 import type { UsuarioAtual } from "@/server/auth";
@@ -85,8 +85,8 @@ function erroSemDados(e: unknown): Error {
 const hashUrl = (url: string) => createHash("sha256").update(url).digest("hex");
 
 /**
- * Grava a leitura da reserva no vínculo: status, nomes, valores, serviços (upsert por `chave`, SEM tocar em
- * `item_id`) e arquivos novos (por `url_hash`, com `caminho` nulo). Serviço que sumiu fica `REMOVIDO` (linha e
+ * Grava a leitura da reserva no vínculo: status, nomes, valores, serviços (re-chaveados por `reChavear`, depois upsert
+ * por `chave`, SEM tocar em `item_id`) e arquivos novos (por `url_hash`, com `caminho` nulo). Serviço que sumiu fica `REMOVIDO` (linha e
  * associação mantidas); o que reaparece volta ao status real. Zera `erro_consulta`. Sem auditoria (é a consulta).
  */
 export async function gravarReserva(tx: Transacao, vinculoId: string, r: ReservaNormalizada, agora: Date): Promise<void> {
@@ -111,6 +111,24 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
       erroConsulta: null,
     })
     .where(eq(reservasOperadora.id, vinculoId));
+
+  // Serviço que continua na reserva com outra chave (localizador que apareceu na confirmação, data que mudou): a linha
+  // ganha a chave nova no lugar, ANTES do upsert, e mantém id e item. Sem isso ela viraria REMOVIDO e a nova, "Sem item".
+  const gravados = await tx
+    .select({
+      id: reservasOperadoraServicos.id,
+      chave: reservasOperadoraServicos.chave,
+      categoria: reservasOperadoraServicos.categoria,
+      inicio: reservasOperadoraServicos.inicio,
+      descricao: reservasOperadoraServicos.descricao,
+      localizador: reservasOperadoraServicos.localizador,
+      status: reservasOperadoraServicos.status,
+    })
+    .from(reservasOperadoraServicos)
+    .where(eq(reservasOperadoraServicos.reservaOperadoraId, vinculoId));
+  for (const par of reChavear(gravados, r.servicos, STATUS_REMOVIDO)) {
+    await tx.update(reservasOperadoraServicos).set({ chave: par.chave, atualizadoEm: agora }).where(eq(reservasOperadoraServicos.id, par.id));
+  }
 
   if (r.servicos.length > 0) {
     await tx
