@@ -131,14 +131,16 @@ describe("metadados", () => {
 });
 
 describe("tamanho do corpo", () => {
-  const grande = "x".repeat(16_385);
   const POSTS: [string, Handler, string][] = [
     ["/api/oauth/registrar", POSTRegistrar, "application/json"],
     ["/api/oauth/token", POSTToken, "application/x-www-form-urlencoded"],
   ];
 
   it.each(POSTS)("%s: Content-Length acima de 16 KB → 413 sem ler o corpo", async (url, POST, tipo) => {
-    const r = await POST(req(url, { method: "POST", headers: { "content-type": tipo, "content-length": "16385" }, body: grande }));
+    // Corpo pequeno com Content-Length grande: só o cabeçalho pode dar o 413.
+    const pedido = req(url, { method: "POST", headers: { "content-type": tipo, "content-length": "16385" }, body: "{}" });
+    expect(pedido.headers.get("content-length")).toBe("16385");
+    const r = await POST(pedido);
     expect(r.status).toBe(413);
     expect(r.headers.get("cache-control")).toBe("no-store");
     const corpo = await r.json();
