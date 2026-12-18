@@ -10,6 +10,8 @@ import {
   custoDaAgencia,
   divergencia,
   ehStatusFinal,
+  gemeosAmbiguos,
+  type GemeoGravado,
   nomesForaDaViagem,
   reChavear,
   type ServicoGravado,
@@ -145,6 +147,94 @@ describe("normalizarReserva", () => {
       "passeio|2027-06-12|passeio sintra#3",
     ]);
   });
+  // ---------- revisão de 18/12: data, texto, moedas, chaves e arquivos ----------
+  it("data civil impossível, ano 0001 ou dígito a mais vira null (o Postgres recusaria e travaria o cancelamento)", () => {
+    const com = (d: unknown) => normalizarReserva({ id: 7, status: "CANCELED", bookingTours: [{ dateSelected: d, tour: { name: "P" } }] })!.servicos[0].inicio;
+    expect(com("2027-13-45")).toBeNull();
+    expect(com("2027-02-30T10:00:00")).toBeNull();
+    expect(com("0001-01-01T00:00:00")).toBeNull();
+    expect(com("0000-00-00")).toBeNull();
+    expect(com("2027-06-100")).toBeNull();
+    expect(com("2028-02-29T08:00:00")).toBe("2028-02-29");
+    expect(com("2027-06-10")).toBe("2027-06-10");
+  });
+  it("texto da operadora: sem \\u0000 e com tamanho limitado (nada do que ela manda trava a gravação)", () => {
+    const longo = "x".repeat(5000);
+    const x = normalizarReserva({
+      id: 8,
+      status: "CONFIR\u0000MED",
+      bookingTours: [{ dateSelected: "2027-06-10", tour: { name: `Pas\u0000seio ${longo}` }, locators: [{ code: `L\u00001${longo}` }], names: [{ firstName: "A\u0000na", lastName: longo }] }],
+    })!;
+    expect(x.status).toBe("CONFIRMED");
+    const s = x.servicos[0];
+    expect(s.descricao.startsWith("Passeio x")).toBe(true);
+    expect(s.descricao.length).toBeLessThanOrEqual(200);
+    expect(s.localizador!.length).toBeLessThanOrEqual(80);
+    expect(new TextEncoder().encode(s.chave).length).toBeLessThan(2000);
+    expect(JSON.stringify(x)).not.toContain("\u0000");
+    expect(x.nomes[0].length).toBeLessThanOrEqual(160);
+  });
+  it("D19: tarifas em moedas diferentes não viram um total (valor e moeda nulos)", () => {
+    const x = normalizarReserva({
+      id: 9,
+      status: "CONFIRMED",
+      bookingTours: [{ dateSelected: "2027-06-10", tour: { name: "P" }, fares: [{ priceSale: { currency: "BRL", amount: 100 } }, { priceSale: { currency: "USD", amount: 100 } }] }],
+    })!.servicos[0];
+    expect(x).toMatchObject({ moeda: null, valorVenda: null, valorNet: null, comissao: null });
+    expect(custoDaAgencia(x)).toBeNull();
+    expect(divergencia(x, { moeda: "BRL", valorOriginal: 10000n })).toBeNull();
+  });
+  it("net em outra moeda não contamina a venda: vale a moeda do custo e o net fica nulo", () => {
+    const x = normalizarReserva({
+      id: 10,
+      status: "CONFIRMED",
+      bookingTours: [{ dateSelected: "2027-06-10", tour: { name: "P" }, fares: [{ priceSale: { currency: "BRL", amount: 100 }, priceNet: { currency: "USD", amount: 15 }, commission: { currency: "BRL", amount: 5 } }] }],
+    })!.servicos[0];
+    expect(x).toMatchObject({ moeda: "BRL", valorVenda: 10000n, valorNet: null, comissao: 500n });
+  });
+  it("venda só em parte das tarifas: o custo não é conhecido e o serviço fica sem valor (nem o net passa por custo)", () => {
+    const com = (fares: unknown[]) => normalizarReserva({ id: 11, status: "CONFIRMED", bookingTours: [{ dateSelected: "2027-06-10", tour: { name: "P" }, fares }] })!.servicos[0];
+    const brl = (amount: number) => ({ currency: "BRL", amount });
+    const a = com([{ priceSale: brl(100), priceNet: brl(80) }, { priceNet: brl(40) }]);
+    expect(a).toMatchObject({ valorVenda: null, valorNet: null, moeda: null });
+    // Sem venda em nenhuma tarifa, o custo é o net (R-I5).
+    expect(com([{ priceNet: brl(80) }, { priceNet: brl(40) }])).toMatchObject({ valorVenda: null, valorNet: 12000n, moeda: "BRL" });
+    const b = com([{ priceSale: brl(100) }, { priceNet: brl(40) }]);
+    expect(b).toMatchObject({ valorVenda: null, valorNet: null });
+    // Tarifa sem preço nenhum (só comissão) não conta como "faltando".
+    const c = com([{ priceSale: brl(100) }, { commission: brl(3) }]);
+    expect(c).toMatchObject({ valorVenda: 10000n, comissao: 300n });
+  });
+  it("dois serviços diferentes sob o mesmo localizador e dia: a chave vem do conteúdo, não da posição", () => {
+    const ida = { dateSelected: "2027-06-10T08:00:00", locators: [{ code: "TRF-1", type: "SUPPLIER" }], transfer: { name: "Aeroporto - hotel" } };
+    const volta = { dateSelected: "2027-06-10T20:00:00", locators: [{ code: "TRF-1", type: "SUPPLIER" }], transfer: { name: "Hotel - aeroporto" } };
+    const chaves = (lista: unknown[]) =>
+      Object.fromEntries(normalizarReserva({ id: 12, status: "CONFIRMED", bookingTransfers: lista })!.servicos.map((s) => [s.descricao, s.chave]));
+    const direta = chaves([ida, volta]);
+    expect(direta["Aeroporto - hotel"]).not.toBe(direta["Hotel - aeroporto"]);
+    expect(chaves([volta, ida])).toEqual(direta);
+    expect(Object.values(direta).some((c) => c.includes("#"))).toBe(false);
+    // Sozinho, o serviço fica com a chave curta (resiste a uma descrição editada pela operadora).
+    expect(chaves([ida])["Aeroporto - hotel"]).toBe("transfer|TRF-1|2027-06-10");
+  });
+  it("gêmeos idênticos: #2 pela ordem do conteúdo (valores, depois status), não pela posição na resposta", () => {
+    const trem = (amount: number, status = "CONFIRMED") => ({ status, locators: [{ code: "TR-9" }], fares: [{ priceSale: { currency: "EUR", amount } }] });
+    const chaves = (lista: unknown[]) =>
+      Object.fromEntries(normalizarReserva({ id: 13, status: "CONFIRMED", bookingTrains: lista })!.servicos.map((s) => [`${s.valorVenda}:${s.status}`, s.chave]));
+    const a = chaves([trem(50), trem(70)]);
+    expect(Object.values(a).sort()).toEqual(["trem|TR-9|", "trem|TR-9|#2"]);
+    expect(chaves([trem(70), trem(50)])).toEqual(a);
+    const b = chaves([trem(50, "CONFIRMED"), trem(50, "CANCELED")]);
+    expect(chaves([trem(50, "CANCELED"), trem(50, "CONFIRMED")])).toEqual(b);
+  });
+  it("S5: a mesma URL como voucher e como confirmação fica com a classificação mais restrita, em qualquer ordem", () => {
+    const u = "https://a.test/doc.pdf";
+    const arquivos = (r: object) => normalizarReserva({ id: 14, status: "CONFIRMED", ...r })!.arquivos;
+    expect(arquivos({ urlVoucher: u, attachments: [{ type: "CONFIRMATION", url: u }] })).toEqual([{ tipo: "confirmacao", url: u }]);
+    expect(arquivos({ attachments: [{ type: "VOUCHER", url: u }, { type: "CONFIRMATION", url: u }] })).toEqual([{ tipo: "confirmacao", url: u }]);
+    expect(arquivos({ attachments: [{ type: "CONTRACT", url: u }, { type: "VOUCHER", url: u }] })).toEqual([{ tipo: "contrato", url: u }]);
+    expect(arquivos({ urlVoucher: u, attachments: [{ type: "VOUCHER", url: u }] })).toEqual([{ tipo: "voucher", url: u }]);
+  });
   it.each([null, undefined, {}, [], "x", 5, { id: "x" }, { id: 1 }, { id: 1, status: 3 }])("não lança e devolve null com %j", (v) => {
     expect(normalizarReserva(v)).toBeNull();
   });
@@ -269,6 +359,18 @@ describe("nomes", () => {
   });
 });
 
+describe("nomes: a reserva costuma trazer só o primeiro nome e o último sobrenome", () => {
+  const viagem = ["Maria Clara Souza Lima", "João Pedro Souza", "Ana"];
+  it("nome da reserva contido no nome completo do passageiro (ou o contrário) não é 'fora da viagem'", () => {
+    expect(nomesForaDaViagem(["MARIA LIMA", "Joao Souza", "Maria Clara Souza Lima", "Lima Maria"], viagem)).toEqual([]);
+    expect(nomesForaDaViagem(["Maria Clara de Souza Lima Filha"], viagem)).toEqual([]);
+  });
+  it("continua avisando quem não bate: outro sobrenome, outro primeiro nome, nome de uma palavra só", () => {
+    expect(nomesForaDaViagem(["Maria Prado", "Pedro Lima", "Maria", "Carlos Souza"], viagem)).toEqual(["Maria Prado", "Pedro Lima", "Maria", "Carlos Souza"]);
+    expect(nomesForaDaViagem(["Ana"], viagem)).toEqual([]);
+  });
+});
+
 describe("reChavear", () => {
   const gravado = (p: Partial<ServicoGravado> & { id: string; chave: string }): ServicoGravado => ({
     categoria: "transfer",
@@ -329,6 +431,76 @@ describe("reChavear", () => {
     const antes = gravado({ id: "a", chave: "transfer|2027-06-10|transfer aeroporto - hotel" });
     expect(reChavear([antes], [novo({ categoria: "passeio", localizador: "L1" })])).toEqual([]);
     expect(reChavear([antes], [novo({ inicio: "2027-06-11", localizador: "L1" })])).toEqual([]);
+  });
+
+  it("T4: o localizador decide antes da data (o item do serviço retirado não vai para o que só mudou de dia)", () => {
+    const retirado = gravado({ id: "a", chave: "transfer|2027-06-10|transfer aeroporto - hotel" });
+    const ficou = gravado({ id: "b", chave: chaveServico("transfer", "L2", "2027-06-12", "Outro"), inicio: "2027-06-12", localizador: "L2", descricao: "Outro" });
+    const n = novo({ localizador: "L2", inicio: "2027-06-10", descricao: "Outro" });
+    expect(reChavear([retirado, ficou], [n])).toEqual([{ id: "b", chave: n.chave }]);
+  });
+
+  it("T4: mesmo dia com localizadores conhecidos e diferentes não pareia (é outro serviço)", () => {
+    const retirado = gravado({ id: "a", chave: chaveServico("transfer", "L1", "2027-06-10", "x"), localizador: "L1" });
+    expect(reChavear([retirado], [novo({ localizador: "L9", descricao: "Outro transfer" })])).toEqual([]);
+    expect(reChavear([retirado], [novo({ localizador: "L9" })])).toEqual([]);
+  });
+
+  it("T4: sem data dos dois lados, só pareia com a mesma descrição", () => {
+    const semData = gravado({ id: "a", chave: "outro||onibus", categoria: "outro", inicio: null, descricao: "Ônibus" });
+    expect(reChavear([semData], [novo({ categoria: "outro", inicio: null, descricao: "Sala VIP", localizador: "V1" })])).toEqual([]);
+    const mesmo = novo({ categoria: "outro", inicio: null, descricao: "Ônibus", localizador: "B1" });
+    expect(reChavear([semData], [mesmo])).toEqual([{ id: "a", chave: mesmo.chave }]);
+  });
+});
+
+describe("gemeosAmbiguos", () => {
+  const g = (p: Partial<GemeoGravado> & { id: string }): GemeoGravado => ({
+    categoria: "trem",
+    inicio: null,
+    descricao: "Trem",
+    localizador: "TR-9",
+    status: "CONFIRMED",
+    fim: null,
+    moeda: "EUR",
+    valorNet: null,
+    valorVenda: 5000n,
+    comissao: null,
+    itemId: null,
+    ...p,
+  });
+  const n = (p: Partial<ServicoNormalizado> = {}) =>
+    servico({ categoria: "trem", inicio: null, descricao: "Trem", localizador: "TR-9", valorNet: null, valorVenda: 5000n, ...p });
+
+  it("serviço único ou gêmeos com o mesmo item: nada a limpar", () => {
+    expect(gemeosAmbiguos([g({ id: "a", itemId: "i1" })], [n({ valorVenda: 9000n })])).toEqual([]);
+    expect(gemeosAmbiguos([g({ id: "a", itemId: "i1" }), g({ id: "b", itemId: "i1", valorVenda: 7000n })], [n()])).toEqual([]);
+    expect(gemeosAmbiguos([g({ id: "a" }), g({ id: "b" })], [n(), n(), n()])).toEqual([]);
+  });
+
+  it("mesmos gêmeos (só a ordem ou nada mudou) e mudança de status igual para todos: mantém", () => {
+    const gravados = [g({ id: "a", itemId: "i1" }), g({ id: "b", itemId: "i2", valorVenda: 7000n })];
+    expect(gemeosAmbiguos(gravados, [n({ valorVenda: 7000n }), n()])).toEqual([]);
+    expect(gemeosAmbiguos(gravados, [n({ status: "CANCELED" }), n({ valorVenda: 7000n })])).toEqual([]);
+    const iguais = [g({ id: "a", itemId: "i1", status: "RESERVED" }), g({ id: "b", itemId: "i2", status: "RESERVED" })];
+    expect(gemeosAmbiguos(iguais, [n(), n()])).toEqual([]);
+  });
+
+  it("um gêmeo sumiu, apareceu ou mudou de valor, com itens diferentes: limpa os itens do grupo", () => {
+    const gravados = [g({ id: "a", itemId: "i1" }), g({ id: "b", itemId: "i2" })];
+    expect(gemeosAmbiguos(gravados, [n()]).sort()).toEqual(["a", "b"]);
+    expect(gemeosAmbiguos(gravados, [n(), n({ valorVenda: 8000n })]).sort()).toEqual(["a", "b"]);
+    expect(gemeosAmbiguos([g({ id: "a", itemId: "i1" })], [n(), n()])).toEqual(["a"]);
+  });
+
+  it("gêmeos de mesmo valor, itens diferentes, e só um muda de status: não dá para saber qual; limpa", () => {
+    const gravados = [g({ id: "a", itemId: "i1" }), g({ id: "b", itemId: "i2" })];
+    expect(gemeosAmbiguos(gravados, [n(), n({ status: "CANCELED" })]).sort()).toEqual(["a", "b"]);
+  });
+
+  it("serviços de identidade diferente não se misturam", () => {
+    const gravados = [g({ id: "a", itemId: "i1" }), g({ id: "b", itemId: "i2", localizador: "TR-OUTRO" })];
+    expect(gemeosAmbiguos(gravados, [n(), n({ localizador: "TR-OUTRO", valorVenda: 1n })])).toEqual([]);
   });
 });
 

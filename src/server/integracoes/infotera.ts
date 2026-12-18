@@ -3,11 +3,16 @@ import { TAMANHO_MAXIMO_ANEXO } from "@/domain/anexos";
 import { normalizarReserva, type OperadoraInfotera, type ReservaNormalizada } from "@/domain/infotera";
 import type { ClasseErro } from "@/domain/integracoes";
 import type { ConfigInfotera } from "./config";
-import { baixar, chamar, urlDeTeste, type Buscar, type RespostaBytes } from "./http";
+import { baixar, chamar, type Buscar, type RespostaBytes } from "./http";
 
 // Cliente SÓ DE LEITURA da Infotravel (Infotera). Caminhos permitidos: POST /authenticate, GET
 // /backoffice/booking/search e GET /booking/{id} (sem syncWithProviders nem isDocument), mais o GET do arquivo.
 // Nenhuma credencial, token ou URL de arquivo sai daqui em log, erro ou retorno.
+//
+// Cota: a Infotravel limita as chamadas por credencial (10 por segundo). Toda chamada deste cliente (login, busca,
+// detalhe e arquivo), venha do agendador, do aviso da operadora ou das telas, passa pela mesma fila por operadora
+// (`aguardarVez`): os inícios ficam a pelo menos `intervaloMs` um do outro. A fila vive na memória deste processo: com
+// mais de uma instância do servidor, cada uma teria a sua (hoje o Railway roda uma).
 
 type Falha = { ok: false; classe: ClasseErro };
 
@@ -18,6 +23,25 @@ const tokens = new Map<OperadoraInfotera, { token: string; expiraEm: number }>()
 export function esquecerTokensInfotera(): void {
   tokens.clear();
   logins.clear();
+  vagas.clear();
+}
+
+/** Próximo instante livre para começar uma chamada, por operadora (uma credencial cada). */
+const vagas = new Map<OperadoraInfotera, number>();
+
+/**
+ * Espera a vez desta chamada na fila da credencial. `false` quando a vez só chegaria depois do prazo: a chamada nem
+ * começa (e não gasta a vaga).
+ */
+async function aguardarVez(op: OperadoraInfotera, intervaloMs: number, prazoAte: number | undefined): Promise<boolean> {
+  if (intervaloMs <= 0) return prazoAte === undefined || Date.now() < prazoAte;
+  const agora = Date.now();
+  const quando = Math.max(agora, vagas.get(op) ?? 0);
+  if (prazoAte !== undefined && quando >= prazoAte) return false;
+  vagas.set(op, quando + intervaloMs);
+  // O `setTimeout` pode disparar 1 ou 2 ms antes: espera o que faltar.
+  for (let falta = quando - agora; falta > 0; falta = quando - Date.now()) await new Promise((r) => setTimeout(r, falta));
+  return true;
 }
 
 /** Login em andamento por operadora: chamadas simultâneas esperam o mesmo login. */
@@ -25,10 +49,18 @@ const logins = new Map<OperadoraInfotera, Promise<{ ok: true; token: string } | 
 
 const FOLGA_MS = 60_000;
 
-/** `prazoAte`: instante (ms) em que toda chamada desta leva acaba (o lote do cron); sem ele, só o timeout de cada uma. */
-type Prazo = { prazoAte?: number };
+/**
+ * `prazoAte`: instante (ms) em que toda chamada desta leva acaba (o lote do cron); sem ele, só o timeout de cada uma.
+ * `intervaloMs`: troca o intervalo da fila da credencial (os testes passam 0).
+ */
+type Prazo = { prazoAte?: number; intervaloMs?: number };
 
-async function autenticarUmaVez(cfg: ConfigInfotera, buscar: Buscar, { prazoAte }: Prazo): Promise<{ ok: true; token: string } | Falha> {
+const vez = (cfg: ConfigInfotera, prazo: Prazo): Promise<boolean> =>
+  aguardarVez(cfg.operadora, prazo.intervaloMs ?? cfg.intervaloMs, prazo.prazoAte);
+
+async function autenticarUmaVez(cfg: ConfigInfotera, buscar: Buscar, prazo: Prazo): Promise<{ ok: true; token: string } | Falha> {
+  const { prazoAte } = prazo;
+  if (!(await vez(cfg, prazo))) return { ok: false, classe: "rede" };
   // `redirect: "manual"`: um 307/308 reenviaria o corpo com a senha para outro endereço; 3xx vira `recusado`.
   const r = await chamar(buscar, `${cfg.base}/authenticate`, {
     prazoAte,
@@ -72,10 +104,16 @@ async function tokenValido(cfg: ConfigInfotera, buscar: Buscar, prazo: Prazo): P
 }
 
 /** GET autenticado; um 401 reautentica e repete uma vez. */
-async function ler(cfg: ConfigInfotera, buscar: Buscar, caminho: string, prazo: Prazo): Promise<{ ok: true; json: unknown } | Falha> {
+async function ler(
+  cfg: ConfigInfotera,
+  buscar: Buscar,
+  caminho: string,
+  prazo: Prazo,
+): Promise<{ ok: true; json: unknown } | (Falha & { status?: number | null })> {
   for (let tentativa = 0; tentativa < 2; tentativa++) {
     const t = await tokenValido(cfg, buscar, prazo);
     if (!t.ok) return t;
+    if (!(await vez(cfg, prazo))) return { ok: false, classe: "rede" };
     const r = await chamar(buscar, `${cfg.base}${caminho}`, {
       prazoAte: prazo.prazoAte,
       redirect: "manual",
@@ -88,7 +126,7 @@ async function ler(cfg: ConfigInfotera, buscar: Buscar, caminho: string, prazo: 
       if (tokens.get(cfg.operadora)?.token === t.token) tokens.delete(cfg.operadora);
       continue;
     }
-    return { ok: false, classe: r.classe };
+    return { ok: false, classe: r.classe, status: r.status };
   }
   return { ok: false, classe: "autenticacao" };
 }
@@ -99,6 +137,24 @@ function origem(url: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * De onde o SERVIDOR aceita baixar um arquivo da reserva (a URL vem da resposta da operadora): o host da própria API
+ * (`daApi`, o único que recebe o token) ou um host https da lista `hostsArquivos`, na porta padrão e sem usuário na
+ * URL. Qualquer outro destino (rede interna, metadados da nuvem, outro site) não é chamado.
+ */
+export function destinoDoArquivo(cfg: ConfigInfotera, url: string): { permitido: boolean; daApi: boolean } {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return { permitido: false, daApi: false };
+  }
+  if (u.origin === origem(cfg.base)) return { permitido: true, daApi: true };
+  if (u.protocol !== "https:" || u.username || u.password || (u.port !== "" && u.port !== "443")) return { permitido: false, daApi: false };
+  const host = u.hostname.toLowerCase();
+  return { permitido: cfg.hostsArquivos.some((h) => (h.startsWith(".") ? host.endsWith(h) : host === h)), daApi: false };
 }
 
 /** `prazo.prazoAte`: o lote do cron passa o fim do seu tempo; nenhuma chamada deste cliente passa dele. */
@@ -114,7 +170,7 @@ export function clienteInfotera(cfg: ConfigInfotera, buscar: Buscar = fetch, pra
     async listarIds(inicio: string, fim: string): Promise<{ ok: true; ids: { id: string; status: string }[] } | Falha> {
       const q = new URLSearchParams({ start: inicio, end: fim, searchType: "CREATION" });
       const r = await ler(cfg, buscar, `/backoffice/booking/search?${q.toString()}`, prazo);
-      if (!r.ok) return r;
+      if (!r.ok) return { ok: false, classe: r.classe };
       const j = r.json as { bookings?: unknown } | unknown[] | null;
       const lista = Array.isArray(j) ? j : j && Array.isArray(j.bookings) ? j.bookings : null;
       if (!lista) return { ok: false, classe: "servidor" };
@@ -127,26 +183,35 @@ export function clienteInfotera(cfg: ConfigInfotera, buscar: Buscar = fetch, pra
       return { ok: true, ids };
     },
 
+    /**
+     * 403 numa reserva (com o login aceito) é "esta reserva não é da agência", não credencial recusada: vira
+     * `recusado`, para o agendador não parar o lote inteiro por causa de uma reserva.
+     */
     async detalhe(id: string): Promise<{ ok: true; reserva: ReservaNormalizada } | Falha> {
       if (!/^\d+$/.test(id)) return { ok: false, classe: "recusado" };
       const r = await ler(cfg, buscar, `/booking/${id}`, prazo);
-      if (!r.ok) return r;
+      if (!r.ok) return r.status === 403 ? { ok: false, classe: "recusado" } : { ok: false, classe: r.classe };
       const reserva = normalizarReserva(r.json);
       return reserva ? { ok: true, reserva } : { ok: false, classe: "servidor" };
     },
 
-    /** Só https (ou loopback de teste). O token só vai se o arquivo é do mesmo host da API. */
+    /** Destino aceito para download pelo servidor (ver `destinoDoArquivo`). */
+    destino: (url: string) => destinoDoArquivo(cfg, url),
+
+    /**
+     * Só destinos de `destinoDoArquivo`; o resto é `recusado` sem chamada. O token só vai para o host da API. Falha
+     * do LOGIN volta com `status: null` (a de um 401/403 do arquivo traz o status).
+     */
     async baixarArquivo(url: string): Promise<RespostaBytes> {
-      const recusado: RespostaBytes = { ok: false, classe: "recusado", status: null };
-      const o = origem(url);
-      if (!o) return recusado;
-      if (!url.startsWith("https:") && urlDeTeste(url, "") === "") return recusado;
+      const destino = destinoDoArquivo(cfg, url);
+      if (!destino.permitido) return { ok: false, classe: "recusado", status: null };
       const headers: Record<string, string> = {};
-      if (o === origem(cfg.base)) {
+      if (destino.daApi) {
         const t = await tokenValido(cfg, buscar, prazo);
         if (!t.ok) return { ok: false, classe: t.classe, status: null };
         headers.Authorization = `Bearer ${t.token}`;
       }
+      if (!(await vez(cfg, prazo))) return { ok: false, classe: "rede", status: null };
       return baixar(buscar, url, { method: "GET", headers, redirect: "manual", maxBytes: TAMANHO_MAXIMO_ANEXO, prazoAte: prazo.prazoAte });
     },
   };

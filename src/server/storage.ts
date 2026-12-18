@@ -12,8 +12,35 @@ export const VALIDADE_LINK_S = 60;
 const bucket = () => supabaseAdmin().storage.from(BUCKET_ANEXOS);
 
 /** Sobe o arquivo; o `contentType` é o tipo reconhecido pelos bytes (o bucket recusa outros). */
-export async function subirObjeto(caminho: string, bytes: Uint8Array, tipo: TipoAnexo): Promise<{ ok: true } | { ok: false }> {
-  const { error } = await bucket().upload(caminho, bytes, { contentType: tipo, upsert: false });
+export async function subirObjeto(
+  caminho: string,
+  bytes: Uint8Array,
+  tipo: TipoAnexo,
+  opcoes: { prazoAte?: number } = {},
+): Promise<{ ok: true } | { ok: false }> {
+  const envio = bucket()
+    .upload(caminho, bytes, { contentType: tipo, upsert: false })
+    .then(
+      (r) => r.error,
+      (e: unknown) => (e instanceof Error ? e : new Error("upload")),
+    );
+  let error: Awaited<typeof envio>;
+  if (opcoes.prazoAte === undefined) {
+    error = await envio;
+  } else {
+    // `prazoAte`: quem chama tem hora para acabar (o lote do cron). O cliente do Storage não cancela um envio; passado
+    // o prazo, a espera acaba aqui e, se o envio terminar depois, o objeto é removido (ninguém gravou o caminho).
+    let relogio: ReturnType<typeof setTimeout> | undefined;
+    const prazo = new Promise<"prazo">((r) => (relogio = setTimeout(() => r("prazo"), Math.max(0, opcoes.prazoAte! - Date.now()))));
+    const primeiro = await Promise.race([envio, prazo]);
+    clearTimeout(relogio);
+    if (primeiro === "prazo") {
+      void envio.then((erro) => (erro ? undefined : removerObjeto(caminho)));
+      console.error("Falha ao subir o anexo no Storage", { code: "prazo" });
+      return { ok: false };
+    }
+    error = primeiro;
+  }
   if (error) {
     console.error("Falha ao subir o anexo no Storage", { code: (error as { statusCode?: string }).statusCode ?? error.name });
     return { ok: false };

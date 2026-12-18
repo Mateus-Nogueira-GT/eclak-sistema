@@ -14,6 +14,8 @@ const cfg = {
   agencia: "2",
   fornecedorId: "11111111-1111-4111-8111-111111111111",
   compararValores: false,
+  hostsArquivos: ["arquivos.exemplo.net", ".cdn.exemplo.org"],
+  intervaloMs: 0,
 };
 
 type Pedido = { url: string; metodo: string; redirect?: RequestRedirect; headers: Record<string, string>; corpo: string | null };
@@ -146,6 +148,14 @@ describe("leituras", () => {
     expect(b.pedidos[1].redirect).toBe("manual");
   });
 
+  it("detalhe: 403 numa reserva é recusado (não é a credencial); 403 na busca continua autenticacao", async () => {
+    expect(await clienteInfotera(cfg, falso(login(), { status: 403 }).buscar).detalhe("1")).toEqual({ ok: false, classe: "recusado" });
+    esquecerTokensInfotera();
+    expect((await clienteInfotera(cfg, falso(login(), { status: 403 }).buscar).listarIds("2026-01-01", "2026-01-02")).ok).toBe(false);
+    esquecerTokensInfotera();
+    expect(await clienteInfotera(cfg, falso(login(), { status: 403 }).buscar).listarIds("2026-01-01", "2026-01-02")).toMatchObject({ classe: "autenticacao" });
+  });
+
   it("detalhe: 429 vira limite; corpo que não normaliza vira servidor", async () => {
     expect(await clienteInfotera(cfg, falso(login(), { status: 429 }).buscar).detalhe("1")).toEqual({ ok: false, classe: "limite" });
     esquecerTokensInfotera();
@@ -192,13 +202,52 @@ describe("baixarArquivo", () => {
     expect(pedidos[1].headers.Authorization).toBe("Bearer tok-a");
   });
 
-  it("outro host https vai sem Authorization", async () => {
-    const { buscar, pedidos } = falso(login(), pdf);
-    const r = await clienteInfotera(cfg, buscar).baixarArquivo("https://outro.com/v.pdf");
+  it("host da lista de arquivos vai sem Authorization", async () => {
+    const { buscar, pedidos } = falso(pdf);
+    const r = await clienteInfotera(cfg, buscar).baixarArquivo("https://arquivos.exemplo.net/v.pdf");
     expect(r.ok).toBe(true);
-    const p = pedidos[pedidos.length - 1];
-    expect(p.url).toBe("https://outro.com/v.pdf");
-    expect(p.headers.Authorization).toBeUndefined();
+    expect(pedidos).toHaveLength(1);
+    expect(pedidos[0].url).toBe("https://arquivos.exemplo.net/v.pdf");
+    expect(pedidos[0].headers.Authorization).toBeUndefined();
+    expect((await clienteInfotera(cfg, buscar).baixarArquivo("https://a.cdn.exemplo.org/v.pdf")).ok).toBe(true);
+  });
+
+  it("T6: destino fora da lista não é chamado (rede interna, metadados, outro site, outra porta, usuário na URL)", async () => {
+    const { buscar, pedidos } = falso(pdf);
+    const cliente = clienteInfotera(cfg, buscar);
+    for (const url of [
+      "https://outro.com/v.pdf",
+      "https://169.254.169.254/latest/meta-data/",
+      "https://10.0.0.5/admin",
+      "https://localhost/x",
+      "https://arquivos.exemplo.net:8443/v.pdf",
+      "https://usuario:senha@arquivos.exemplo.net/v.pdf",
+      "https://arquivos.exemplo.net.atacante.com/v.pdf",
+      "https://xcdn.exemplo.org/v.pdf",
+      "https://api.exemplo.com.br:444/files/v.pdf",
+    ]) {
+      expect(cliente.destino(url).permitido, url).toBe(false);
+      expect(await cliente.baixarArquivo(url), url).toEqual({ ok: false, classe: "recusado", status: null });
+    }
+    expect(pedidos).toHaveLength(0);
+    expect(cliente.destino("https://api.exemplo.com.br/files/v.pdf")).toEqual({ permitido: true, daApi: true });
+    expect(cliente.destino("https://arquivos.exemplo.net/v.pdf")).toEqual({ permitido: true, daApi: false });
+    // Sem lista configurada, só o host da API.
+    expect(clienteInfotera({ ...cfg, hostsArquivos: [] }, buscar).destino("https://arquivos.exemplo.net/v.pdf").permitido).toBe(false);
+  });
+
+  it("login recusado no download volta sem status; 401 do próprio arquivo traz o status", async () => {
+    expect(await clienteInfotera(cfg, falso({ status: 400 }).buscar).baixarArquivo("https://api.exemplo.com.br/files/v.pdf")).toEqual({
+      ok: false,
+      classe: "autenticacao",
+      status: null,
+    });
+    esquecerTokensInfotera();
+    expect(await clienteInfotera(cfg, falso({ status: 401 }).buscar).baixarArquivo("https://arquivos.exemplo.net/v.pdf")).toEqual({
+      ok: false,
+      classe: "autenticacao",
+      status: 401,
+    });
   });
 
   it("não segue redirecionamento: 3xx é recusado e o fetch recebe redirect manual", async () => {
@@ -216,6 +265,47 @@ describe("baixarArquivo", () => {
     expect(await clienteInfotera(cfg, buscar).baixarArquivo("http://outro.com/v.pdf")).toEqual({ ok: false, classe: "recusado", status: null });
     expect(pedidos).toHaveLength(0);
     expect(await clienteInfotera(cfg, buscar).baixarArquivo("lixo")).toEqual({ ok: false, classe: "recusado", status: null });
+  });
+});
+
+describe("fila da credencial (S2)", () => {
+  /** `fetch` falso que responde na hora e guarda o instante em que cada chamada começou. */
+  function cronometrado() {
+    const inicios: number[] = [];
+    const buscar = (async (url: string | URL | Request) => {
+      inicios.push(performance.now());
+      return String(url).endsWith("/authenticate")
+        ? new Response(JSON.stringify({ accessToken: "t", expire_seconds: 86400 }), { status: 200 })
+        : new Response(reserva, { status: 200 });
+    }) as typeof fetch;
+    return { buscar, inicios };
+  }
+  const intervalos = (inicios: number[]) => inicios.slice(1).map((t, i) => t - inicios[i]);
+
+  it("20 detalhes disparados juntos, com resposta imediata, saem a pelo menos intervaloMs um do outro", async () => {
+    const { buscar, inicios } = cronometrado();
+    const cliente = clienteInfotera({ ...cfg, intervaloMs: 30 }, buscar);
+    await Promise.all(Array.from({ length: 20 }, () => cliente.detalhe("778213")));
+    expect(inicios).toHaveLength(21); // 1 login + 20 detalhes
+    for (const d of intervalos(inicios)) expect(d).toBeGreaterThanOrEqual(25);
+  });
+
+  it("clientes diferentes da mesma operadora (cron, aviso e tela) dividem a mesma fila", async () => {
+    const { buscar, inicios } = cronometrado();
+    const c = { ...cfg, intervaloMs: 30 };
+    await clienteInfotera(c, buscar).testar();
+    await Promise.all([clienteInfotera(c, buscar).detalhe("778213"), clienteInfotera(c, buscar).detalhe("778213"), clienteInfotera(c, buscar).baixarArquivo("https://arquivos.exemplo.net/v.pdf")]);
+    expect(inicios).toHaveLength(4);
+    for (const d of intervalos(inicios)) expect(d).toBeGreaterThanOrEqual(25);
+  });
+
+  it("a vez que só chegaria depois do prazo não é esperada: a chamada nem começa", async () => {
+    const { buscar, inicios } = cronometrado();
+    const cliente = clienteInfotera({ ...cfg, intervaloMs: 200 }, buscar, { prazoAte: Date.now() + 150 });
+    const r = await Promise.all([cliente.detalhe("778213"), cliente.detalhe("778213"), cliente.detalhe("778213")]);
+    // login (0 ms) e o primeiro detalhe (200 ms) já passam do prazo de 150 ms para os outros.
+    expect(r.filter((x) => !x.ok).length).toBeGreaterThanOrEqual(2);
+    expect(inicios.length).toBeLessThanOrEqual(2);
   });
 });
 
@@ -238,6 +328,8 @@ describe("configInfotera", () => {
       agencia: "2",
       fornecedorId: "11111111-1111-4111-8111-111111111111",
       compararValores: false,
+      hostsArquivos: [],
+      intervaloMs: 150,
     });
     expect(estadoIntegracao("infotera_newage", env)).toEqual({ configurada: true, faltam: [] });
   });
@@ -253,6 +345,28 @@ describe("configInfotera", () => {
   it("compararValores só com 1", () => {
     expect(configInfotera("newage", { ...env, INFOTERA_NEWAGE_COMPARAR_VALORES: "1" })?.compararValores).toBe(true);
     expect(configInfotera("newage", { ...env, INFOTERA_NEWAGE_COMPARAR_VALORES: "true" })?.compararValores).toBe(false);
+  });
+  it("hosts de arquivos: lista por vírgula ou espaço, em minúsculas, só nomes de host; intervalo de 0 a 5000 ms", () => {
+    const c = configInfotera("newage", { ...env, INFOTERA_NEWAGE_HOSTS_ARQUIVOS: " Arquivos.Exemplo.net, .cdn.exemplo.org  https://x.test/a 10.0.0.1/8 localhost", INFOTERA_INTERVALO_MS: "0" });
+    expect(c?.hostsArquivos).toEqual(["arquivos.exemplo.net", ".cdn.exemplo.org"]);
+    expect(c?.intervaloMs).toBe(0);
+    expect(configInfotera("newage", { ...env, INFOTERA_INTERVALO_MS: "9999" })?.intervaloMs).toBe(5000);
+    expect(configInfotera("newage", { ...env, INFOTERA_INTERVALO_MS: "rápido" })?.intervaloMs).toBe(150);
+  });
+  it("cartão do Admin: variável preenchida mas inválida aparece como o que falta, com a regra e sem o valor", () => {
+    const ruim = { ...env, INFOTERA_NEWAGE_URL: "http://newage.exemplo.com", INFOTERA_NEWAGE_AGENCIA: "SIGLA", INFOTERA_NEWAGE_FORNECEDOR_ID: "New Age" };
+    const r = estadoIntegracao("infotera_newage", ruim);
+    expect(r).toEqual({
+      configurada: false,
+      faltam: [
+        "INFOTERA_NEWAGE_URL (precisa começar com https://)",
+        "INFOTERA_NEWAGE_AGENCIA (só dígitos)",
+        "INFOTERA_NEWAGE_FORNECEDOR_ID (o id do fornecedor no cadastro, um uuid)",
+      ],
+    });
+    expect(JSON.stringify(r)).not.toMatch(/newage\.exemplo|SIGLA|New Age/);
+    // Faltando uma variável, a lista continua sendo só a das que faltam.
+    expect(estadoIntegracao("infotera_newage", { ...ruim, INFOTERA_NEWAGE_SENHA: "" }).faltam).toEqual(["INFOTERA_NEWAGE_SENHA"]);
   });
   it("segredo do webhook exige 32+ caracteres", () => {
     expect(segredoWebhookInfotera({ INFOTERA_WEBHOOK_SEGREDO: "curto" })).toBeNull();

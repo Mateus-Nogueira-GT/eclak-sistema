@@ -1,0 +1,2 @@
+ALTER TABLE "reservas_operadora" ADD COLUMN "consulta_pedida" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "reservas_operadora" ADD COLUMN "consulta_gravada" integer DEFAULT 0 NOT NULL;

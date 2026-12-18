@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
-import { OPERADORAS_INFOTERA, reChavear, type OperadoraInfotera, type ReservaNormalizada } from "@/domain/infotera";
+import { OPERADORAS_INFOTERA, gemeosAmbiguos, reChavear, type OperadoraInfotera, type ReservaNormalizada, type TipoArquivoReserva } from "@/domain/infotera";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { registrarAuditoria } from "@/server/auditoria";
 import type { UsuarioAtual } from "@/server/auth";
@@ -28,6 +28,11 @@ const RESERVA_INVALIDA: FalhaVinculo = { ok: false, erro: "Reserva inválida" };
 const VINCULO_NAO_ENCONTRADO: FalhaVinculo = { ok: false, erro: "Vínculo não encontrado" };
 const VINCULO_DESFEITO: FalhaVinculo = { ok: false, erro: "Esta reserva não está mais vinculada à viagem" };
 const SERVICO_NAO_ENCONTRADO: FalhaVinculo = { ok: false, erro: "Serviço não encontrado" };
+/** A releitura da operadora não tem mais um serviço que a pessoa conferiu na prévia. */
+export const RESERVA_MUDOU = "A reserva mudou na operadora depois da conferência. Confira os serviços de novo.";
+
+/** Teto de linhas de arquivo por vínculo (se a operadora mandar uma URL nova a cada leitura, a lista não cresce sem fim). */
+export const MAXIMO_ARQUIVOS_DO_VINCULO = 40;
 
 /** Status do serviço que sumiu da reserva numa nova consulta (rótulo "Removido da reserva"). */
 export const STATUS_REMOVIDO = "REMOVIDO";
@@ -86,8 +91,10 @@ const hashUrl = (url: string) => createHash("sha256").update(url).digest("hex");
 
 /**
  * Grava a leitura da reserva no vínculo: status, nomes, valores, serviços (re-chaveados por `reChavear`, depois upsert
- * por `chave`, SEM tocar em `item_id`) e arquivos novos (por `url_hash`, com `caminho` nulo). Serviço que sumiu fica `REMOVIDO` (linha e
- * associação mantidas); o que reaparece volta ao status real. Zera `erro_consulta`. Sem auditoria (é a consulta).
+ * por `chave`, SEM tocar em `item_id`) e arquivos novos (por `url_hash`, com `caminho` nulo). Serviço que sumiu fica
+ * `REMOVIDO` (linha e associação mantidas); o que reaparece volta ao status real. A única associação que a consulta
+ * desfaz é a de serviços gêmeos que deixaram de ser distinguíveis (`gemeosAmbiguos`): ficam "Sem item", com o aviso na
+ * tela, em vez de arriscar o item no serviço errado. Zera `erro_consulta`. Sem auditoria (é a consulta).
  */
 export async function gravarReserva(tx: Transacao, vinculoId: string, r: ReservaNormalizada, agora: Date): Promise<void> {
   try {
@@ -123,9 +130,17 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
       descricao: reservasOperadoraServicos.descricao,
       localizador: reservasOperadoraServicos.localizador,
       status: reservasOperadoraServicos.status,
+      fim: reservasOperadoraServicos.fim,
+      moeda: reservasOperadoraServicos.moeda,
+      valorNet: reservasOperadoraServicos.valorNet,
+      valorVenda: reservasOperadoraServicos.valorVenda,
+      comissao: reservasOperadoraServicos.comissao,
+      itemId: reservasOperadoraServicos.itemId,
     })
     .from(reservasOperadoraServicos)
     .where(eq(reservasOperadoraServicos.reservaOperadoraId, vinculoId));
+  // Decidido sobre o que estava gravado, antes de qualquer mudança desta leitura.
+  const semItem = gemeosAmbiguos(gravados, r.servicos, STATUS_REMOVIDO);
   for (const par of reChavear(gravados, r.servicos, STATUS_REMOVIDO)) {
     await tx.update(reservasOperadoraServicos).set({ chave: par.chave, atualizadoEm: agora }).where(eq(reservasOperadoraServicos.id, par.id));
   }
@@ -170,6 +185,11 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
       });
   }
 
+  if (semItem.length > 0) {
+    await tx.update(reservasOperadoraServicos).set({ itemId: null, atualizadoEm: agora }).where(inArray(reservasOperadoraServicos.id, semItem));
+    console.warn("Serviços gêmeos da reserva ficaram sem item (não dá para saber qual é qual)", { quantos: semItem.length });
+  }
+
   const chaves = r.servicos.map((s) => s.chave);
   await tx
     .update(reservasOperadoraServicos)
@@ -183,13 +203,37 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
     );
 
   // O banco só aceita `https://` literal; outro formato (ex. "HTTPS://") fica de fora em vez de abortar a gravação.
-  const arquivos = r.arquivos.filter((a) => a.url.startsWith("https://"));
-  if (arquivos.length > 0) {
-    await tx
-      .insert(reservasOperadoraArquivos)
-      .values(arquivos.map((a) => ({ reservaOperadoraId: vinculoId, tipo: a.tipo, urlHash: hashUrl(a.url), urlOrigem: a.url })))
-      .onConflictDoNothing({ target: [reservasOperadoraArquivos.reservaOperadoraId, reservasOperadoraArquivos.urlHash] });
+  // Uma linha por URL; a mesma URL com dois tipos fica com o mais restrito (o que não é voucher), aqui e no banco.
+  const porHash = new Map<string, { tipo: TipoArquivoReserva; url: string }>();
+  for (const a of r.arquivos) {
+    if (!a.url.startsWith("https://")) continue;
+    const hash = hashUrl(a.url);
+    const atual = porHash.get(hash);
+    if (!atual || atual.tipo === "voucher") porHash.set(hash, a);
   }
+  if (porHash.size === 0) return;
+  const jaGravados = new Set(
+    (
+      await tx
+        .select({ hash: reservasOperadoraArquivos.urlHash })
+        .from(reservasOperadoraArquivos)
+        .where(eq(reservasOperadoraArquivos.reservaOperadoraId, vinculoId))
+    ).map((a) => a.hash),
+  );
+  let vagas = MAXIMO_ARQUIVOS_DO_VINCULO - jaGravados.size;
+  const linhas = [...porHash].filter(([hash]) => jaGravados.has(hash) || vagas-- > 0);
+  if (linhas.length === 0) return;
+  await tx
+    .insert(reservasOperadoraArquivos)
+    .values(linhas.map(([hash, a]) => ({ reservaOperadoraId: vinculoId, tipo: a.tipo, urlHash: hash, urlOrigem: a.url })))
+    .onConflictDoUpdate({
+      target: [reservasOperadoraArquivos.reservaOperadoraId, reservasOperadoraArquivos.urlHash],
+      // O arquivo que era voucher e passou a vir como confirmação, contrato ou recibo fica restrito (Ruling J). O
+      // contrário não: uma vez restrito, continua (o conteúdo pode trazer valores).
+      set: {
+        tipo: sql`case when ${reservasOperadoraArquivos.tipo} = 'voucher' then excluded.tipo else ${reservasOperadoraArquivos.tipo} end`,
+      },
+    });
 }
 
 /** Violação do índice único parcial da reserva ativa (no erro ou no `cause` que o Drizzle embrulha). */
@@ -278,9 +322,9 @@ export async function vincularNa(
   if (!OPERADORAS_INFOTERA.includes(operadora) || !/^\d+$/.test(reserva.reservaId)) return RESERVA_INVALIDA;
 
   const chaves = new Set(reserva.servicos.map((s) => s.chave));
-  const associacoes = Object.entries(entrada.associacoes).filter(
-    (par): par is [string, string] => chaves.has(par[0]) && par[1] !== null,
-  );
+  const associacoes = Object.entries(entrada.associacoes).filter((par): par is [string, string] => par[1] !== null);
+  // Um item escolhido para um serviço que não está na leitura de agora não é descartado em silêncio.
+  if (associacoes.some(([chave]) => !chaves.has(chave))) return { ok: false, erro: RESERVA_MUDOU };
   if (!(await itensDaViagemNa(tx, viagemId, associacoes.map(([, id]) => id)))) return ITEM_NAO_ENCONTRADO;
 
   const agora = new Date();

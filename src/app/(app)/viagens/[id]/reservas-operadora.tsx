@@ -202,10 +202,10 @@ function Reserva({ r, itens, podeVincular, agora }: { r: ReservaNaViagem; itens:
       <div className="space-y-3 px-4 py-3">
         {r.statusFinal && (
           <p role="status" className="rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 text-[13.5px] text-texto">
-            Reserva {r.rotuloStatus.toLowerCase()} na {r.nomeOperadora}. Refazer a reserva ou desvincular.
+            Reserva {r.rotuloStatus.toLowerCase()} na {r.nomeOperadora}.{podeVincular ? " Refazer a reserva ou desvincular." : ""}
           </p>
         )}
-        <Arquivos arquivos={r.arquivos} />
+        <Arquivos arquivos={r.arquivos} restritos={r.arquivosRestritos} />
         <div className="text-[13.5px]">
           <span className="text-cinza">Passageiros na reserva: </span>
           {r.nomes.length > 0 ? r.nomes.join(", ") : "nenhum nome informado"}
@@ -349,6 +349,7 @@ function ServicoLinha({
               ) : (
                 <span className="num text-cinza">—</span>
               )}
+              {s.valores?.somaDe && <span className="mt-0.5 block text-[11.5px] text-cinza">soma de {s.valores.somaDe} serviços neste item</span>}
             </div>
           )}
         </div>
@@ -358,10 +359,18 @@ function ServicoLinha({
 }
 
 /** Abre a cópia (link assinado de 60 s) ou, sem cópia, o arquivo na operadora. A aba abre já no clique. */
-function Arquivos({ arquivos }: { arquivos: ArquivoNaViagem[] }) {
+function Arquivos({ arquivos, restritos }: { arquivos: ArquivoNaViagem[]; restritos: number }) {
   const [pendente, iniciar] = useTransition();
   const [erro, setErro] = useState<string | null>(null);
-  if (arquivos.length === 0) return <p className="text-[13.5px] text-cinza">Nenhum arquivo na reserva.</p>;
+  // Ruling J: confirmação, contrato e recibo podem trazer valores; quem não os vê fica sabendo que existem.
+  const avisoRestritos = restritos > 0 && (
+    <p className="text-[13px] text-cinza">
+      {restritos === 1
+        ? "Há 1 documento desta reserva (confirmação, contrato ou recibo) que só o Diretor e o Financeiro abrem, porque pode trazer valores."
+        : `Há ${restritos} documentos desta reserva (confirmação, contrato ou recibo) que só o Diretor e o Financeiro abrem, porque podem trazer valores.`}
+    </p>
+  );
+  if (arquivos.length === 0) return avisoRestritos || <p className="text-[13.5px] text-cinza">Nenhum arquivo na reserva.</p>;
 
   function abrir(a: ArquivoNaViagem) {
     setErro(null);
@@ -390,6 +399,12 @@ function Arquivos({ arquivos }: { arquivos: ArquivoNaViagem[] }) {
       <ul className="flex flex-wrap gap-x-5 gap-y-1.5">
         {arquivos.map((a) => (
           <li key={a.id} className="min-w-0">
+            {a.abre === "copiando" || a.abre === "indisponivel" ? (
+              <span className="inline-flex max-w-full items-center gap-1.5 text-[13.5px] text-cinza">
+                <FileText size={15} className="shrink-0" aria-hidden />
+                {ROTULO_ARQUIVO[a.tipo]}: {a.abre === "copiando" ? "copiando da operadora" : "não foi possível copiar da operadora"}
+              </span>
+            ) : (
             <button
               type="button"
               onClick={() => abrir(a)}
@@ -397,11 +412,13 @@ function Arquivos({ arquivos }: { arquivos: ArquivoNaViagem[] }) {
               className="inline-flex max-w-full cursor-pointer items-center gap-1.5 text-left text-[13.5px] font-semibold text-verde hover:underline disabled:cursor-wait"
             >
               <FileText size={15} className="shrink-0" aria-hidden />
-              {a.temCopia ? ROTULO_ARQUIVO[a.tipo] : `${ROTULO_ARQUIVO[a.tipo]}: Abrir na operadora`}
+              {a.abre === "copia" ? ROTULO_ARQUIVO[a.tipo] : `${ROTULO_ARQUIVO[a.tipo]}: Abrir na operadora`}
             </button>
+            )}
           </li>
         ))}
       </ul>
+      {avisoRestritos && <div className="mt-1.5">{avisoRestritos}</div>}
       {erro && <p role="alert" className="mt-1 text-[12.5px] text-texto">{erro}</p>}
     </div>
   );
@@ -421,7 +438,7 @@ function Desvincular({ r }: { r: ReservaNaViagem }) {
   return (
     <div role="group" aria-label="Confirmar desvínculo" className="w-full rounded-[5px] border border-ouro bg-ouro/15 px-3 py-2 sm:w-auto sm:max-w-[420px]">
       <p className="text-[13px] text-texto">
-        Desvincular a reserva {r.reservaId} desta viagem? Nada muda na {r.nomeOperadora}; os serviços e os arquivos ficam no histórico.
+        Desvincular a reserva {r.reservaId} desta viagem? Nada muda na {r.nomeOperadora}. Ela sai desta tela junto com os arquivos e as associações aos itens; para voltar, é só vincular de novo e associar outra vez.
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         <Botao className="!py-1 !text-[13px]" disabled={acao.pendente} onClick={() => acao.executar(() => desvincularReserva(r.id))}>
@@ -465,21 +482,31 @@ function ResumoLinha({ r, acao }: { r: ResumoReserva; acao: ReactNode }) {
 function useRecentes(viagemId: string) {
   const [carregando, iniciar] = useTransition();
   const [reservas, setReservas] = useState<ResumoReserva[] | null>(null);
+  const [nota, setNota] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   function carregar() {
     setErro(null);
     setReservas(null);
+    setNota(null);
     iniciar(async () => {
       try {
         const r = await reservasRecentes(viagemId, OPERADORA);
-        if (r.ok) setReservas(r.reservas);
-        else setErro(r.erro);
+        if (r.ok) {
+          setReservas(r.reservas);
+          setNota(
+            r.incompleta
+              ? `Algumas reservas não puderam ser lidas na ${NOME} agora. Se a sua não está aqui, busque pelo número.`
+              : r.cortada
+                ? "Só as mais recentes aparecem aqui. Para as outras, busque pelo número."
+                : null,
+          );
+        } else setErro(r.erro);
       } catch {
         setErro(MSG_FALHA);
       }
     });
   }
-  return { carregando, reservas, erro, carregar };
+  return { carregando, reservas, nota, erro, carregar };
 }
 
 function JanelaVincular({ viagemId, recentes, onFechar }: { viagemId: string; recentes: ReturnType<typeof useRecentes>; onFechar: () => void }) {
@@ -528,7 +555,18 @@ function JanelaVincular({ viagemId, recentes, onFechar }: { viagemId: string; re
     </Botao>
   );
 
-  if (previa) return <PreviaDoVinculoJanela key={previa.reserva.reservaId} viagemId={viagemId} previa={previa} onVoltar={() => setPrevia(null)} onFechar={onFechar} />;
+  if (previa) {
+    return (
+      <PreviaDoVinculoJanela
+        key={previa.reserva.reservaId}
+        viagemId={viagemId}
+        previa={previa}
+        onPreviaNova={setPrevia}
+        onVoltar={() => setPrevia(null)}
+        onFechar={onFechar}
+      />
+    );
+  }
 
   const carregandoLista = recentes.carregando || (recentes.reservas === null && !recentes.erro);
   return (
@@ -594,6 +632,7 @@ function JanelaVincular({ viagemId, recentes, onFechar }: { viagemId: string; re
               {recentes.reservas?.map((r) => <ResumoLinha key={r.reservaId} r={r} acao={botaoEscolher(r)} />)}
             </ul>
           )}
+          {!carregandoLista && !recentes.erro && recentes.nota && <p className="mt-1.5 text-[12.5px] text-cinza">{recentes.nota}</p>}
         </div>
       </div>
     </Dialogo>
@@ -601,13 +640,41 @@ function JanelaVincular({ viagemId, recentes, onFechar }: { viagemId: string; re
 }
 
 /** Prévia do vínculo: cada serviço com o item sugerido (ou "Sem item"); o servidor relê a reserva ao vincular. */
-function PreviaDoVinculoJanela({ viagemId, previa, onVoltar, onFechar }: { viagemId: string; previa: PreviaDoVinculo; onVoltar: () => void; onFechar: () => void }) {
+function PreviaDoVinculoJanela({
+  viagemId,
+  previa,
+  onPreviaNova,
+  onVoltar,
+  onFechar,
+}: {
+  viagemId: string;
+  previa: PreviaDoVinculo;
+  /** A reserva mudou na operadora entre a conferência e o "Vincular": a janela passa a mostrar a leitura nova. */
+  onPreviaNova: (p: PreviaDoVinculo) => void;
+  onVoltar: () => void;
+  onFechar: () => void;
+}) {
   const acao = useAcao();
-  const [associacoes, setAssociacoes] = useState<Record<string, string>>(() => Object.fromEntries(previa.servicos.map((s) => [s.chave, s.sugestao ?? ""])));
+  // Só o que a pessoa mudou à mão; o resto vem da sugestão da prévia em tela (inclusive depois de uma prévia nova).
+  const [escolhas, setEscolhas] = useState<Record<string, string>>({});
+  const itensValidos = new Set(previa.itens.map((i) => i.id));
+  const associacoes: Record<string, string> = Object.fromEntries(
+    previa.servicos.map((s) => {
+      const v = s.chave in escolhas ? escolhas[s.chave] : (s.sugestao ?? "");
+      return [s.chave, v === "" || itensValidos.has(v) ? v : ""];
+    }),
+  );
 
   function vincular() {
-    const escolhas = Object.fromEntries(previa.servicos.map((s) => [s.chave, associacoes[s.chave] ? associacoes[s.chave] : null]));
-    acao.executar(() => vincularReserva({ viagemId, operadora: OPERADORA, reservaId: previa.reserva.reservaId, associacoes: escolhas }), onFechar);
+    const enviar = Object.fromEntries(previa.servicos.map((s) => [s.chave, associacoes[s.chave] ? associacoes[s.chave] : null]));
+    acao.executar(async () => {
+      const r = await vincularReserva({ viagemId, operadora: OPERADORA, reservaId: previa.reserva.reservaId, associacoes: enviar });
+      if (!r.ok && "mudou" in r && r.mudou) {
+        const nova = await previaDoVinculo(viagemId, OPERADORA, previa.reserva.reservaId);
+        if (nova.ok) onPreviaNova(nova);
+      }
+      return r;
+    }, onFechar);
   }
 
   const semItem = previa.servicos.filter((s) => !associacoes[s.chave]).length;
@@ -656,7 +723,7 @@ function PreviaDoVinculoJanela({ viagemId, previa, onVoltar, onFechar }: { viage
                   <Select
                     value={associacoes[s.chave] ?? ""}
                     aria-label={`Item na viagem para ${s.descricao}`}
-                    onChange={(v) => setAssociacoes((a) => ({ ...a, [s.chave]: v }))}
+                    onChange={(v) => setEscolhas((a) => ({ ...a, [s.chave]: v }))}
                     className="w-full max-w-full !py-1.5 !text-[13.5px]"
                   >
                     <option value="">Sem item</option>

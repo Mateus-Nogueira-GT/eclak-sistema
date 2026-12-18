@@ -30,6 +30,7 @@ import {
 } from "@/server/db/schema";
 import { viagemPermitidaNa } from "@/server/infotera/vinculos";
 import { configInfotera } from "@/server/integracoes/config";
+import { destinoDoArquivo } from "@/server/integracoes/infotera";
 
 // Seção "Reservas na operadora" da viagem (spec §6.4). Vê: PERFIS_GERAIS. Segurança: valores (`valor_*`, `moeda`,
 // cotado, diferença) só são LIDOS e montados dentro do ramo `veCamadaEstrategica`; para os demais perfis a chave
@@ -45,6 +46,11 @@ export type ValoresServicoNaViagem = {
   cotado?: bigint | null;
   /** Diferença acima de 1,00 (a do domínio, `divergencia`); dentro da tolerância ou sem cotação, null. */
   diferenca?: bigint | null;
+  /**
+   * Quando mais de um serviço vivo está no mesmo item da viagem, a cotação é comparada com a SOMA deles (cada um
+   * sozinho contra a cotação inteira daria uma diferença falsa): quantos serviços entraram na soma. Ausente = só este.
+   */
+  somaDe?: number;
 };
 
 export type ServicoNaViagem = {
@@ -71,6 +77,12 @@ export type ArquivoNaViagem = {
   tipo: "voucher" | "confirmacao" | "contrato" | "recibo";
   /** Com cópia: abrir pelo link assinado; sem: "Abrir na operadora" (ambos por `linkDoArquivoDaReserva`). */
   temCopia: boolean;
+  /**
+   * Como o arquivo abre: `copia` (link assinado), `operadora` (a URL de origem, no navegador), ou, para o arquivo que
+   * mora no host da API e por isso não abre no navegador sem a cópia, `copiando` (ainda pendente) ou `indisponivel`
+   * (a cópia falhou de vez).
+   */
+  abre: "copia" | "operadora" | "copiando" | "indisponivel";
 };
 
 export type ReservaNaViagem = {
@@ -92,6 +104,11 @@ export type ReservaNaViagem = {
   /** Nomes da reserva que não batem com os passageiros da viagem (sem acento e sem caixa). */
   nomesFora: string[];
   arquivos: ArquivoNaViagem[];
+  /**
+   * Quantos arquivos da reserva este perfil NÃO vê (confirmação, contrato e recibo fora da camada estratégica, Ruling
+   * J). Só a contagem: a tela avisa que existem, em vez de o documento sumir sem explicação.
+   */
+  arquivosRestritos: number;
   servicos: ServicoNaViagem[];
   /** Só para a camada estratégica: total da reserva (`bookingAmount`), não o custo da agência. */
   valores?: { moeda: string | null; totalDaReserva: bigint | null };
@@ -165,6 +182,8 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
       vinculoId: reservasOperadoraArquivos.reservaOperadoraId,
       tipo: reservasOperadoraArquivos.tipo,
       caminho: reservasOperadoraArquivos.caminho,
+      urlOrigem: reservasOperadoraArquivos.urlOrigem,
+      baixadoEm: reservasOperadoraArquivos.baixadoEm,
     })
     .from(reservasOperadoraArquivos)
     .where(inArray(reservasOperadoraArquivos.reservaOperadoraId, ids))
@@ -177,6 +196,14 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
       .innerJoin(pessoas, eq(pessoas.id, viagemPassageiros.pessoaId))
       .where(eq(viagemPassageiros.viagemId, viagemId))
   ).map((p) => p.nome);
+
+  // A URL de origem só serve aqui para saber se o navegador consegue abri-la; ela não sai desta função.
+  const comoAbre = (op: OperadoraInfotera, a: (typeof arquivos)[number]): ArquivoNaViagem["abre"] => {
+    if (a.caminho !== null) return "copia";
+    const cfg = configInfotera(op);
+    if (!cfg || !destinoDoArquivo(cfg, a.urlOrigem).daApi) return "operadora";
+    return a.baixadoEm ? "indisponivel" : "copiando";
+  };
 
   const reservas: ReservaNaViagem[] = vinculos.map((v) => ({
     id: v.id,
@@ -193,7 +220,8 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
     nomesFora: nomesForaDaViagem(v.nomes, passageiros),
     arquivos: arquivos
       .filter((a) => a.vinculoId === v.id && arquivoVisivel(a.tipo, estrategico))
-      .map((a) => ({ id: a.id, tipo: a.tipo, temCopia: a.caminho !== null })),
+      .map((a) => ({ id: a.id, tipo: a.tipo, temCopia: a.caminho !== null, abre: comoAbre(v.operadora, a) })),
+    arquivosRestritos: arquivos.filter((a) => a.vinculoId === v.id && !arquivoVisivel(a.tipo, estrategico)).length,
     servicos: servicos
       .filter((s) => s.vinculoId === v.id)
       .map((s) => ({
@@ -244,6 +272,18 @@ async function acrescentarValores(reservas: ReservaNaViagem[]): Promise<void> {
           .where(and(inArray(cotacoes.itemId, itemIds), isNull(cotacoes.excluidoEm)))
       : [];
 
+  // Serviços vivos (reserva e serviço fora de cancelado/expirado/negado/removido) por item: a cotação do item é
+  // comparada com a soma deles. Um serviço sem valor ou em outra moeda no grupo deixa o grupo sem comparação.
+  const vivosPorItem = new Map<string, { moeda: string | null; custo: bigint | null }[]>();
+  const vivo = (r: ReservaNaViagem, s: ServicoNaViagem) => !r.statusFinal && s.status !== "REMOVIDO" && !(s.status && ehStatusFinal(s.status));
+  for (const r of reservas) {
+    for (const s of r.servicos) {
+      const l = porId.get(s.id);
+      if (!l || !s.itemId || !vivo(r, s)) continue;
+      vivosPorItem.set(s.itemId, [...(vivosPorItem.get(s.itemId) ?? []), { moeda: l.moeda, custo: l.valorVenda ?? l.valorNet }]);
+    }
+  }
+
   for (const r of reservas) {
     const t = totais.find((x) => x.id === r.id);
     r.valores = { moeda: t?.moeda ?? null, totalDaReserva: t?.valorTotal ?? null };
@@ -267,11 +307,15 @@ async function acrescentarValores(reservas: ReservaNaViagem[]): Promise<void> {
       };
       const valores: ValoresServicoNaViagem = { moeda: l.moeda, reservado: custoDaAgencia(normalizado) };
       if (cfg?.compararValores) {
-        const cot = s.itemId ? cotacaoDoFornecedor(cots, s.itemId, cfg.fornecedorId) : null;
-        // D19: só na mesma moeda, sem converter.
-        const mesmaMoeda = cot !== null && l.moeda !== null && cot.moeda === l.moeda ? cot : null;
-        valores.cotado = mesmaMoeda?.valorOriginal ?? null;
-        valores.diferenca = divergencia(normalizado, mesmaMoeda)?.diferenca ?? null;
+        // Serviço que saiu da reserva (ou reserva caída) não é comparado: o valor dele já não é custo.
+        const grupo = s.itemId && vivo(r, s) ? (vivosPorItem.get(s.itemId) ?? []) : [];
+        const cot = grupo.length > 0 && s.itemId ? cotacaoDoFornecedor(cots, s.itemId, cfg.fornecedorId) : null;
+        // D19: só na mesma moeda, sem converter. Com vários serviços no item, todos precisam ter valor nessa moeda.
+        const comparavel = cot !== null && grupo.every((g) => g.custo !== null && g.moeda !== null && g.moeda === cot.moeda) ? cot : null;
+        valores.cotado = comparavel?.valorOriginal ?? null;
+        const soma = grupo.reduce((total, g) => total + (g.custo ?? 0n), 0n);
+        valores.diferenca = comparavel ? (divergencia({ ...normalizado, valorVenda: soma, valorNet: null }, comparavel)?.diferenca ?? null) : null;
+        if (comparavel && grupo.length > 1) valores.somaDe = grupo.length;
       }
       s.valores = valores;
     }

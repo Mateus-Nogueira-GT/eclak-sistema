@@ -10,14 +10,20 @@ import { removerObjeto, subirObjeto } from "@/server/storage";
 // Cópia dos arquivos da reserva (voucher, confirmação...) para o bucket privado `anexos`, em
 // `reserva_operadora/<vínculo>/<uuid>`. Sempre FORA de transação (baixa da operadora e sobe no Storage). Enquanto não
 // há cópia, a tela oferece "Abrir na operadora". Falha nunca desfaz o vínculo, e:
-// - definitiva (a operadora recusou: 404, redirecionamento, acima de 10 MB, outro host sem https; ou os bytes não são
-//   PDF/imagem) marca `baixado_em` ("tentado") e não volta a ser tentada;
+// - host fora da lista de destinos aceitos (`destinoDoArquivo`): o servidor não chama; fica pendente, sem custo, e é
+//   copiado quando o host entrar em `INFOTERA_<OP>_HOSTS_ARQUIVOS`;
+// - definitiva (404, redirecionamento, acima de 10 MB, 403, 401 fora do host da API, ou os bytes não são PDF/imagem)
+//   marca `baixado_em` ("tentado") e não volta a ser tentada;
 // - passageira (rede, 5xx, limite, credencial, falha no Storage ou no banco) fica pendente e é tentada de novo na
 //   próxima consulta do vínculo (cron ou aviso), uma vez por consulta. O limite natural é a janela da consulta
 //   periódica (viagem até 7 dias depois do fim, reserva fora dos status finais).
-// Nada aqui lança, e nenhuma URL de arquivo vai para log.
+// A cópia PARA no primeiro limite de uso (429), login recusado, falha de rede ou prazo vencido, e devolve o motivo
+// (`parada`) para o agendador decidir o que fazer com o resto do lote. Nada aqui lança, e nenhuma URL vai para log.
 
 type ClienteInfotera = ReturnType<typeof clienteInfotera>;
+
+/** Por que a cópia parou antes de acabar os arquivos do vínculo (`null`: foi até o fim). */
+export type ParadaDaCopia = "limite" | "autenticacao" | "rede" | "prazo" | null;
 
 const codigoDe = (e: unknown): string => {
   const x = e as { code?: string; cause?: { code?: string } } | null;
@@ -36,23 +42,38 @@ async function marcarTentado(id: string): Promise<void> {
   }
 }
 
-async function copiarUm(vinculoId: string, a: { id: string; urlOrigem: string }, cliente: ClienteInfotera): Promise<void> {
+async function copiarUm(
+  vinculoId: string,
+  a: { id: string; urlOrigem: string },
+  cliente: ClienteInfotera,
+  prazoAte: number | undefined,
+): Promise<ParadaDaCopia> {
+  const destino = cliente.destino(a.urlOrigem);
+  if (!destino.permitido) return null; // pendente, sem chamada: espera o host entrar na lista.
   const r = await cliente.baixarArquivo(a.urlOrigem);
   if (!r.ok) {
     console.error("Arquivo da reserva não baixado", { classe: r.classe, status: r.status });
-    // Só a recusa é definitiva; o resto fica pendente para a próxima consulta.
+    if (r.classe === "limite" || r.classe === "rede") return r.classe;
+    if (r.classe === "autenticacao") {
+      // Sem status: o LOGIN foi recusado (para tudo). Com status: 401/403 deste arquivo; num host de terceiros, ou 403
+      // em qualquer lugar, o link não volta a valer.
+      if (r.status === null) return "autenticacao";
+      if (r.status === 403 || !destino.daApi) await marcarTentado(a.id);
+      return null;
+    }
     if (r.classe === "recusado") await marcarTentado(a.id);
-    return;
+    return null; // `servidor`: pendente.
   }
   // Quem decide o tipo são os bytes (uma página HTML de login no lugar do PDF é recusada).
   const tipo = tipoPelosBytes(r.bytes);
   if (!tipo) {
     console.error("Arquivo da reserva com tipo não aceito");
-    return marcarTentado(a.id);
+    await marcarTentado(a.id);
+    return null;
   }
   const caminho = `reserva_operadora/${vinculoId}/${randomUUID()}`;
-  const subido = await subirObjeto(caminho, r.bytes, tipo);
-  if (!subido.ok) return; // Storage fora: pendente.
+  const subido = await subirObjeto(caminho, r.bytes, tipo, { prazoAte });
+  if (!subido.ok) return null; // Storage fora ou prazo vencido: pendente.
   try {
     const gravados = await db
       .update(reservasOperadoraArquivos)
@@ -65,10 +86,20 @@ async function copiarUm(vinculoId: string, a: { id: string; urlOrigem: string },
     console.error("Falha ao gravar o arquivo copiado da reserva", { code: codigoDe(e) });
     await removerObjeto(caminho); // banco fora: pendente.
   }
+  return null;
 }
 
-/** Copia os arquivos do vínculo pendentes (`caminho` e `baixado_em` nulos), um por vez. Nunca lança. */
-export async function copiarArquivosPendentes(vinculoId: string, cliente: ClienteInfotera): Promise<void> {
+/**
+ * Copia os arquivos do vínculo pendentes (`caminho` e `baixado_em` nulos), um por vez. `prazoAte`: não começa outro
+ * arquivo depois dele, e o envio ao Storage também acaba nele. Nunca lança.
+ */
+export async function copiarArquivosPendentes(
+  vinculoId: string,
+  cliente: ClienteInfotera,
+  opcoes: { prazoAte?: number } = {},
+): Promise<{ parada: ParadaDaCopia }> {
+  const { prazoAte } = opcoes;
+  const semTempo = () => prazoAte !== undefined && Date.now() >= prazoAte;
   let pendentes: { id: string; urlOrigem: string }[];
   try {
     pendentes = await db
@@ -84,14 +115,18 @@ export async function copiarArquivosPendentes(vinculoId: string, cliente: Client
       .orderBy(reservasOperadoraArquivos.criadoEm, reservasOperadoraArquivos.id);
   } catch (e) {
     console.error("Falha ao listar os arquivos pendentes da reserva", { code: codigoDe(e) });
-    return;
+    return { parada: null };
   }
   for (const a of pendentes) {
+    if (semTempo()) return { parada: "prazo" };
     try {
-      await copiarUm(vinculoId, a, cliente);
+      const parada = await copiarUm(vinculoId, a, cliente, prazoAte);
+      // A chamada cortada pelo prazo volta como `rede`: aí quem parou foi o prazo.
+      if (parada) return { parada: semTempo() ? "prazo" : parada };
     } catch (e) {
       // Erro inesperado: pendente (a próxima consulta tenta de novo).
       console.error("Falha ao copiar o arquivo da reserva", { code: codigoDe(e) });
     }
   }
+  return { parada: null };
 }

@@ -26,9 +26,9 @@ import type { UsuarioAtual } from "@/server/auth";
 import { db } from "@/server/db/client";
 import { itensViagem, reservasOperadora, reservasOperadoraArquivos, reservasOperadoraServicos, viagens } from "@/server/db/schema";
 import { copiarArquivosDepois } from "@/server/infotera/depois";
-import { PERFIS_VINCULO, associarNa, desvincularNa, vincularNa, viagemPermitidaNa } from "@/server/infotera/vinculos";
+import { PERFIS_VINCULO, RESERVA_MUDOU, associarNa, desvincularNa, vincularNa, viagemPermitidaNa } from "@/server/infotera/vinculos";
 import { configInfotera, type ConfigInfotera } from "@/server/integracoes/config";
-import { clienteInfotera } from "@/server/integracoes/infotera";
+import { clienteInfotera, destinoDoArquivo } from "@/server/integracoes/infotera";
 import { linkAssinado } from "@/server/storage";
 
 // Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
@@ -134,7 +134,7 @@ const revalidarViagem = (id: string) => revalidatePath(`/viagens/${id}`);
  * excluída, das 20 de maior número, com o detalhe lido 2 por vez. Detalhe que falha é pulado.
  */
 export async function reservasRecentes(viagemIdEntrada: string, operadoraEntrada: string) {
-  return comPerfil(VINCULO, async (u): Promise<{ ok: true; reservas: ResumoReserva[] } | Falha> => {
+  return comPerfil(VINCULO, async (u): Promise<{ ok: true; reservas: ResumoReserva[]; cortada: boolean; incompleta: boolean } | Falha> => {
     const e = leituraSchema.safeParse({ viagemId: viagemIdEntrada, operadora: operadoraEntrada });
     if (!e.success) return falha(primeiraMensagem(e.error, DESLIGADA));
     const { operadora: op } = e.data;
@@ -159,10 +159,10 @@ export async function reservasRecentes(viagemIdEntrada: string, operadoraEntrada
     );
     // Só números decimais sem zero à esquerda ("1e+21" e "-5" ficam fora), em ordem decrescente de valor: mais
     // dígitos primeiro e, com o mesmo tamanho, a ordem do texto ("99999" < "100000"), sem converter para número.
-    const candidatas = [...new Set(lista.ids.map((x) => x.id))]
+    const semVinculo = [...new Set(lista.ids.map((x) => x.id))]
       .filter((id) => /^[1-9]\d*$/.test(id) && !vinculadas.has(id))
-      .sort((a, b) => b.length - a.length || (b > a ? 1 : b < a ? -1 : 0))
-      .slice(0, LIMITE_RECENTES);
+      .sort((a, b) => b.length - a.length || (b > a ? 1 : b < a ? -1 : 0));
+    const candidatas = semVinculo.slice(0, LIMITE_RECENTES);
 
     const detalhes = await comLimite(candidatas, CONCORRENCIA_RECENTES, (id) => pronto.cliente.detalhe(id));
     const reservas: ResumoReserva[] = [];
@@ -173,7 +173,8 @@ export async function reservasRecentes(viagemIdEntrada: string, operadoraEntrada
     });
     // Havia reservas e nenhum detalhe veio: é falha da operadora, não "nenhuma reserva".
     if (candidatas.length > 0 && reservas.length === 0) return erroDaOperadora(op, primeiraFalha ?? "servidor", false);
-    return { ok: true, reservas };
+    // `cortada`: há mais reservas sem vínculo do que as mostradas. `incompleta`: alguma das mostráveis não pôde ser lida.
+    return { ok: true, reservas, cortada: semVinculo.length > candidatas.length, incompleta: reservas.length < candidatas.length };
   });
 }
 
@@ -230,6 +231,10 @@ export async function previaDoVinculo(viagemIdEntrada: string, operadoraEntrada:
 /**
  * Vincula a reserva à viagem. O detalhe é relido da operadora (o que mais vier da tela é descartado), o vínculo é
  * gravado numa transação sem chamada externa e a cópia dos arquivos é agendada para depois do commit.
+ *
+ * `associacoes` traz TODOS os serviços que a pessoa conferiu na prévia (com o item ou `null`). Se a releitura não tem
+ * exatamente os mesmos serviços (um ganhou localizador, mudou de data, entrou ou saiu), nada é gravado: volta
+ * `mudou: true` e a janela mostra a prévia nova para conferir de novo. A escolha nunca é descartada em silêncio.
  */
 export async function vincularReserva(entrada: {
   viagemId: string;
@@ -237,7 +242,7 @@ export async function vincularReserva(entrada: {
   reservaId: string;
   associacoes: Record<string, string | null>;
 }) {
-  return comPerfil(VINCULO, async (u): Promise<{ ok: true; vinculoId: string } | Falha> => {
+  return comPerfil(VINCULO, async (u): Promise<{ ok: true; vinculoId: string } | (Falha & { mudou?: true })> => {
     const e = vincularSchema.safeParse(entrada);
     if (!e.success) return falha(primeiraMensagem(e.error, SO_DIGITOS));
     const { viagemId: viagem, operadora: op, reservaId, associacoes } = e.data;
@@ -245,9 +250,12 @@ export async function vincularReserva(entrada: {
     if (!pronto.ok) return pronto;
     const d = await lerDetalhe(pronto.cliente, op, reservaId);
     if (!d.ok) return d;
+    const lidas = new Set(d.reserva.servicos.map((s) => s.chave));
+    const conferidas = Object.keys(associacoes);
+    if (conferidas.length !== lidas.size || conferidas.some((chave) => !lidas.has(chave))) return { ok: false, erro: RESERVA_MUDOU, mudou: true };
 
     const r = await db.transaction((tx) => vincularNa(tx, u, { viagemId: viagem, operadora: op, reserva: d.reserva, associacoes }));
-    if (!r.ok) return r;
+    if (!r.ok) return r.erro === RESERVA_MUDOU ? { ...r, mudou: true } : r;
     copiarArquivosDepois(r.vinculoId, pronto.cfg);
     revalidarViagem(viagem);
     return { ok: true, vinculoId: r.vinculoId };
@@ -292,21 +300,29 @@ export async function desvincularReserva(vinculoId: string) {
 
 /**
  * Link para abrir um arquivo da reserva: a cópia, por URL assinada de 60 s; sem cópia, a URL de origem (só https,
- * "Abrir na operadora"). Vínculo desfeito ou viagem excluída: não encontrado. Fora da camada estratégica, só o voucher
- * (Ruling J); os outros tipos respondem "não encontrado", como se não existissem. Funciona com a integração desligada
- * (é só leitura).
+ * "Abrir na operadora"). Arquivo sem cópia que mora no host da API não abre no navegador (pede o token do servidor):
+ * a resposta diz para esperar a cópia. Vínculo desfeito ou viagem excluída: não encontrado. Fora da camada
+ * estratégica, só o voucher (Ruling J); os outros tipos respondem "não encontrado", como se não existissem. Funciona
+ * com a integração desligada (é só leitura).
  */
 export async function linkDoArquivoDaReserva(arquivoId: string) {
   return comPerfil([...PERFIS_GERAIS], async (u): Promise<{ ok: true; url: string } | Falha> => {
     const e = idArquivo.safeParse(arquivoId);
     if (!e.success) return falha(ARQUIVO_NAO_ENCONTRADO);
     const [a] = await db
-      .select({ tipo: reservasOperadoraArquivos.tipo, caminho: reservasOperadoraArquivos.caminho, urlOrigem: reservasOperadoraArquivos.urlOrigem })
+      .select({
+        tipo: reservasOperadoraArquivos.tipo,
+        caminho: reservasOperadoraArquivos.caminho,
+        urlOrigem: reservasOperadoraArquivos.urlOrigem,
+        operadora: reservasOperadora.operadora,
+      })
       .from(reservasOperadoraArquivos)
       .innerJoin(reservasOperadora, eq(reservasOperadora.id, reservasOperadoraArquivos.reservaOperadoraId))
       .innerJoin(viagens, eq(viagens.id, reservasOperadora.viagemId))
       .where(and(eq(reservasOperadoraArquivos.id, e.data), isNull(reservasOperadora.desvinculadaEm), isNull(viagens.excluidoEm)));
     if (!a || !arquivoVisivel(a.tipo, veCamadaEstrategica(u.perfil))) return falha(ARQUIVO_NAO_ENCONTRADO);
+    const cfg = configInfotera(a.operadora);
+    if (!a.caminho && cfg && destinoDoArquivo(cfg, a.urlOrigem).daApi) return falha("Este arquivo ainda não foi copiado da operadora. Tente de novo mais tarde.");
     const url = a.caminho ? await linkAssinado(a.caminho) : linkHttps(a.urlOrigem);
     return url ? { ok: true, url } : falha("Não foi possível abrir o arquivo. Tente de novo.");
   });

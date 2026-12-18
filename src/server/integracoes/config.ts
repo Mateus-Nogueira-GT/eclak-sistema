@@ -44,7 +44,21 @@ export function estadoIntegracao(
 ): { configurada: boolean; faltam: string[] } {
   const nomes = VARIAVEIS[i];
   const faltam = nomes.filter((n) => ler(env, n) === null);
+  // Infotera: preenchida mas com valor que desliga a integração (sem isto o cartão diria "Ligada" e a seção sumiria
+  // das viagens sem explicação). Só o nome da variável e a regra; o valor nunca sai daqui.
+  if (i === "infotera_newage" && faltam.length === 0) faltam.push(...invalidasDaInfotera("newage", env));
   return { configurada: nomes.length > 0 && faltam.length === 0, faltam };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function invalidasDaInfotera(op: OperadoraInfotera, env: Ambiente): string[] {
+  const p = `INFOTERA_${op.toUpperCase()}_`;
+  const invalidas: string[] = [];
+  if (!urlBaseIntegracao(ler(env, `${p}URL`))) invalidas.push(`${p}URL (precisa começar com https://)`);
+  if (!/^\d+$/.test(ler(env, `${p}AGENCIA`) ?? "")) invalidas.push(`${p}AGENCIA (só dígitos)`);
+  if (!UUID.test(ler(env, `${p}FORNECEDOR_ID`) ?? "")) invalidas.push(`${p}FORNECEDOR_ID (o id do fornecedor no cadastro, um uuid)`);
+  return invalidas;
 }
 
 export type ConfigDrive = { email: string; chave: string; pastaRaizId: string };
@@ -139,9 +153,29 @@ export type ConfigInfotera = {
   fornecedorId: string;
   /** Mostra a divergência de valores (só com `INFOTERA_NEWAGE_COMPARAR_VALORES=1`). */
   compararValores: boolean;
+  /**
+   * Hosts de onde o SERVIDOR pode baixar arquivos da reserva, além do host da própria API
+   * (`INFOTERA_NEWAGE_HOSTS_ARQUIVOS`, separados por vírgula; ".exemplo.com" vale para os subdomínios). Vazio: só a API.
+   */
+  hostsArquivos: string[];
+  /** Intervalo mínimo entre o início de duas chamadas com esta credencial (`INFOTERA_INTERVALO_MS`, padrão 150). */
+  intervaloMs: number;
 };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** 150 ms entre inícios = no máximo ~6,7 chamadas por segundo, com folga sob o limite de 10/s da Infotravel. */
+export const INTERVALO_INFOTERA_MS = 150;
+
+function hostsDe(valor: string | null): string[] {
+  return (valor ?? "")
+    .split(/[\s,]+/)
+    .map((h) => h.trim().toLowerCase())
+    .filter((h) => /^\.?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(h));
+}
+
+function intervaloDe(valor: string | null): number {
+  if (valor === null || !/^\d{1,4}$/.test(valor)) return INTERVALO_INFOTERA_MS;
+  return Math.min(Number(valor), 5000);
+}
 
 export function configInfotera(op: OperadoraInfotera, env: Ambiente = process.env): ConfigInfotera | null {
   // Uma operadora hoje (newage); o prefixo das variáveis acompanha a operadora.
@@ -163,5 +197,7 @@ export function configInfotera(op: OperadoraInfotera, env: Ambiente = process.en
     agencia,
     fornecedorId,
     compararValores: ler(env, `${p}COMPARAR_VALORES`) === "1",
+    hostsArquivos: hostsDe(ler(env, `${p}HOSTS_ARQUIVOS`)),
+    intervaloMs: intervaloDe(ler(env, "INFOTERA_INTERVALO_MS")),
   };
 }

@@ -172,15 +172,33 @@ function obj(v: unknown): Obj | null {
 function lista(v: unknown): unknown[] {
   return Array.isArray(v) ? v : [];
 }
-function texto(v: unknown): string | null {
+/**
+ * Texto da operadora: sem `\u0000` (o Postgres recusa e a gravação inteira cairia, inclusive um cancelamento) e com
+ * tamanho limitado (a `chave` entra num índice único, que tem tamanho máximo de linha).
+ */
+function texto(v: unknown, maximo = 500): string | null {
   if (typeof v !== "string") return null;
-  const t = v.trim();
+  const t = v.replaceAll("\u0000", "").trim().slice(0, maximo).trim();
   return t === "" ? null : t;
 }
-/** Data civil "AAAA-MM-DD" a partir de um texto ISO. */
+const MAXIMO_DESCRICAO = 200;
+const MAXIMO_LOCALIZADOR = 80;
+const MAXIMO_NOME = 80;
+const MAXIMO_NOMES = 100;
+const MAXIMO_CODIGO = 40;
+
+/**
+ * Data civil "AAAA-MM-DD" a partir de um texto ISO. Data que não existe no calendário ("2027-13-45"), com dígito a mais
+ * ou de ano fora de 1900-2999 (o "0001-01-01" de quem não tem data) vira `null`: o banco recusaria a linha e levaria
+ * junto a atualização do status da reserva.
+ */
 function dia(v: unknown): string | null {
-  const t = texto(v);
-  return t && /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?!\d)/.exec(texto(v) ?? "");
+  if (!m) return null;
+  const [ano, mes, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (ano < 1900 || ano > 2999) return null;
+  const data = new Date(Date.UTC(ano, mes - 1, d));
+  return data.getUTCFullYear() === ano && data.getUTCMonth() === mes - 1 && data.getUTCDate() === d ? m[0] : null;
 }
 /** Campo de dinheiro: `{ currency, amount }` ou o valor solto. */
 function valorDe(m: unknown): unknown {
@@ -188,18 +206,58 @@ function valorDe(m: unknown): unknown {
   return o ? o.amount : m;
 }
 function moedaDe(m: unknown): string | null {
-  return texto(obj(m)?.currency);
+  return texto(obj(m)?.currency, 8);
 }
 
 type Campo = "priceNet" | "priceSale" | "commission";
+type Soma = { total: bigint | null; moeda: string | null; mista: boolean; quantas: number };
 
-function somar(fares: Obj[], campo: Campo): bigint | null {
+/** Soma de um campo nas tarifas: quantas o trazem, a moeda (se for uma só) e se há mais de uma moeda. */
+function somar(fares: Obj[], campo: Campo): Soma {
   let total: bigint | null = null;
+  let quantas = 0;
+  const moedas = new Set<string>();
   for (const f of fares) {
     const c = centavos(valorDe(f[campo]));
-    if (c !== null) total = (total ?? 0n) + c;
+    if (c === null) continue;
+    total = (total ?? 0n) + c;
+    quantas++;
+    const m = moedaDe(f[campo]);
+    if (m) moedas.add(m);
   }
-  return total !== null && dentroDoLimite(total) ? total : null;
+  return { total: total !== null && dentroDoLimite(total) ? total : null, moeda: moedas.size === 1 ? [...moedas][0] : null, mista: moedas.size > 1, quantas };
+}
+
+type Valores = Pick<ServicoNormalizado, "moeda" | "valorNet" | "valorVenda" | "comissao">;
+const SEM_VALORES: Valores = { moeda: null, valorNet: null, valorVenda: null, comissao: null };
+
+/**
+ * Valores do serviço a partir das tarifas, sem nunca mostrar um total que não existe (D19 compara na mesma moeda):
+ * - um campo só vira total se TODA tarifa com preço (net ou venda) o trouxer: soma parcial fica nula;
+ * - a moeda do serviço é a do custo da agência (venda; sem venda, net). Se esse campo vier em mais de uma moeda, ou só
+ *   em parte das tarifas, o custo não é conhecido e o serviço fica sem valor nenhum (o net sozinho passaria por custo);
+ * - outro campo numa moeda diferente da do serviço fica nulo.
+ */
+function valoresDe(fares: Obj[]): Valores {
+  const venda = somar(fares, "priceSale");
+  const net = somar(fares, "priceNet");
+  const comissao = somar(fares, "commission");
+  const comPreco = fares.filter((f) => centavos(valorDe(f.priceSale)) !== null || centavos(valorDe(f.priceNet)) !== null).length;
+  const completo = (s: Soma) => (s.quantas === comPreco && !s.mista ? s.total : null);
+  const custo = venda.quantas > 0 ? venda : net;
+  if (custo.mista || custo.quantas !== comPreco) return SEM_VALORES;
+  const valorVenda = completo(venda);
+  const valorNet = completo(net);
+  const doCusto = valorVenda !== null ? venda.moeda : valorNet !== null ? net.moeda : null;
+  const moeda =
+    doCusto ?? venda.moeda ?? net.moeda ?? fares.map((f) => moedaDe(f.price)).find((m) => m !== null) ?? comissao.moeda ?? null;
+  const naMoeda = (s: Soma, v: bigint | null) => (v !== null && (s.moeda === null || s.moeda === moeda) ? v : null);
+  return {
+    moeda,
+    valorVenda: naMoeda(venda, valorVenda),
+    valorNet: naMoeda(net, valorNet),
+    comissao: naMoeda(comissao, comissao.mista ? null : comissao.total),
+  };
 }
 
 function chaveTexto(s: string): string {
@@ -213,13 +271,103 @@ function chaveTexto(s: string): string {
 
 /**
  * Identidade do serviço dentro da reserva (o banco upserta por ela e a associação ao item fica presa a ela). Com
- * localizador: `categoria|localizador|inicio` (dois transfers sob o mesmo localizador do fornecedor se distinguem pela
- * data, não pela ordem); sem: `categoria|inicio|descrição normalizada`. A troca de uma forma para a outra (o
- * localizador aparece na confirmação) é resolvida por `reChavear` na gravação.
+ * localizador: `categoria|localizador|inicio`; sem: `categoria|inicio|descrição normalizada`. A troca de uma forma para
+ * a outra (o localizador aparece na confirmação) é resolvida por `reChavear` na gravação. Quando dois serviços da mesma
+ * reserva dão a mesma chave, `normalizarReserva` os separa pelo CONTEÚDO, nunca pela posição na resposta (ver
+ * `chavesUnicas`). A Infotravel não documenta um id estável do serviço (portão de homologação): se houver, ele vira a
+ * chave.
  */
 export function chaveServico(categoria: CategoriaServico, localizador: string | null, inicio: string | null, descricao: string): string {
   if (localizador) return `${categoria}|${localizador}|${inicio ?? ""}`;
   return `${categoria}|${inicio ?? ""}|${chaveTexto(descricao)}`;
+}
+
+const identidade = (s: { categoria: string; localizador: string | null; inicio: string | null; descricao: string }): string =>
+  JSON.stringify([s.categoria, s.localizador ?? "", s.inicio ?? "", chaveTexto(s.descricao)]);
+/** O que distingue dois serviços de mesma identidade sem depender do status: fim, moeda e valores. */
+const estavel = (s: Pick<ServicoNormalizado, "fim" | "moeda" | "valorNet" | "valorVenda" | "comissao">): string =>
+  JSON.stringify([s.fim ?? "", s.moeda ?? "", String(s.valorNet), String(s.valorVenda), String(s.comissao)]);
+const ordemTexto = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Chave única por reserva, independente da posição do serviço na resposta:
+ * 1. chave base só de um serviço: fica como está;
+ * 2. base repetida entre serviços de descrição diferente (dois transfers sob o mesmo localizador e dia): cada um ganha
+ *    a descrição na chave;
+ * 3. gêmeos (mesma categoria, localizador, início e descrição): `#2`, `#3`... na ordem do conteúdo (fim, moeda,
+ *    valores e, por último, status). Dois gêmeos idênticos em tudo são intercambiáveis; os que diferem não trocam de
+ *    chave quando a operadora muda a ordem. O que essa regra não resolve (um gêmeo some, muda de valor ou só um muda de
+ *    status) é tratado por `gemeosAmbiguos` na gravação.
+ */
+function chavesUnicas(servicos: ServicoNormalizado[]): void {
+  const porBase = new Map<string, ServicoNormalizado[]>();
+  for (const s of servicos) porBase.set(s.chave, [...(porBase.get(s.chave) ?? []), s]);
+  const usadas = new Set<string>();
+  for (const [base, grupo] of porBase) {
+    const porDescricao = new Map<string, ServicoNormalizado[]>();
+    for (const s of grupo) porDescricao.set(chaveTexto(s.descricao), [...(porDescricao.get(chaveTexto(s.descricao)) ?? []), s]);
+    for (const [descricao, gemeos] of porDescricao) {
+      // Sem localizador a base já termina na descrição.
+      const raiz = porDescricao.size > 1 ? `${base}|${descricao}` : base;
+      const ordenados = [...gemeos].sort((a, b) => ordemTexto(estavel(a), estavel(b)) || ordemTexto(a.status ?? "", b.status ?? "") || a.ordem - b.ordem);
+      ordenados.forEach((s, i) => {
+        let chave = i === 0 ? raiz : `${raiz}#${i + 1}`;
+        for (let n = 2; usadas.has(chave); n++) chave = `${raiz}#${i + 1}.${n}`;
+        usadas.add(chave);
+        s.chave = chave;
+      });
+    }
+  }
+}
+
+/** Serviço gravado no vínculo, com o que `gemeosAmbiguos` precisa. */
+export type GemeoGravado = Pick<ServicoNormalizado, "inicio" | "descricao" | "localizador" | "status" | "fim" | "moeda" | "valorNet" | "valorVenda" | "comissao"> & {
+  id: string;
+  categoria: string;
+  itemId: string | null;
+};
+
+/**
+ * Gêmeos (serviços de mesma identidade: os trens e ônibus, que vêm sem descrição nem data, e ingressos repetidos) não
+ * dão para distinguir de uma leitura para outra. Devolve os ids das linhas gravadas cujo item deve ser LIMPO ("Sem
+ * item", com o aviso na tela) em vez de arriscar ir para o serviço errado. Mantém quando não há o que trocar:
+ * - as linhas do grupo têm todas o mesmo item (ou nenhum);
+ * - o conteúdo do grupo não mudou (só a ordem da resposta);
+ * - só o status mudou, e igual para os que tinham o mesmo conteúdo (reservados → confirmados).
+ * Limpa quando um gêmeo sumiu, apareceu ou mudou de valor, ou quando só um de dois idênticos mudou de status.
+ */
+export function gemeosAmbiguos(gravados: GemeoGravado[], novos: ServicoNormalizado[], removido = "REMOVIDO"): string[] {
+  const agrupar = <T>(lista: T[], chave: (t: T) => string) => {
+    const m = new Map<string, T[]>();
+    for (const t of lista) m.set(chave(t), [...(m.get(chave(t)) ?? []), t]);
+    return m;
+  };
+  const contagem = (lista: string[]) => JSON.stringify([...lista].sort());
+  const novosPor = agrupar(novos, identidade);
+  const limpar: string[] = [];
+  for (const [id, todos] of agrupar(gravados, identidade)) {
+    const vivos = todos.filter((g) => g.status !== removido);
+    const chegam = novosPor.get(id) ?? [];
+    if (vivos.length <= 1 && chegam.length <= 1) continue;
+    const itens = new Set(todos.map((g) => g.itemId));
+    if (chegam.length > vivos.length) itens.add(null); // linha nova entra sem item
+    if (itens.size <= 1) continue;
+    const comItem = (lista: GemeoGravado[]) => lista.filter((g) => g.itemId !== null).map((g) => g.id);
+    if (contagem(vivos.map(estavel)) !== contagem(chegam.map(estavel))) {
+      limpar.push(...comItem(todos));
+      continue;
+    }
+    const chegamPor = agrupar(chegam, estavel);
+    for (const [conteudo, iguais] of agrupar(vivos, estavel)) {
+      if (iguais.length <= 1 || new Set(iguais.map((g) => g.itemId)).size <= 1) continue;
+      const antes = iguais.map((g) => g.status ?? "");
+      const depois = (chegamPor.get(conteudo) ?? []).map((n) => n.status ?? "");
+      if (contagem(antes) === contagem(depois)) continue;
+      if (new Set(antes).size === 1 && new Set(depois).size === 1) continue;
+      limpar.push(...comItem(iguais));
+    }
+  }
+  return limpar;
 }
 
 /** Serviço já gravado no vínculo, com o que `reChavear` precisa para reconhecê-lo numa nova leitura. */
@@ -237,8 +385,10 @@ export type ServicoGravado = {
  * Serviços gravados cuja `chave` sumiu da nova leitura, mas que continuam na reserva com outra chave (o localizador
  * apareceu na confirmação, trocou de tipo ou a data mudou): devolve `{ id, chave nova }` para atualizar a linha no
  * lugar, mantendo id e item. Só pareia quando é inequívoco nos dois sentidos, em dois passos: (1) mesma categoria e
- * mesmo início; (2) mesma categoria e mesmo localizador. Empate: a descrição normalizada decide; depois, a linha não
- * REMOVIDA. Linha já REMOVIDA também pode voltar (é o mesmo serviço reaparecendo com outra chave).
+ * mesmo localizador (o critério mais forte vai primeiro); (2) mesma categoria e mesmo início, nunca entre localizadores
+ * conhecidos e diferentes (é outro serviço) e, sem data dos dois lados, só com a mesma descrição. Empate: a descrição
+ * normalizada decide; depois, a linha não REMOVIDA. Linha já REMOVIDA também pode voltar (é o mesmo serviço
+ * reaparecendo com outra chave). Sem par inequívoco, a linha fica REMOVIDA e o serviço novo entra "Sem item".
  */
 export function reChavear(
   gravados: ServicoGravado[],
@@ -252,9 +402,11 @@ export function reChavear(
   const pares: { id: string; chave: string }[] = [];
   const mesmaDescricao = (g: ServicoGravado, n: (typeof novos)[number]) => chaveTexto(g.descricao) === chaveTexto(n.descricao);
 
+  const outroLocalizador = (g: ServicoGravado, n: (typeof novos)[number]) =>
+    g.localizador !== null && n.localizador !== null && g.localizador !== n.localizador;
   const passos: ((g: ServicoGravado, n: (typeof novos)[number]) => boolean)[] = [
-    (g, n) => g.categoria === n.categoria && g.inicio === n.inicio,
     (g, n) => g.categoria === n.categoria && g.localizador !== null && g.localizador === n.localizador,
+    (g, n) => g.categoria === n.categoria && g.inicio === n.inicio && !outroLocalizador(g, n) && (g.inicio !== null || mesmaDescricao(g, n)),
   ];
   for (const casa of passos) {
     // Cada linha que sumiu escolhe o seu único candidato (a descrição desempata)...
@@ -282,7 +434,7 @@ function localizadorDe(v: unknown): string | null {
   const locs = lista(v)
     .map(obj)
     .filter((l): l is Obj => l !== null)
-    .map((l) => ({ code: texto(l.code), type: l.type }))
+    .map((l) => ({ code: texto(l.code, MAXIMO_LOCALIZADOR), type: l.type }))
     .filter((l) => l.code !== null);
   const preferido = locs.find((l) => l.type === "SUPPLIER") ?? locs[0];
   return preferido?.code ?? null;
@@ -292,8 +444,8 @@ function nomesDe(v: unknown, saida: Set<string>): void {
   for (const n of lista(v)) {
     const o = obj(n);
     if (!o) continue;
-    const nome = [texto(o.firstName), texto(o.lastName)].filter(Boolean).join(" ");
-    if (nome) saida.add(nome);
+    const nome = [texto(o.firstName, MAXIMO_NOME), texto(o.lastName, MAXIMO_NOME)].filter(Boolean).join(" ");
+    if (nome && saida.size < MAXIMO_NOMES) saida.add(nome);
   }
 }
 
@@ -301,7 +453,7 @@ type Extraido = { descricao: string | null; inicio: string | null; fim: string |
 type Tipo = { chave: string; alias?: string; categoria: CategoriaServico; rotulo: string; extrair: (s: Obj) => Extraido };
 
 const detalhe = (s: Obj, campo: string): Obj => obj(s[campo]) ?? {};
-const nomeDe = (o: Obj): string | null => texto(o.name) ?? texto(o.description);
+const nomeDe = (o: Obj): string | null => texto(o.name, MAXIMO_DESCRICAO) ?? texto(o.description, MAXIMO_DESCRICAO);
 
 function simples(chave: string, categoria: CategoriaServico, rotulo: string, campo: string, datas?: (s: Obj, d: Obj) => [unknown, unknown]): Tipo {
   return {
@@ -342,7 +494,8 @@ const TIPOS: Tipo[] = [
       const voos = lista(s.flights).map(obj).filter((v): v is Obj => v !== null);
       const partidas = voos.map((v) => dia(v.departure)).filter((d): d is string => d !== null).sort();
       const chegadas = voos.map((v) => dia(v.arrival)).filter((d): d is string => d !== null).sort();
-      const rota = voos.length > 0 ? [texto(voos[0].origin), texto(voos[voos.length - 1].destination)].filter(Boolean).join(" - ") : "";
+      const rota =
+        voos.length > 0 ? [texto(voos[0].origin, MAXIMO_NOME), texto(voos[voos.length - 1].destination, MAXIMO_NOME)].filter(Boolean).join(" - ") : "";
       return { descricao: rota || null, inicio: partidas[0] ?? null, fim: chegadas[chegadas.length - 1] ?? null };
     },
   },
@@ -370,8 +523,6 @@ function coletar(container: Obj, servicos: ServicoNormalizado[], nomes: Set<stri
         nomesDe(q.names, nomes);
       }
       nomesDe(s.names, nomes);
-      const moeda =
-        fares.map((f) => moedaDe(f.priceSale) ?? moedaDe(f.priceNet) ?? moedaDe(f.price) ?? moedaDe(f.commission)).find((m) => m !== null) ?? null;
       const localizador = localizadorDe(s.locators);
       servicos.push({
         chave: chaveServico(tipo.categoria, localizador, e.inicio, descricao),
@@ -380,12 +531,9 @@ function coletar(container: Obj, servicos: ServicoNormalizado[], nomes: Set<stri
         descricao,
         inicio: e.inicio,
         fim: e.fim,
-        status: texto(s.status),
+        status: texto(s.status, MAXIMO_CODIGO),
         localizador,
-        moeda,
-        valorNet: somar(fares, "priceNet"),
-        valorVenda: somar(fares, "priceSale"),
-        comissao: somar(fares, "commission"),
+        ...valoresDe(fares),
       });
     }
   }
@@ -397,6 +545,9 @@ const TIPO_ARQUIVO: Record<string, ReservaNormalizada["arquivos"][number]["tipo"
   CONTRACT: "contrato",
   RECEIPT: "recibo",
 };
+
+const MAXIMO_URL = 2000;
+const MAXIMO_ARQUIVOS = 40;
 
 function ehHttps(u: string): boolean {
   try {
@@ -411,7 +562,7 @@ export function normalizarReserva(json: unknown): ReservaNormalizada | null {
   try {
     const r = obj(json);
     if (!r || typeof r.id !== "number" || !Number.isFinite(r.id)) return null;
-    const status = texto(r.status);
+    const status = texto(r.status, MAXIMO_CODIGO);
     if (!status) return null;
 
     const servicos: ServicoNormalizado[] = [];
@@ -422,30 +573,28 @@ export function normalizarReserva(json: unknown): ReservaNormalizada | null {
       if (pacote) coletar(pacote, servicos, nomes);
     }
 
-    // A chave é única por reserva (o banco upserta por ela): repetidas ganham #2, #3... na ordem.
-    const usadas = new Set<string>();
-    for (const sv of servicos) {
-      let chave = sv.chave;
-      for (let n = 2; usadas.has(chave); n++) chave = `${sv.chave}#${n}`;
-      usadas.add(chave);
-      sv.chave = chave;
-    }
+    chavesUnicas(servicos);
 
-    const arquivos: ReservaNormalizada["arquivos"] = [];
+    // Uma linha por URL. A mesma URL classificada de duas formas (voucher e confirmação, por exemplo) fica com a mais
+    // restrita: confirmação, contrato e recibo podem trazer valores (Ruling J), e o conteúdo é o mesmo arquivo.
+    const porUrl = new Map<string, TipoArquivoReserva>();
     for (const a of lista(r.attachments)) {
       const o = obj(a);
       const tipo = typeof o?.type === "string" && Object.hasOwn(TIPO_ARQUIVO, o.type) ? TIPO_ARQUIVO[o.type] : undefined;
-      const url = texto(o?.url);
-      if (tipo && url && ehHttps(url)) arquivos.push({ tipo, url });
+      const url = texto(o?.url, MAXIMO_URL);
+      if (!tipo || !url || !ehHttps(url) || porUrl.size >= MAXIMO_ARQUIVOS) continue;
+      const atual = porUrl.get(url);
+      if (atual === undefined || atual === "voucher") porUrl.set(url, tipo);
     }
-    const voucher = texto(r.urlVoucher);
-    if (voucher && ehHttps(voucher) && !arquivos.some((a) => a.url === voucher)) arquivos.push({ tipo: "voucher", url: voucher });
+    const voucher = texto(r.urlVoucher, MAXIMO_URL);
+    if (voucher && ehHttps(voucher) && !porUrl.has(voucher)) porUrl.set(voucher, "voucher");
+    const arquivos: ReservaNormalizada["arquivos"] = [...porUrl].map(([url, tipo]) => ({ tipo, url }));
 
     const criada = texto(r.createdAt) ? new Date(r.createdAt as string) : null;
     return {
       reservaId: String(r.id),
       status,
-      tipo: texto(r.type),
+      tipo: texto(r.type, MAXIMO_CODIGO),
       criadaEm: criada && !Number.isNaN(criada.getTime()) ? criada : null,
       nomes: [...nomes],
       moeda: moedaDe(r.bookingAmount),
@@ -498,9 +647,29 @@ export function normalizarNome(n: string): string {
   return chaveTexto(n);
 }
 
+const palavras = (n: string): string[] => normalizarNome(n).split(" ").filter(Boolean);
+
+/**
+ * O nome da reserva e o do passageiro são da mesma pessoa: iguais, ou um contido no outro (em qualquer ordem) com pelo
+ * menos duas palavras. A reserva na operadora costuma trazer só o primeiro nome e o último sobrenome ("MARIA LIMA")
+ * e o cadastro, o nome completo ("Maria Clara Souza Lima"): comparar por igualdade acusaria quase toda reserva.
+ */
+function mesmaPessoa(a: string[], b: string[]): boolean {
+  if (a.join(" ") === b.join(" ")) return true;
+  const [menor, maior] = a.length <= b.length ? [a, b] : [b, a];
+  if (menor.length < 2) return false;
+  const resto = [...maior];
+  return menor.every((p) => {
+    const i = resto.indexOf(p);
+    if (i >= 0) resto.splice(i, 1);
+    return i >= 0;
+  });
+}
+
+/** Nomes da reserva que não batem com nenhum passageiro da viagem (sem acento nem caixa; ver `mesmaPessoa`). */
 export function nomesForaDaViagem(nomesReserva: string[], passageiros: string[]): string[] {
-  const conhecidos = new Set(passageiros.map(normalizarNome));
-  return nomesReserva.filter((n) => !conhecidos.has(normalizarNome(n)));
+  const conhecidos = passageiros.map(palavras);
+  return nomesReserva.filter((n) => !conhecidos.some((p) => mesmaPessoa(palavras(n), p)));
 }
 
 // ---------- lista e prévia do vínculo (tela "Vincular reserva") ----------
