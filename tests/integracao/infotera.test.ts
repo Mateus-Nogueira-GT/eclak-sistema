@@ -38,6 +38,7 @@ import {
   vincularReserva,
 } from "@/server/actions/reservas-operadora";
 import { reservasDaViagem } from "@/server/queries/reservas-operadora";
+import { vinculoAtivo } from "@/server/infotera/aviso";
 import { copiarArquivosPendentes } from "@/server/infotera/arquivos";
 import { sincronizarReservas, sincronizarVinculo } from "@/server/infotera/sincronizar";
 import { associarNa, desvincularNa, gravarReserva, vincularNa } from "@/server/infotera/vinculos";
@@ -981,5 +982,20 @@ describe("associarServico, desvincularReserva e linkDoArquivoDaReserva", () => {
     expect(await como(c.diretor, () => linkDoArquivoDaReserva(conf.id))).toEqual({ ok: true, url: CONFIRMACAO });
     await db.update(viagens).set({ excluidoEm: new Date() }).where(eq(viagens.id, c.viagem.id));
     expect(await como(c.diretor, () => linkDoArquivoDaReserva(conf.id))).toEqual({ ok: false, erro: "Arquivo não encontrado" });
+  });
+});
+
+describe("vinculoAtivo (aviso da operadora)", () => {
+  it("devolve o vínculo ativo; reserva não vinculada, desvinculada ou de viagem excluída → null", async () => {
+    expect(await vinculoAtivo("newage", "999")).toBeNull();
+    const id = await vinculoOk();
+    expect(await vinculoAtivo("newage", "778213")).toBe(id);
+    expect(await vinculoAtivo("newage", "999")).toBeNull();
+    await db.transaction((tx) => desvincularNa(tx, c.consultor, id));
+    expect(await vinculoAtivo("newage", "778213")).toBeNull();
+    await db.update(reservasOperadora).set({ desvinculadaEm: null, desvinculadaPor: null }).where(eq(reservasOperadora.id, id));
+    expect(await vinculoAtivo("newage", "778213")).toBe(id);
+    await db.update(viagens).set({ excluidoEm: new Date() }).where(eq(viagens.id, c.viagem.id));
+    expect(await vinculoAtivo("newage", "778213")).toBeNull();
   });
 });
