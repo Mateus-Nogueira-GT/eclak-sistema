@@ -417,25 +417,38 @@ Branch `claude/integracao-infotera`. Spec `docs/superpowers/specs/2026-12-17-int
 - **R-I6:** lista das recentes = `GET /backoffice/booking/search` dos últimos 60 dias por criação, sem as já vinculadas, detalhe só das 20 de maior número, no máximo 2 ao mesmo tempo. As mais antigas, pela busca do número.
 - **R-I7:** detalhe por `GET /booking/{id}` (`ApiBooking`). Se a credencial for de parceiro backoffice e o endpoint recusar, troca-se o normalizador para `GET /backoffice/booking/{id}` (`BackofficeRS`), fase 2.
 - **R-I8:** operadora → fornecedor por variável (`INFOTERA_NEWAGE_FORNECEDOR_ID`), sem migração em `fornecedores`.
-- **R-I9:** uma integração por operadora em Admin › Integrações (`infotera_newage`). Outra operadora: uma linha em `OPERADORAS_INFOTERA`, uma em `INTEGRACOES` e as variáveis.
+- **R-I9:** uma integração por operadora em Admin › Integrações (`infotera_newage`). Outra operadora **não é só configuração**: além de uma linha em `OPERADORAS_INFOTERA`, uma em `INTEGRACOES` e as variáveis, precisa de **migração** (o CHECK `reservas_operadora_operadora` da 0079 só aceita `'newage'`), da chamada da consulta periódica para ela no cron (`/api/cron/integracoes` só consulta quando `configInfotera("newage")` existe) e de mexer na tela, que usa `OPERADORAS_INFOTERA[0]` no botão "Vincular reserva".
 - **R-I10:** o cartão `hotelaria` passou a ser só "Expedia TAAP: busca de hotelaria"; o README foi corrigido.
 - **R-I11:** o webhook da Infotravel **só antecipa** a consulta (agenda com `after()` a consulta daquela reserva); a consulta periódica é a garantia.
 
 **Decisões do controlador durante a execução**
-- `chave` de serviço repetida dentro da mesma reserva ganha sufixo `#2`, `#3` (a associação continua presa pela `chave`, não pela posição).
+- **Identidade do serviço (`chave`):** com localizador, `categoria|localizador|início`; sem, `categoria|início|descrição normalizada`. Na gravação, um serviço cuja chave sumiu mas que continua na reserva com outra chave (o localizador do fornecedor apareceu na confirmação, ou a data mudou) é **re-chaveado no lugar** (mesmo id e item, sem "Removido da reserva"), quando o par é inequívoco: mesma categoria e início, ou mesma categoria e localizador; a descrição desempata (`reChavear`). Só serviços idênticos (mesma chave) ainda ganham `#2`, `#3` pela ordem.
 - Vínculo ativo numa viagem **excluída** é liberado sozinho quando a reserva é vinculada a outra viagem (e não conta como "já vinculada" na lista das recentes).
 - Leitura com **zero serviços** numa reserva que não está em status final é tratada como erro de consulta: nada é sobrescrito.
 - `fin_operacional` **vê** os valores (camada estratégica, D16 = `veCamadaEstrategica`), com teste que fixa isso.
 - `revalidatePath` só nas actions que gravam (vincular, associar, desvincular); as de leitura (recentes, busca, prévia, link do arquivo) não revalidam.
 - O validador do webhook é puro (segredo, operadora, número); a busca do vínculo no banco acontece dentro do `after()`.
+- **Ruling J (arquivos por perfil):** o **voucher** aparece para todos os perfis que veem a viagem; **confirmação, contrato e recibo** só para a camada estratégica (`veCamadaEstrategica`), porque costumam imprimir o que a agência pagou. Vale na consulta da seção e no link do arquivo (os outros tipos respondem "Arquivo não encontrado"). **Para o Mateus conferir:** se consultor e Operacional precisarem da confirmação, é um predicado (`arquivoVisivel`) para alargar.
+- **Lote da consulta periódica:** prazo total de 4 min (`PRAZO_CONSULTA_MS`, repassado como `prazoAte` a cada chamada, arquivos inclusive). Para na hora com credencial recusada (`autenticacao`) ou limite de uso (`limite`), depois de 2 falhas de rede seguidas, e antes do próximo vínculo quando o prazo acaba; a rota devolve `interrompida` com o motivo. Quem ficou de fora vai primeiro no próximo lote.
+- **Cópia de arquivo:** só falha definitiva (a operadora recusou: 404, redirecionamento, acima de 10 MB; ou os bytes não são PDF/imagem) marca `baixado_em`. Falha passageira (rede, 5xx, limite, credencial, Storage, banco) deixa o arquivo pendente, e a próxima consulta do vínculo tenta de novo (uma vez por consulta), sem contador nem migração: o limite é a janela da consulta periódica (até 7 dias depois do fim da viagem, fora dos status finais).
+- Valor acima de 9e15 centavos vira nulo no normalizador (não trava a gravação, inclusive de um cancelamento). O aviso "reserva caiu" ignora cliente excluído, como os avisos irmãos.
 
 **Portão de homologação (spec §7; não ligar em produção antes)**
 1. Chegada a credencial: **Testar conexão** em Admin › Integrações e o primeiro `GET /booking/{id}` real.
 2. Recortar a resposta, sem dados pessoais, para substituir a fixture sintética (`tests/domain/fixtures/infotera-reserva.json`); ajustar `normalizarReserva` se preciso.
 3. Confirmar o R-I5 com a resposta da Infotera; só então ligar `INFOTERA_NEWAGE_COMPARAR_VALORES`.
-4. Pedir à Infotravel o cadastro do webhook em produção (URL no README). Push e deploy só com "sim" do Mateus.
+4. Conferir na resposta real (cada item pode mudar o normalizador ou a chave do serviço):
+   - o `id` da reserva vem como número ou como texto (hoje só número é aceito, no detalhe e na busca);
+   - os serviços têm um id próprio e estável (se tiverem, ele deve virar a `chave`);
+   - as URLs dos arquivos redirecionam (hoje 3xx é recusa definitiva, e o arquivo fica "Abrir na operadora");
+   - a busca `backoffice/booking/search` devolve só as reservas da nossa agência;
+   - como o `end` da busca é interpretado (inclusivo ou não) e em que fuso (hoje mandamos amanhã, em Cuiabá);
+   - se as tarifas do hotel aparecem em `fares` e também em `rooms[].fares` (hoje as duas são somadas: contaria em dobro);
+   - como os localizadores evoluem de RESERVED para CONFIRMED (o do fornecedor aparece? muda de tipo?), para validar o `reChavear`;
+   - a comparação quando vários serviços apontam para o mesmo item (hoje cada serviço compara sozinho com a cotação do item).
+5. Pedir à Infotravel o cadastro do webhook em produção (URL no README). Push e deploy só com "sim" do Mateus.
 
-**Fase 2 / fora do escopo:** conta a pagar a partir do vínculo (D17), gravar o código ECL na Infotravel (D14), o formato `BackofficeRS` (R-I7), ferramenta no chat, outras operadoras (só configuração), busca e reserva pela API.
+**Fase 2 / fora do escopo:** conta a pagar a partir do vínculo (D17), gravar o código ECL na Infotravel (D14), o formato `BackofficeRS` (R-I7), ferramenta no chat, outras operadoras (migração do CHECK, cron e tela; ver R-I9), busca e reserva pela API.
 
 **Verificação no navegador (18/12/2026, servidor falso local, localhost:3100, 1440 e 390 px):** Diretor vinculou pela lista na viagem em edição, associou e viu "Reservado", "Cotado" e "Diferença"; consultor dono vinculou na vendida sem ver valores; outro consultor viu a seção sem botão nem seletor; Operacional viu a seção na vendida operacional; com a integração desligada a seção fica só leitura e some sem vínculo. O servidor falso só recebeu `POST /authenticate`, `GET /backoffice/booking/search` e `GET /booking/{id}`. A seção e a janela cabem em 390 px. A página do editor (viagem em edição) tem rolagem horizontal a 390 px (`scrollWidth` 719) com ou sem a seção, inclusive com a integração desligada e a seção nem renderizada; a origem não foi identificada e está fora da seção (nas viagens vendidas a página não rola).
 
