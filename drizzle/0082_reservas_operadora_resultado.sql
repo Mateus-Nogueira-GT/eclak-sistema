@@ -1,0 +1,1 @@
+ALTER TABLE "reservas_operadora" ADD COLUMN "consulta_resultado" integer DEFAULT 0 NOT NULL;

@@ -17,10 +17,14 @@ import { STATUS_REMOVIDO, gravarReserva } from "./vinculos";
 // sistema). Falha grava só `erro_consulta` (a classe) e `consultada_em`.
 //
 // Ordem entre consultas do MESMO vínculo (o agendador e o aviso da operadora podem consultar ao mesmo tempo): cada
-// consulta pega um número crescente (`consulta_pedida`) antes de chamar a operadora e, na hora de gravar, sucesso ou
-// erro, confere sob a trava da linha se nenhuma consulta que começou depois já gravou (`consulta_gravada`). Vale a que
-// COMEÇOU por último: a leitura disparada pelo aviso de cancelamento começa depois da mudança na operadora, então uma
-// resposta mais antiga que chegue atrasada não a desfaz. A consulta superada não grava nada nem copia arquivo.
+// consulta pega um número crescente (`consulta_pedida`) antes de chamar a operadora. Na hora de gravar, sob a trava da
+// linha, valem duas ordens separadas:
+// - a LEITURA válida só entra se começou depois da última leitura gravada (`consulta_gravada`). Vale a que COMEÇOU por
+//   último: a leitura disparada pelo aviso de cancelamento começa depois da mudança na operadora, então uma resposta
+//   mais antiga que chegue atrasada não a desfaz;
+// - o RESULTADO mostrado (erro ou "deu certo") é o da tentativa mais nova (`consulta_resultado`). Uma falha não traz
+//   estado da operadora: ela aparece na tela, mas não impede uma leitura válida mais antiga de entrar depois.
+// A leitura superada por outra leitura válida mais nova não grava nada nem copia arquivo.
 
 /** Lote do agendador e janela (dias depois do fim da viagem, em Cuiabá). */
 export const LOTE_CONSULTA = 30;
@@ -46,19 +50,32 @@ const codigoDe = (e: unknown): string => {
   return x?.cause?.code ?? x?.code ?? "desconhecido";
 };
 
-/** Vínculo ativo em que nenhuma consulta iniciada depois da `vez` gravou ainda. */
-const aindaVale = (vinculoId: string, vez: number) =>
-  and(eq(reservasOperadora.id, vinculoId), isNull(reservasOperadora.desvinculadaEm), lt(reservasOperadora.consultaGravada, vez));
+const vinculoAtivo = (vinculoId: string) => and(eq(reservasOperadora.id, vinculoId), isNull(reservasOperadora.desvinculadaEm));
 
-/** Grava só `erro_consulta` e `consultada_em` do vínculo ativo, se a consulta ainda vale. Melhor esforço: nunca lança. */
-async function marcarErro(vinculoId: string, classe: ClasseErro, agora: Date, vez: number, status?: string): Promise<void> {
+/**
+ * Mostra o erro da tentativa (`erro_consulta` e `consultada_em`) no vínculo ativo, se nenhuma tentativa mais nova já
+ * mostrou o seu resultado. Não mexe em `consulta_gravada`: a falha não é leitura. Melhor esforço: nunca lança.
+ */
+async function marcarErro(vinculoId: string, classe: ClasseErro, agora: Date, vez: number): Promise<void> {
   try {
     await db
       .update(reservasOperadora)
-      .set({ erroConsulta: classe, consultadaEm: agora, consultaGravada: vez, ...(status === undefined ? {} : { status }) })
-      .where(aindaVale(vinculoId, vez));
+      .set({ erroConsulta: classe, consultadaEm: agora, consultaResultado: vez })
+      .where(and(vinculoAtivo(vinculoId), lt(reservasOperadora.consultaResultado, vez)));
   } catch (e) {
     console.error("Falha ao registrar o erro da consulta da reserva vinculada", { code: codigoDe(e) });
+  }
+}
+
+/** Só o status de uma leitura válida que o banco não deixou gravar inteira. Melhor esforço: nunca lança. */
+async function gravarSoOStatus(vinculoId: string, status: string, vez: number): Promise<void> {
+  try {
+    await db
+      .update(reservasOperadora)
+      .set({ status, consultaGravada: vez })
+      .where(and(vinculoAtivo(vinculoId), lt(reservasOperadora.consultaGravada, vez)));
+  } catch (e) {
+    console.error("Falha ao gravar o status da reserva vinculada", { code: codigoDe(e) });
   }
 }
 
@@ -66,8 +83,9 @@ type OpcoesDaConsulta = { prazoAte?: number; intervaloMs?: number; semCopia?: bo
 
 /**
  * Relê a reserva de um vínculo ativo e atualiza status, nomes, valores, serviços e arquivos. Integração desligada →
- * "desligada", sem consultar nem gravar. Vínculo inexistente ou já desvinculado → "ok" sem fazer nada; consulta
- * superada por outra que começou depois → "ok" sem gravar. Leitura vazia (sem serviços, status não final, vínculo com
+ * "desligada", sem consultar nem gravar. Vínculo inexistente ou já desvinculado → "ok" sem fazer nada; leitura
+ * superada por outra leitura válida que começou depois → "ok" sem gravar. Uma falha mais nova não supera a leitura:
+ * ela entra, e o erro da tentativa mais nova continua à vista. Leitura vazia (sem serviços, status não final, vínculo com
  * serviço vivo) → "servidor", gravando só `erro_consulta` e `consultada_em`. Erro de banco ao gravar a leitura →
  * "servidor", e o STATUS da reserva é gravado mesmo assim (um cancelamento nunca fica preso por um dado que o banco
  * recusou num serviço).
@@ -103,7 +121,12 @@ export async function consultarVinculo(vinculoId: string, buscar: Buscar = fetch
     gravado = await db.transaction(async (tx) => {
       // Pode ter sido desvinculado, ou outra consulta mais nova pode ter gravado, durante a chamada externa.
       const [linha] = await tx
-        .select({ gravada: reservasOperadora.consultaGravada })
+        .select({
+          gravada: reservasOperadora.consultaGravada,
+          resultado: reservasOperadora.consultaResultado,
+          erro: reservasOperadora.erroConsulta,
+          consultadaEm: reservasOperadora.consultadaEm,
+        })
         .from(reservasOperadora)
         .where(ativo)
         .for("update");
@@ -125,14 +148,24 @@ export async function consultarVinculo(vinculoId: string, buscar: Buscar = fetch
         if (vivo) return "vazia";
       }
       await gravarReserva(tx, vinculoId, r, agora);
-      await tx.update(reservasOperadora).set({ consultaGravada: v.vez }).where(eq(reservasOperadora.id, vinculoId));
+      // Esta é a tentativa mais nova a mostrar resultado? Então "deu certo" (o `gravarReserva` já zerou o erro). Se uma
+      // tentativa mais nova já mostrou uma falha, o erro e a hora dela continuam.
+      const maisNova = v.vez > linha.resultado;
+      await tx
+        .update(reservasOperadora)
+        .set({
+          consultaGravada: v.vez,
+          ...(maisNova ? { consultaResultado: v.vez } : { erroConsulta: linha.erro, consultadaEm: linha.consultadaEm }),
+        })
+        .where(eq(reservasOperadora.id, vinculoId));
       return "gravado";
     });
   } catch (e) {
     console.error("Falha ao gravar a consulta da reserva vinculada", { code: codigoDe(e) });
     // O que travou foi um dado de serviço ou arquivo: o status da reserva entra assim mesmo (o aviso de reserva
     // cancelada depende dele), com o erro à vista.
-    await marcarErro(vinculoId, "servidor", agora, v.vez, r.status);
+    await gravarSoOStatus(vinculoId, r.status, v.vez);
+    await marcarErro(vinculoId, "servidor", agora, v.vez);
     return fim("servidor");
   }
   if (gravado === "vazia") {

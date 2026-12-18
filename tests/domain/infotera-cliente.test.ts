@@ -299,6 +299,40 @@ describe("fila da credencial (S2)", () => {
     for (const d of intervalos(inicios)) expect(d).toBeGreaterThanOrEqual(25);
   });
 
+  it("processo travado: as chamadas acumuladas não saem todas juntas quando ele volta", async () => {
+    const { buscar, inicios } = cronometrado();
+    const cliente = clienteInfotera({ ...cfg, intervaloMs: 30 }, buscar);
+    await cliente.testar();
+    const todas = Promise.all(Array.from({ length: 8 }, () => cliente.detalhe("778213")));
+    // O laço de eventos fica ocupado por 400 ms (os relógios das chamadas em espera vencem todos nesse meio tempo).
+    await new Promise((r) => setTimeout(r, 5));
+    const fim = Date.now() + 400;
+    while (Date.now() < fim) { /* ocupado */ }
+    await todas;
+    expect(inicios).toHaveLength(9);
+    for (const d of intervalos(inicios).slice(1)) expect(d).toBeGreaterThanOrEqual(25);
+  });
+
+  it("quem espera o login iniciado por outra chamada não passa do próprio prazo", async () => {
+    let soltar!: () => void;
+    const porta = new Promise<void>((r) => (soltar = r));
+    const lento = (async (url: string | URL | Request) => {
+      if (String(url).endsWith("/authenticate")) {
+        await porta;
+        return new Response(JSON.stringify({ accessToken: "t", expire_seconds: 86400 }), { status: 200 });
+      }
+      return new Response(reserva, { status: 200 });
+    }) as typeof fetch;
+    const semPrazo = clienteInfotera(cfg, lento).detalhe("778213"); // começa o login, que fica preso
+    await new Promise((r) => setTimeout(r, 5));
+    const inicio = performance.now();
+    const r = await clienteInfotera(cfg, lento, { prazoAte: Date.now() + 30 }).detalhe("778213");
+    expect(performance.now() - inicio).toBeLessThan(90);
+    expect(r).toEqual({ ok: false, classe: "rede" });
+    soltar();
+    expect((await semPrazo).ok).toBe(true);
+  });
+
   it("a vez que só chegaria depois do prazo não é esperada: a chamada nem começa", async () => {
     const { buscar, inicios } = cronometrado();
     const cliente = clienteInfotera({ ...cfg, intervaloMs: 200 }, buscar, { prazoAte: Date.now() + 150 });

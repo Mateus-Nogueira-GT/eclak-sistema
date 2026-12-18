@@ -26,22 +26,51 @@ export function esquecerTokensInfotera(): void {
   vagas.clear();
 }
 
-/** Próximo instante livre para começar uma chamada, por operadora (uma credencial cada). */
-const vagas = new Map<OperadoraInfotera, number>();
+/**
+ * Fila da credencial, uma por operadora: `cauda` encadeia quem espera e `ultimo` é o instante em que a última chamada
+ * SAIU de verdade. O intervalo é medido a partir dele na hora de sair, não agendado de antemão: se o processo ficar
+ * travado e várias esperas vencerem juntas, elas continuam saindo uma a uma, cada qual `intervaloMs` depois da anterior.
+ */
+const vagas = new Map<OperadoraInfotera, { cauda: Promise<void>; ultimo: number }>();
+
+const dormir = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** `valor` de `p`, ou `noPrazo` se o prazo chegar antes (quem espera não passa do próprio prazo). */
+function atePrazo<T>(p: Promise<T>, prazoAte: number | undefined, noPrazo: T): Promise<T> {
+  if (prazoAte === undefined) return p;
+  let relogio: ReturnType<typeof setTimeout> | undefined;
+  const prazo = new Promise<T>((r) => (relogio = setTimeout(() => r(noPrazo), Math.max(0, prazoAte - Date.now()))));
+  return Promise.race([p, prazo]).finally(() => clearTimeout(relogio));
+}
 
 /**
- * Espera a vez desta chamada na fila da credencial. `false` quando a vez só chegaria depois do prazo: a chamada nem
- * começa (e não gasta a vaga).
+ * Espera a vez desta chamada na fila da credencial. `false` quando a vez não chega antes do prazo: a chamada nem
+ * começa (e não conta como saída).
  */
 async function aguardarVez(op: OperadoraInfotera, intervaloMs: number, prazoAte: number | undefined): Promise<boolean> {
-  if (intervaloMs <= 0) return prazoAte === undefined || Date.now() < prazoAte;
-  const agora = Date.now();
-  const quando = Math.max(agora, vagas.get(op) ?? 0);
-  if (prazoAte !== undefined && quando >= prazoAte) return false;
-  vagas.set(op, quando + intervaloMs);
-  // O `setTimeout` pode disparar 1 ou 2 ms antes: espera o que faltar.
-  for (let falta = quando - agora; falta > 0; falta = quando - Date.now()) await new Promise((r) => setTimeout(r, falta));
-  return true;
+  const semTempo = () => prazoAte !== undefined && Date.now() >= prazoAte;
+  if (intervaloMs <= 0) return !semTempo();
+  const fila = vagas.get(op) ?? { cauda: Promise.resolve(), ultimo: 0 };
+  vagas.set(op, fila);
+  let liberar!: () => void;
+  const minha = new Promise<void>((r) => (liberar = r));
+  const anterior = fila.cauda;
+  fila.cauda = anterior.then(() => minha);
+  try {
+    // Quem está na frente sai primeiro (ou desiste); quem desiste pelo prazo não segura a fila.
+    if (!(await atePrazo(anterior.then(() => true), prazoAte, false))) return false;
+    for (;;) {
+      const falta = fila.ultimo + intervaloMs - Date.now();
+      if (falta <= 0) break;
+      if (prazoAte !== undefined && Date.now() + falta >= prazoAte) return false;
+      await dormir(falta);
+    }
+    if (semTempo()) return false;
+    fila.ultimo = Date.now();
+    return true;
+  } finally {
+    liberar();
+  }
 }
 
 /** Login em andamento por operadora: chamadas simultâneas esperam o mesmo login. */
@@ -87,14 +116,20 @@ async function autenticarUmaVez(cfg: ConfigInfotera, buscar: Buscar, prazo: Praz
   return { ok: true, token };
 }
 
+/**
+ * Um login por vez por operadora: quem chega durante um login espera o mesmo, mas só até o PRÓPRIO prazo (o login em
+ * andamento foi iniciado com o prazo de quem o começou, que pode ser nenhum).
+ */
 function autenticar(cfg: ConfigInfotera, buscar: Buscar, prazo: Prazo): Promise<{ ok: true; token: string } | Falha> {
-  const em = logins.get(cfg.operadora);
-  if (em) return em;
-  const p = autenticarUmaVez(cfg, buscar, prazo).finally(() => {
-    if (logins.get(cfg.operadora) === p) logins.delete(cfg.operadora);
-  });
-  logins.set(cfg.operadora, p);
-  return p;
+  let em = logins.get(cfg.operadora);
+  if (!em) {
+    const p = autenticarUmaVez(cfg, buscar, prazo).finally(() => {
+      if (logins.get(cfg.operadora) === p) logins.delete(cfg.operadora);
+    });
+    logins.set(cfg.operadora, p);
+    em = p;
+  }
+  return atePrazo<{ ok: true; token: string } | Falha>(em, prazo.prazoAte, { ok: false, classe: "rede" });
 }
 
 async function tokenValido(cfg: ConfigInfotera, buscar: Buscar, prazo: Prazo): Promise<{ ok: true; token: string } | Falha> {

@@ -575,6 +575,13 @@
       "when": 1797595273872,
       "tag": "0081_reservas_operadora_ordem",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1797601149336,
+      "tag": "0082_reservas_operadora_resultado",
+      "breakpoints": true
     }
   ]
 }

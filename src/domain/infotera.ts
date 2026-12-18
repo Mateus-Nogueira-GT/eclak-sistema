@@ -210,12 +210,16 @@ function moedaDe(m: unknown): string | null {
 }
 
 type Campo = "priceNet" | "priceSale" | "commission";
-type Soma = { total: bigint | null; moeda: string | null; mista: boolean; quantas: number };
+type Soma = { total: bigint | null; moeda: string | null; ambigua: boolean; quantas: number };
 
-/** Soma de um campo nas tarifas: quantas o trazem, a moeda (se for uma só) e se há mais de uma moeda. */
+/**
+ * Soma de um campo nas tarifas: quantas o trazem e a moeda. `ambigua`: mais de uma moeda, ou parte dos valores com
+ * moeda e parte sem (um valor sem moeda não herda a da tarifa vizinha).
+ */
 function somar(fares: Obj[], campo: Campo): Soma {
   let total: bigint | null = null;
   let quantas = 0;
+  let semMoeda = 0;
   const moedas = new Set<string>();
   for (const f of fares) {
     const c = centavos(valorDe(f[campo]));
@@ -224,8 +228,14 @@ function somar(fares: Obj[], campo: Campo): Soma {
     quantas++;
     const m = moedaDe(f[campo]);
     if (m) moedas.add(m);
+    else semMoeda++;
   }
-  return { total: total !== null && dentroDoLimite(total) ? total : null, moeda: moedas.size === 1 ? [...moedas][0] : null, mista: moedas.size > 1, quantas };
+  return {
+    total: total !== null && dentroDoLimite(total) ? total : null,
+    moeda: moedas.size === 1 && semMoeda === 0 ? [...moedas][0] : null,
+    ambigua: moedas.size > 1 || (moedas.size === 1 && semMoeda > 0),
+    quantas,
+  };
 }
 
 type Valores = Pick<ServicoNormalizado, "moeda" | "valorNet" | "valorVenda" | "comissao">;
@@ -233,30 +243,27 @@ const SEM_VALORES: Valores = { moeda: null, valorNet: null, valorVenda: null, co
 
 /**
  * Valores do serviço a partir das tarifas, sem nunca mostrar um total que não existe (D19 compara na mesma moeda):
- * - um campo só vira total se TODA tarifa com preço (net ou venda) o trouxer: soma parcial fica nula;
- * - a moeda do serviço é a do custo da agência (venda; sem venda, net). Se esse campo vier em mais de uma moeda, ou só
- *   em parte das tarifas, o custo não é conhecido e o serviço fica sem valor nenhum (o net sozinho passaria por custo);
- * - outro campo numa moeda diferente da do serviço fica nulo.
+ * - o custo da agência é a venda (sem venda em nenhuma tarifa, o net). Se esse campo vier em mais de uma moeda, com
+ *   moeda só em parte dos valores, ou só em parte das tarifas com preço, o custo não é conhecido e o serviço fica sem
+ *   valor nenhum (o net sozinho passaria por custo);
+ * - a moeda do serviço é a que o PRÓPRIO campo do custo declara; se ele não declara nenhuma, o total fica sem moeda
+ *   (e sem comparação): a moeda de outro campo ou de outra tarifa nunca é emprestada;
+ * - net e comissão só ficam se estiverem completos e na mesma moeda do serviço.
  */
 function valoresDe(fares: Obj[]): Valores {
   const venda = somar(fares, "priceSale");
   const net = somar(fares, "priceNet");
   const comissao = somar(fares, "commission");
   const comPreco = fares.filter((f) => centavos(valorDe(f.priceSale)) !== null || centavos(valorDe(f.priceNet)) !== null).length;
-  const completo = (s: Soma) => (s.quantas === comPreco && !s.mista ? s.total : null);
   const custo = venda.quantas > 0 ? venda : net;
-  if (custo.mista || custo.quantas !== comPreco) return SEM_VALORES;
-  const valorVenda = completo(venda);
-  const valorNet = completo(net);
-  const doCusto = valorVenda !== null ? venda.moeda : valorNet !== null ? net.moeda : null;
-  const moeda =
-    doCusto ?? venda.moeda ?? net.moeda ?? fares.map((f) => moedaDe(f.price)).find((m) => m !== null) ?? comissao.moeda ?? null;
-  const naMoeda = (s: Soma, v: bigint | null) => (v !== null && (s.moeda === null || s.moeda === moeda) ? v : null);
+  if (custo.ambigua || custo.quantas !== comPreco || custo.total === null) return SEM_VALORES;
+  const moeda = custo.moeda;
+  const doServico = (s: Soma, completo: boolean) => (!s.ambigua && s.moeda === moeda && (!completo || s.quantas === comPreco) ? s.total : null);
   return {
     moeda,
-    valorVenda: naMoeda(venda, valorVenda),
-    valorNet: naMoeda(net, valorNet),
-    comissao: naMoeda(comissao, comissao.mista ? null : comissao.total),
+    valorVenda: custo === venda ? venda.total : null,
+    valorNet: custo === net ? net.total : doServico(net, true),
+    comissao: doServico(comissao, false),
   };
 }
 
@@ -289,6 +296,26 @@ const estavel = (s: Pick<ServicoNormalizado, "fim" | "moeda" | "valorNet" | "val
   JSON.stringify([s.fim ?? "", s.moeda ?? "", String(s.valorNet), String(s.valorVenda), String(s.comissao)]);
 const ordemTexto = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+/** Tamanho máximo da `chave` de um serviço: o que o normalizador gera e o que a ação de vincular aceita de volta. */
+export const MAXIMO_CHAVE = 200;
+
+/** Resumo curto e determinístico de um texto (não é segredo nem assinatura: só encurta a chave sem repetir). */
+function resumo(texto: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b ^ c, 0x85ebca6b) + 0x9e3779b9;
+  }
+  return [a, b].map((n) => (n >>> 0).toString(16).padStart(8, "0")).join("");
+}
+
+/** A chave inteira se couber em `maximo`; senão o começo dela mais o resumo do texto todo. */
+function limitada(chave: string, maximo: number): string {
+  return chave.length <= maximo ? chave : `${chave.slice(0, maximo - 17)}~${resumo(chave)}`;
+}
+
 /**
  * Chave única por reserva, independente da posição do serviço na resposta:
  * 1. chave base só de um serviço: fica como está;
@@ -308,7 +335,8 @@ function chavesUnicas(servicos: ServicoNormalizado[]): void {
     for (const s of grupo) porDescricao.set(chaveTexto(s.descricao), [...(porDescricao.get(chaveTexto(s.descricao)) ?? []), s]);
     for (const [descricao, gemeos] of porDescricao) {
       // Sem localizador a base já termina na descrição.
-      const raiz = porDescricao.size > 1 ? `${base}|${descricao}` : base;
+      // Folga de 12 caracteres para o sufixo dos gêmeos (`#2`, `#3`...).
+      const raiz = limitada(porDescricao.size > 1 ? `${base}|${descricao}` : base, MAXIMO_CHAVE - 12);
       const ordenados = [...gemeos].sort((a, b) => ordemTexto(estavel(a), estavel(b)) || ordemTexto(a.status ?? "", b.status ?? "") || a.ordem - b.ordem);
       ordenados.forEach((s, i) => {
         let chave = i === 0 ? raiz : `${raiz}#${i + 1}`;
@@ -368,6 +396,27 @@ export function gemeosAmbiguos(gravados: GemeoGravado[], novos: ServicoNormaliza
     }
   }
   return limpar;
+}
+
+/**
+ * A `chave` com localizador não leva a descrição (resiste a uma descrição editada pela operadora). O outro lado disso:
+ * um serviço TROCADO por outro sob o mesmo localizador e dia ("Aeroporto para hotel" por "Hotel para aeroporto") cai
+ * na mesma chave, e a linha herdaria o item do anterior. Sem um id estável da operadora não dá para distinguir a troca
+ * de uma descrição corrigida; então, quando a descrição de uma chave muda (sem contar acento, caixa e espaços), o item
+ * é limpo: a linha fica "Sem item", com o aviso na tela, para alguém associar de novo. Devolve os ids dessas linhas
+ * (`gravados` já com as chaves que as linhas terão depois das trocas de `reChavear` e `reChavearGemeos`).
+ */
+export function descricaoTrocada(
+  gravados: { id: string; chave: string; descricao: string; itemId: string | null }[],
+  novos: Pick<ServicoNormalizado, "chave" | "descricao">[],
+): string[] {
+  const porChave = new Map(novos.map((n) => [n.chave, n]));
+  return gravados
+    .filter((g) => {
+      const n = porChave.get(g.chave);
+      return g.itemId !== null && n !== undefined && chaveTexto(n.descricao) !== chaveTexto(g.descricao);
+    })
+    .map((g) => g.id);
 }
 
 /**
@@ -604,7 +653,8 @@ const TIPO_ARQUIVO: Record<string, ReservaNormalizada["arquivos"][number]["tipo"
 };
 
 const MAXIMO_URL = 2000;
-const MAXIMO_ARQUIVOS = 40;
+/** Arquivos por leitura e por vínculo (a gravação usa o mesmo teto). */
+export const MAXIMO_ARQUIVOS = 40;
 
 function ehHttps(u: string): boolean {
   try {
@@ -633,18 +683,27 @@ export function normalizarReserva(json: unknown): ReservaNormalizada | null {
     chavesUnicas(servicos);
 
     // Uma linha por URL. A mesma URL classificada de duas formas (voucher e confirmação, por exemplo) fica com a mais
-    // restrita: confirmação, contrato e recibo podem trazer valores (Ruling J), e o conteúdo é o mesmo arquivo.
+    // restrita: confirmação, contrato e recibo podem trazer valores (Ruling J), e o conteúdo é o mesmo arquivo. O teto
+    // de `MAXIMO_ARQUIVOS` só barra URL NOVA: uma URL já aceita continua sendo reclassificada pelas ocorrências
+    // seguintes, e o voucher atual (`urlVoucher`) tem lugar garantido.
+    const anexos = lista(r.attachments)
+      .map(obj)
+      .map((o) => ({
+        tipo: typeof o?.type === "string" && Object.hasOwn(TIPO_ARQUIVO, o.type) ? TIPO_ARQUIVO[o.type] : undefined,
+        url: texto(o?.url, MAXIMO_URL),
+      }))
+      .filter((a): a is { tipo: TipoArquivoReserva; url: string } => a.tipo !== undefined && a.url !== null && ehHttps(a.url));
+    const urlVoucher = texto(r.urlVoucher, MAXIMO_URL);
+    const voucher = urlVoucher && ehHttps(urlVoucher) ? urlVoucher : null;
+    const voucherAParte = voucher !== null && !anexos.some((a) => a.url === voucher);
+    const tetoDosAnexos = MAXIMO_ARQUIVOS - (voucherAParte ? 1 : 0);
     const porUrl = new Map<string, TipoArquivoReserva>();
-    for (const a of lista(r.attachments)) {
-      const o = obj(a);
-      const tipo = typeof o?.type === "string" && Object.hasOwn(TIPO_ARQUIVO, o.type) ? TIPO_ARQUIVO[o.type] : undefined;
-      const url = texto(o?.url, MAXIMO_URL);
-      if (!tipo || !url || !ehHttps(url) || porUrl.size >= MAXIMO_ARQUIVOS) continue;
-      const atual = porUrl.get(url);
-      if (atual === undefined || atual === "voucher") porUrl.set(url, tipo);
+    for (const a of anexos) {
+      const atual = porUrl.get(a.url);
+      if (atual === undefined && porUrl.size >= tetoDosAnexos) continue;
+      if (atual === undefined || atual === "voucher") porUrl.set(a.url, a.tipo);
     }
-    const voucher = texto(r.urlVoucher, MAXIMO_URL);
-    if (voucher && ehHttps(voucher) && !porUrl.has(voucher)) porUrl.set(voucher, "voucher");
+    if (voucher !== null && !porUrl.has(voucher)) porUrl.set(voucher, "voucher");
     const arquivos: ReservaNormalizada["arquivos"] = [...porUrl].map(([url, tipo]) => ({ tipo, url }));
 
     const criada = texto(r.createdAt) ? new Date(r.createdAt as string) : null;
@@ -784,6 +843,11 @@ export type ServicoDaPrevia = {
   localizador: string | null;
   status: string | null;
   sugestao: string | null;
+  /**
+   * Marca do que a pessoa conferiu (assinada no servidor, sem expor valores): volta no "Vincular" e só vale se o
+   * serviço relido for exatamente o mesmo. Entre gêmeos a `chave` pode passar de um serviço para outro; a marca não.
+   */
+  marca: string;
 };
 
 export type PreviaDoVinculo = { ok: true; reserva: ResumoReserva; servicos: ServicoDaPrevia[]; itens: ItemParaAssociar[] };

@@ -35,11 +35,16 @@ export const reservasOperadora = pgTable(
     desvinculadaEm: timestamp("desvinculada_em", { withTimezone: true }),
     consultadaEm: timestamp("consultada_em", { withTimezone: true }),
     erroConsulta: text("erro_consulta"),
-    // Ordem das consultas do vínculo (cron × aviso da operadora ao mesmo tempo): cada consulta pega a sua vez em
-    // `consulta_pedida` ANTES de chamar a operadora e só grava (sucesso ou erro) se nenhuma consulta que começou depois
-    // já gravou (`consulta_gravada`). Assim uma resposta antiga nunca desfaz um cancelamento já gravado.
+    // Ordem das consultas do vínculo (cron × aviso da operadora ao mesmo tempo). Cada consulta pega a sua vez em
+    // `consulta_pedida` ANTES de chamar a operadora. Duas ordens separadas na hora de gravar:
+    // - `consulta_gravada`: a vez da última LEITURA VÁLIDA gravada. Uma leitura só entra se começou depois dela: uma
+    //   resposta antiga nunca desfaz um cancelamento já gravado;
+    // - `consulta_resultado`: a vez do último RESULTADO mostrado (sucesso ou erro). Um erro só aparece se for da
+    //   tentativa mais nova, e nunca impede uma leitura válida mais antiga de entrar (uma falha não traz estado nenhum
+    //   da operadora, então não pode esconder um cancelamento lido antes dela).
     consultaPedida: integer("consulta_pedida").notNull().default(0),
     consultaGravada: integer("consulta_gravada").notNull().default(0),
+    consultaResultado: integer("consulta_resultado").notNull().default(0),
   },
   (t) => [
     check("reservas_operadora_operadora", sql`${t.operadora} IN (${lista(OPERADORAS_INFOTERA)})`),

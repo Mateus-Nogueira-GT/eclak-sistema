@@ -41,6 +41,7 @@ import {
 import { reservasDaViagem } from "@/server/queries/reservas-operadora";
 import { vinculoAtivo } from "@/server/infotera/aviso";
 import { copiarArquivosPendentes } from "@/server/infotera/arquivos";
+import { marcasDaReserva } from "@/server/infotera/previa";
 import { consultarVinculo, sincronizarReservas, sincronizarVinculo } from "@/server/infotera/sincronizar";
 import { associarNa, desvincularNa, gravarReserva, vincularNa } from "@/server/infotera/vinculos";
 import { configInfotera } from "@/server/integracoes/config";
@@ -74,11 +75,17 @@ function ligarIntegracao() {
   vi.stubEnv("INFOTERA_INTERVALO_MS", "0");
 }
 
-/** O que a tela manda ao vincular: todos os serviços da prévia, com o item escolhido ou `null`. */
-const todas = (escolhas: Record<string, string | null> = {}, reserva: unknown = fixture): Record<string, string | null> => ({
-  ...Object.fromEntries(normalizarReserva(reserva)!.servicos.map((s) => [s.chave, null])),
-  ...escolhas,
-});
+/**
+ * O que a tela manda ao vincular: todos os serviços da prévia (`reserva`, como foi conferida), com o item escolhido ou
+ * `null`, e a marca de cada um.
+ */
+const conferida = (escolhas: Record<string, string | null> = {}, reserva: unknown = fixture) => {
+  const r = normalizarReserva(reserva)!;
+  return {
+    associacoes: { ...Object.fromEntries(r.servicos.map((s) => [s.chave, null])), ...escolhas } as Record<string, string | null>,
+    marcas: marcasDaReserva("newage", r),
+  };
+};
 
 type Fixture = typeof fixture;
 
@@ -960,7 +967,7 @@ describe("reservasDaViagem", () => {
     expect(r.reservas[0].servicos.find((x) => x.categoria === "hotel")!.valores?.reservado).toBe(120010n);
     const s = usarServidor(servidorFalso({ reservas: { "778214": comId(778214) } }));
     const v = await como(c.finOperacional, () =>
-      vincularReserva({ viagemId: c.viagem.id, operadora: "newage", reservaId: "778214", associacoes: {} }),
+      vincularReserva({ viagemId: c.viagem.id, operadora: "newage", reservaId: "778214", associacoes: {}, marcas: {} }),
     );
     expect(v).toEqual(SEM_PERMISSAO);
     expect(await como(c.finOperacional, () => buscarReservaPorNumero(c.viagem.id, "newage", "778214"))).toEqual(SEM_PERMISSAO);
@@ -989,7 +996,7 @@ describe("reservasDaViagem", () => {
     expect(await como(c.consultor, () => reservasRecentes(c.viagem.id, "newage"))).toEqual(DESLIGADA);
     expect(await como(c.consultor, () => buscarReservaPorNumero(c.viagem.id, "newage", "778213"))).toEqual(DESLIGADA);
     expect(
-      await como(c.consultor, () => vincularReserva({ viagemId: c.viagem.id, operadora: "newage", reservaId: "778213", associacoes: {} })),
+      await como(c.consultor, () => vincularReserva({ viagemId: c.viagem.id, operadora: "newage", reservaId: "778213", associacoes: {}, marcas: {} })),
     ).toEqual(DESLIGADA);
     expect(await como(c.consultor, () => desvincularReserva(id))).toEqual(DESLIGADA);
     const [s] = await db.select().from(reservasOperadoraServicos).where(eq(reservasOperadoraServicos.reservaOperadoraId, id));
@@ -1012,7 +1019,7 @@ describe("vincularReserva", () => {
         viagemId: c.viagem.id,
         operadora: "newage",
         reservaId: "778213",
-        associacoes: todas({ [c.chaveHotel]: c.viagem.hotelId }),
+        ...conferida({ [c.chaveHotel]: c.viagem.hotelId }),
         // O que a tela poderia mandar a mais é descartado.
         status: "CANCELED",
         nomes: ["Pessoa Inventada"],
@@ -1038,7 +1045,7 @@ describe("vincularReserva", () => {
 
   it("detalhe com outro id, reserva inexistente e número inválido", async () => {
     usarServidor(servidorFalso({ reservas: { "778213": comId(999) } }));
-    const base = { viagemId: c.viagem.id, operadora: "newage", associacoes: {} };
+    const base = { viagemId: c.viagem.id, operadora: "newage", associacoes: {}, marcas: {} };
     const r1 = await como(c.diretor, () => vincularReserva({ ...base, reservaId: "778213" }));
     expect(r1).toEqual({ ok: false, erro: "Não foi possível consultar a New Age (Erro no serviço)" });
     const r2 = await como(c.diretor, () => vincularReserva({ ...base, reservaId: "12A" }));
@@ -1052,7 +1059,7 @@ describe("vincularReserva", () => {
   it("falha da operadora: mensagem em pt-BR sem URL nem token", async () => {
     usarServidor(servidorFalso({ detalheStatus: 500 }));
     const r = await como(c.diretor, () =>
-      vincularReserva({ viagemId: c.viagem.id, operadora: "newage", reservaId: "778213", associacoes: {} }),
+      vincularReserva({ viagemId: c.viagem.id, operadora: "newage", reservaId: "778213", associacoes: {}, marcas: {} }),
     );
     expect(r.ok).toBe(false);
     const erro = (r as { erro: string }).erro;
@@ -1064,7 +1071,7 @@ describe("vincularReserva", () => {
     await vinculoOk();
     const outra = await criarViagem(c.consultor.id);
     usarServidor(servidorFalso());
-    const r = await como(c.diretor, () => vincularReserva({ viagemId: outra.id, operadora: "newage", reservaId: "778213", associacoes: todas() }));
+    const r = await como(c.diretor, () => vincularReserva({ viagemId: outra.id, operadora: "newage", reservaId: "778213", ...conferida() }));
     expect(r).toEqual({ ok: false, erro: `Esta reserva já está vinculada à ${ecl(c.viagem.codigo)}` });
     expect(depois).toHaveLength(0);
   });
@@ -1279,13 +1286,13 @@ describe("revisão de 18/12/2026", () => {
     // A consulta superada não grava nem copia arquivo.
     expect(await pendente).toEqual({ consulta: "ok", copia: null });
     const v = await vinculoDe(id);
-    expect(v).toMatchObject({ status: "CANCELED", erroConsulta: null, consultaPedida: 2, consultaGravada: 2 });
+    expect(v).toMatchObject({ status: "CANCELED", erroConsulta: null, consultaPedida: 2, consultaGravada: 2, consultaResultado: 2 });
     // Na ordem natural (a antiga termina antes de a nova começar), vale a última.
     expect(await sincronizarVinculo(id, servidorFalso().buscar)).toBe("ok");
     expect((await vinculoDe(id)).status).toBe("CONFIRMED");
   });
 
-  it("T1: o erro de uma consulta antiga não apaga o resultado da mais nova, e a leitura antiga não apaga o erro da mais nova", async () => {
+  it("T1: o erro de uma consulta antiga não apaga o resultado da mais nova; a leitura válida antiga entra sem apagar o erro da mais nova", async () => {
     const id = await vinculoOk();
     const antiga = presa(null, 500);
     const pendente = sincronizarVinculo(id, antiga.buscar);
@@ -1302,7 +1309,8 @@ describe("revisão de 18/12/2026", () => {
     expect(await sincronizarVinculo(outro, servidorFalso({ reservas: {} }).buscar)).toBe("recusado"); // 404 na mais nova
     lenta.soltar();
     expect(await pendente2).toBe("ok");
-    expect(await vinculoDe(outro)).toMatchObject({ status: "CONFIRMED", erroConsulta: "recusado" });
+    // A leitura antiga é a última informação válida: entra. O erro da tentativa mais nova continua à vista (2ª revisão).
+    expect(await vinculoDe(outro)).toMatchObject({ status: "RESERVED", erroConsulta: "recusado" });
   });
 
   it("T2: dois transfers diferentes sob o mesmo localizador e dia: a ordem não troca os itens e, saindo o primeiro, o segundo fica na própria linha", async () => {
@@ -1509,15 +1517,15 @@ describe("revisão de 18/12/2026", () => {
 
   it("S4: a reserva mudou entre a conferência e o Vincular: nada é gravado e a tela recebe `mudou`", async () => {
     const [transfer] = fixture.bookingTransfers;
-    const conferida = { ...fixture, bookingTransfers: [{ ...transfer, locators: [] }] };
-    const chaveAntiga = normalizarReserva(conferida)!.servicos.find((x) => x.categoria === "transfer")!.chave;
+    const lidaNaPrevia = { ...fixture, bookingTransfers: [{ ...transfer, locators: [] }] };
+    const chaveAntiga = normalizarReserva(lidaNaPrevia)!.servicos.find((x) => x.categoria === "transfer")!.chave;
     const [itemTransfer] = await db.insert(itensViagem).values({ viagemId: c.viagem.id, ordem: 3, tipo: "Transfer", servico: "Transfer" }).returning();
     usarServidor(servidorFalso()); // a releitura já traz o localizador: a chave do transfer é outra
     const base = { viagemId: c.viagem.id, operadora: "newage", reservaId: "778213" };
-    const r = await como(c.consultor, () => vincularReserva({ ...base, associacoes: todas({ [chaveAntiga]: itemTransfer.id }, conferida) }));
+    const r = await como(c.consultor, () => vincularReserva({ ...base, ...conferida({ [chaveAntiga]: itemTransfer.id }, lidaNaPrevia) }));
     expect(r).toEqual({ ok: false, erro: MUDOU, mudou: true });
     // Um serviço que entrou na reserva depois da conferência (a pessoa não o viu) também pede nova conferência.
-    const r2 = await como(c.consultor, () => vincularReserva({ ...base, associacoes: todas({}, { ...fixture, bookingTours: [] }) }));
+    const r2 = await como(c.consultor, () => vincularReserva({ ...base, ...conferida({}, { ...fixture, bookingTours: [] }) }));
     expect(r2).toEqual({ ok: false, erro: MUDOU, mudou: true });
     expect(await db.select().from(reservasOperadora)).toHaveLength(0);
     expect(depois).toHaveLength(0);
@@ -1525,7 +1533,7 @@ describe("revisão de 18/12/2026", () => {
     expect(await vincular(c.consultor, c.viagem.id, c.reserva, { "transfer|sumiu": itemTransfer.id })).toEqual({ ok: false, erro: MUDOU });
     expect(await db.select().from(reservasOperadora)).toHaveLength(0);
     // Com a conferência em dia, vincula.
-    expect(await como(c.consultor, () => vincularReserva({ ...base, associacoes: todas({ [c.chaveHotel]: c.viagem.hotelId }) }))).toMatchObject({ ok: true });
+    expect(await como(c.consultor, () => vincularReserva({ ...base, ...conferida({ [c.chaveHotel]: c.viagem.hotelId }) }))).toMatchObject({ ok: true });
   });
 
   it("S5: a mesma URL como voucher e como confirmação fica restrita; o voucher que passa a vir como confirmação também, e não volta", async () => {
@@ -1614,5 +1622,126 @@ describe("revisão de 18/12/2026", () => {
     expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": com(30, 100) } }).buscar, semCopiar)).toBe("ok");
     expect(await arquivosDe(id)).toHaveLength(40);
     expect((await vinculoDe(id)).erroConsulta).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Segunda revisão de 18/12/2026 (sobre os commits de ajuste): um teste por achado, vistos falhando antes da correção.
+// ---------------------------------------------------------------------------
+describe("segunda revisão de 18/12/2026", () => {
+  const urlDe = (entrada: string | URL | Request) => (typeof entrada === "string" ? entrada : entrada instanceof URL ? entrada.toString() : entrada.url);
+  const MUDOU = "A reserva mudou na operadora depois da conferência. Confira os serviços de novo.";
+  const vinculoDe = async (id: string) => (await db.select().from(reservasOperadora).where(eq(reservasOperadora.id, id)))[0];
+  const servicosDe = (id: string) => db.select().from(reservasOperadoraServicos).where(eq(reservasOperadoraServicos.reservaOperadoraId, id));
+  const arquivosDe = (id: string) => db.select().from(reservasOperadoraArquivos).where(eq(reservasOperadoraArquivos.reservaOperadoraId, id));
+  const semCopiar = { semCopia: true };
+
+  it("P1: uma falha mais nova não esconde o cancelamento lido por uma consulta mais antiga que chega depois", async () => {
+    const id = await vinculoOk();
+    let soltar!: () => void;
+    const porta = new Promise<void>((r) => (soltar = r));
+    let chegou!: () => void;
+    const naOperadora = new Promise<void>((r) => (chegou = r));
+    const s = servidorFalso();
+    const antiga = (async (entrada: string | URL | Request, init?: RequestInit) => {
+      if (!/\/booking\/\d+$/.test(urlDe(entrada))) return s.buscar(entrada, init);
+      chegou();
+      await porta;
+      return Response.json({ ...fixture, status: "CANCELED" });
+    }) as typeof fetch;
+    const pendente = sincronizarVinculo(id, antiga, semCopiar);
+    await naOperadora;
+    // A consulta mais nova falha (HTTP 500): não trouxe estado nenhum da operadora.
+    expect(await sincronizarVinculo(id, servidorFalso({ detalheStatus: 500 }).buscar, semCopiar)).toBe("servidor");
+    soltar();
+    expect(await pendente).toBe("ok");
+    // O cancelamento entra (é a última informação válida); a falha mais nova continua à vista.
+    expect(await vinculoDe(id)).toMatchObject({ status: "CANCELED", erroConsulta: "servidor" });
+    // E uma leitura válida mais nova ainda não é desfeita por uma antiga (o caso da 1ª revisão continua valendo).
+    expect(await sincronizarVinculo(id, servidorFalso().buscar, semCopiar)).toBe("ok");
+    expect(await vinculoDe(id)).toMatchObject({ status: "CONFIRMED", erroConsulta: null });
+  });
+
+  it("P1: a prévia não vale quando as mesmas chaves passaram a ser de outros serviços (gêmeos cujo conteúdo mudou)", async () => {
+    const trem = (amount: number) => ({ status: "CONFIRMED", locators: [{ code: "TR-9", type: "SUPPLIER" }], fares: [{ priceSale: { currency: "EUR", amount } }] });
+    const com = (lista: unknown[]) => ({ ...fixture, bookingTrains: lista });
+    const [item] = await db.insert(itensViagem).values({ viagemId: c.viagem.id, ordem: 3, tipo: "Trem", servico: "Lisboa - Porto" }).returning();
+    usarServidor(servidorFalso({ reservas: { "778213": com([trem(100), trem(200)]) } }));
+    const previa = await como(c.consultor, () => previaDoVinculo(c.viagem.id, "newage", "778213"));
+    if (!previa.ok) throw new Error(previa.erro);
+    const chaveDoPrimeiro = normalizarReserva(com([trem(100), trem(200)]))!.servicos.find((x) => x.categoria === "trem" && x.valorVenda === 10000n)!.chave;
+    const daPrevia = {
+      associacoes: { ...Object.fromEntries(previa.servicos.map((x) => [x.chave, null])), [chaveDoPrimeiro]: item.id },
+      marcas: Object.fromEntries(previa.servicos.map((x) => [x.chave, x.marca])),
+    };
+    // Antes do clique, o trem de 100 passa a 300: as duas chaves continuam existindo, mas a primeira agora é a do de 200.
+    usarServidor(servidorFalso({ reservas: { "778213": com([trem(300), trem(200)]) } }));
+    const r = await como(c.consultor, () => vincularReserva({ viagemId: c.viagem.id, operadora: "newage", reservaId: "778213", ...daPrevia }));
+    expect(r).toEqual({ ok: false, erro: MUDOU, mudou: true });
+    expect(await db.select().from(reservasOperadora)).toHaveLength(0);
+    // Sem mudança entre a prévia e o clique, a mesma conferência vincula.
+    usarServidor(servidorFalso({ reservas: { "778213": com([trem(100), trem(200)]) } }));
+    expect(await como(c.consultor, () => vincularReserva({ viagemId: c.viagem.id, operadora: "newage", reservaId: "778213", ...daPrevia }))).toMatchObject({ ok: true });
+    const trens = (await db.select().from(reservasOperadoraServicos)).filter((x) => x.categoria === "trem");
+    expect(trens.find((x) => x.valorVenda === 10000n)!.itemId).toBe(item.id);
+    expect(trens.find((x) => x.valorVenda === 20000n)!.itemId).toBeNull();
+  });
+
+  it("P1: transfer trocado por outro sob o mesmo localizador e dia não herda o item do anterior", async () => {
+    const [base] = fixture.bookingTransfers;
+    const de = (nome: string) => ({ ...fixture, bookingTransfers: [{ ...base, transfer: { name: nome } }] });
+    const r = normalizarReserva(de("Aeroporto para hotel"))!;
+    const chave = r.servicos.find((x) => x.categoria === "transfer")!.chave;
+    const [item] = await db.insert(itensViagem).values({ viagemId: c.viagem.id, ordem: 3, tipo: "Transfer", servico: "Transfer de chegada" }).returning();
+    const v = await vincular(c.consultor, c.viagem.id, r, { [c.chaveHotel]: c.viagem.hotelId, [chave]: item.id });
+    if (!v.ok) throw new Error(v.erro);
+    const transfer = async () => (await servicosDe(v.vinculoId)).find((x) => x.categoria === "transfer")!;
+    // A mesma leitura (ou só caixa e espaços diferentes na descrição) mantém o item.
+    expect(await sincronizarVinculo(v.vinculoId, servidorFalso({ reservas: { "778213": de("AEROPORTO  para hotel") } }).buscar, semCopiar)).toBe("ok");
+    expect((await transfer()).itemId).toBe(item.id);
+    // Outro serviço na mesma chave: a linha passa a mostrar o novo, sem o item do antigo.
+    expect(await sincronizarVinculo(v.vinculoId, servidorFalso({ reservas: { "778213": de("Hotel para aeroporto") } }).buscar, semCopiar)).toBe("ok");
+    expect(await transfer()).toMatchObject({ descricao: "Hotel para aeroporto", itemId: null, status: "CONFIRMED" });
+    // O hotel, que não mudou, continua com o item.
+    expect((await servicosDe(v.vinculoId)).find((x) => x.categoria === "hotel")!.itemId).toBe(c.viagem.hotelId);
+  });
+
+  it("P1: no teto de arquivos, a URL que era voucher e volta como confirmação fica restrita, e o voucher atual entra no lugar de um antigo sem cópia", async () => {
+    const id = await vinculoOk();
+    const url = (i: number) => `https://voucher.exemplo.test/antigo/${i}.pdf`;
+    const antigos = Array.from({ length: 38 }, (_, i) => ({ type: "VOUCHER", url: url(i) }));
+    // 2 da fixture + 38 = 40 linhas no vínculo.
+    expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": { ...fixture, attachments: [...fixture.attachments, ...antigos] } } }).buscar, semCopiar)).toBe("ok");
+    expect(await arquivosDe(id)).toHaveLength(40);
+    // Leitura com 41 anexos em que a última ocorrência reclassifica o voucher da fixture como confirmação.
+    const reclassifica = { ...fixture, attachments: [...fixture.attachments, ...antigos, { type: "CONFIRMATION", url: VOUCHER }] };
+    expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": reclassifica } }).buscar, semCopiar)).toBe("ok");
+    expect((await arquivosDe(id)).find((a) => a.urlOrigem === VOUCHER)!.tipo).toBe("confirmacao");
+    const [doConsultor] = (await como(c.consultor, () => reservasDaViagem(c.viagem.id))).reservas;
+    expect(doConsultor.arquivos.some((a) => a.tipo !== "voucher")).toBe(false);
+    const idVoucherAntigo = (await arquivosDe(id)).find((a) => a.urlOrigem === VOUCHER)!.id;
+    expect(await como(c.consultor, () => linkDoArquivoDaReserva(idVoucherAntigo))).toEqual({ ok: false, erro: "Arquivo não encontrado" });
+
+    // O voucher muda de URL com o vínculo cheio: entra, no lugar de um arquivo antigo que não está mais na reserva.
+    const NOVO = "https://voucher.exemplo.test/778213/voucher-renovado.pdf";
+    expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": { ...fixture, urlVoucher: NOVO, attachments: [] } } }).buscar, semCopiar)).toBe("ok");
+    const depois = await arquivosDe(id);
+    expect(depois.length).toBeLessThanOrEqual(40);
+    expect(depois.find((a) => a.urlOrigem === NOVO)).toMatchObject({ tipo: "voucher" });
+  });
+
+  it("P2: o envio ao Storage que estoura o prazo no último arquivo aparece como parada por prazo", async () => {
+    const id = await vinculoOk();
+    await db.delete(reservasOperadoraArquivos).where(and(eq(reservasOperadoraArquivos.reservaOperadoraId, id), eq(reservasOperadoraArquivos.urlOrigem, CONFIRMACAO)));
+    const prazoAte = Date.now() + 150;
+    const s = servidorFalso();
+    // O download termina (este falso não obedece ao sinal de cancelamento), mas só depois do prazo: sobra o envio.
+    const lento = (async (entrada: string | URL | Request, init?: RequestInit) => {
+      if (urlDe(entrada) === VOUCHER) await new Promise((r) => setTimeout(r, Math.max(0, prazoAte - Date.now()) + 30));
+      return s.buscar(entrada, init);
+    }) as typeof fetch;
+    const r = await copiarArquivosPendentes(id, clienteInfotera(configInfotera("newage")!, lento), { prazoAte });
+    expect(r).toEqual({ parada: "prazo" });
+    expect((await arquivosDe(id)).every((a) => a.caminho === null)).toBe(true);
   });
 });

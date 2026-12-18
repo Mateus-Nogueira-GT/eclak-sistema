@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
-import { OPERADORAS_INFOTERA, gemeosAmbiguos, reChavear, reChavearGemeos, type OperadoraInfotera, type ReservaNormalizada, type TipoArquivoReserva } from "@/domain/infotera";
+import { MAXIMO_ARQUIVOS, OPERADORAS_INFOTERA, descricaoTrocada, gemeosAmbiguos, reChavear, reChavearGemeos, type OperadoraInfotera, type ReservaNormalizada, type TipoArquivoReserva } from "@/domain/infotera";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { registrarAuditoria } from "@/server/auditoria";
 import type { UsuarioAtual } from "@/server/auth";
@@ -31,8 +31,6 @@ const SERVICO_NAO_ENCONTRADO: FalhaVinculo = { ok: false, erro: "Serviço não e
 /** A releitura da operadora não tem mais um serviço que a pessoa conferiu na prévia. */
 export const RESERVA_MUDOU = "A reserva mudou na operadora depois da conferência. Confira os serviços de novo.";
 
-/** Teto de linhas de arquivo por vínculo (se a operadora mandar uma URL nova a cada leitura, a lista não cresce sem fim). */
-export const MAXIMO_ARQUIVOS_DO_VINCULO = 40;
 
 /** Status do serviço que sumiu da reserva numa nova consulta (rótulo "Removido da reserva"). */
 export const STATUS_REMOVIDO = "REMOVIDO";
@@ -140,7 +138,7 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
     .from(reservasOperadoraServicos)
     .where(eq(reservasOperadoraServicos.reservaOperadoraId, vinculoId));
   // Decidido sobre o que estava gravado, antes de qualquer mudança desta leitura.
-  const semItem = gemeosAmbiguos(gravados, r.servicos, STATUS_REMOVIDO);
+  const semItem: string[] = gemeosAmbiguos(gravados, r.servicos, STATUS_REMOVIDO);
   // Entre gêmeos a chave segue o conteúdo: a linha acompanha o seu serviço. As chaves podem trocar entre linhas, então
   // em dois tempos (o índice único não aceita duas linhas com a mesma chave nem por um instante).
   const gemeos = reChavearGemeos(gravados, r.servicos, STATUS_REMOVIDO);
@@ -154,7 +152,12 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
   }
   for (const par of reChavear(gravados, r.servicos, STATUS_REMOVIDO)) {
     await tx.update(reservasOperadoraServicos).set({ chave: par.chave, atualizadoEm: agora }).where(eq(reservasOperadoraServicos.id, par.id));
+    const linha = gravados.find((g) => g.id === par.id);
+    if (linha) linha.chave = par.chave;
   }
+  // Com as chaves que as linhas vão ter: a que passa a mostrar OUTRA descrição pode ser outro serviço (um transfer
+  // trocado por outro sob o mesmo localizador e dia). O item não vai junto.
+  semItem.push(...descricaoTrocada(gravados, r.servicos).filter((id) => !semItem.includes(id)));
 
   if (r.servicos.length > 0) {
     await tx
@@ -198,7 +201,7 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
 
   if (semItem.length > 0) {
     await tx.update(reservasOperadoraServicos).set({ itemId: null, atualizadoEm: agora }).where(inArray(reservasOperadoraServicos.id, semItem));
-    console.warn("Serviços gêmeos da reserva ficaram sem item (não dá para saber qual é qual)", { quantos: semItem.length });
+    console.warn("Serviços da reserva ficaram sem item (gêmeos indistinguíveis ou outro serviço na mesma chave)", { quantos: semItem.length });
   }
 
   const chaves = r.servicos.map((s) => s.chave);
@@ -223,16 +226,26 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
     if (!atual || atual.tipo === "voucher") porHash.set(hash, a);
   }
   if (porHash.size === 0) return;
-  const jaGravados = new Set(
-    (
-      await tx
-        .select({ hash: reservasOperadoraArquivos.urlHash })
-        .from(reservasOperadoraArquivos)
-        .where(eq(reservasOperadoraArquivos.reservaOperadoraId, vinculoId))
-    ).map((a) => a.hash),
-  );
-  let vagas = MAXIMO_ARQUIVOS_DO_VINCULO - jaGravados.size;
-  const linhas = [...porHash].filter(([hash]) => jaGravados.has(hash) || vagas-- > 0);
+  const gravadosArq = await tx
+    .select({ id: reservasOperadoraArquivos.id, hash: reservasOperadoraArquivos.urlHash, caminho: reservasOperadoraArquivos.caminho })
+    .from(reservasOperadoraArquivos)
+    .where(eq(reservasOperadoraArquivos.reservaOperadoraId, vinculoId))
+    .orderBy(reservasOperadoraArquivos.criadoEm, reservasOperadoraArquivos.id);
+  const conhecidos = new Set(gravadosArq.map((a) => a.hash));
+  // URLs novas desta leitura, o voucher primeiro (é o que todo perfil abre).
+  const novas = [...porHash].filter(([hash]) => !conhecidos.has(hash)).sort((a, b) => Number(b[1].tipo === "voucher") - Number(a[1].tipo === "voucher"));
+  // Teto de linhas por vínculo (a operadora pode mandar uma URL nova a cada leitura). Sem vaga, sai primeiro o que
+  // não está mais na reserva e nunca foi copiado, do mais antigo para o mais novo: o arquivo atual tem prioridade sobre
+  // um link que a operadora já não manda. Arquivo com cópia não é apagado aqui.
+  const falta = gravadosArq.length + novas.length - MAXIMO_ARQUIVOS;
+  const saem = falta > 0 ? gravadosArq.filter((a) => a.caminho === null && !porHash.has(a.hash)).slice(0, falta) : [];
+  if (saem.length > 0) {
+    await tx.delete(reservasOperadoraArquivos).where(inArray(reservasOperadoraArquivos.id, saem.map((a) => a.id)));
+  }
+  const vagas = MAXIMO_ARQUIVOS - (gravadosArq.length - saem.length);
+  if (novas.length > vagas) console.warn("Arquivos da reserva além do teto do vínculo ficaram de fora", { quantos: novas.length - vagas });
+  // As já conhecidas entram sempre (é aqui que o tipo é reclassificado); as novas, até onde há vaga.
+  const linhas = [...[...porHash].filter(([hash]) => conhecidos.has(hash)), ...novas.slice(0, Math.max(0, vagas))];
   if (linhas.length === 0) return;
   await tx
     .insert(reservasOperadoraArquivos)

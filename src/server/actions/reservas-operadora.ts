@@ -7,6 +7,7 @@ import { hojeEmCuiaba } from "@/domain/clientes";
 import {
   CONCORRENCIA_RECENTES,
   DIAS_RECENTES,
+  MAXIMO_CHAVE,
   LIMITE_RECENTES,
   NOME_OPERADORA,
   OPERADORAS_INFOTERA,
@@ -26,6 +27,7 @@ import type { UsuarioAtual } from "@/server/auth";
 import { db } from "@/server/db/client";
 import { itensViagem, reservasOperadora, reservasOperadoraArquivos, reservasOperadoraServicos, viagens } from "@/server/db/schema";
 import { copiarArquivosDepois } from "@/server/infotera/depois";
+import { marcaDoServico, marcasDaReserva } from "@/server/infotera/previa";
 import { PERFIS_VINCULO, RESERVA_MUDOU, associarNa, desvincularNa, vincularNa, viagemPermitidaNa } from "@/server/infotera/vinculos";
 import { configInfotera, type ConfigInfotera } from "@/server/integracoes/config";
 import { clienteInfotera, destinoDoArquivo } from "@/server/integracoes/infotera";
@@ -68,9 +70,13 @@ const vincularSchema = z.object({
   viagemId,
   operadora,
   reservaId: numero,
+  // A chave tem o mesmo teto com que o normalizador a gera (`MAXIMO_CHAVE`): o que a prévia mostra, a ação aceita.
   associacoes: z
-    .record(z.string().max(300), itemId.nullable(), { error: ITEM_NAO_ENCONTRADO })
+    .record(z.string().max(MAXIMO_CHAVE), itemId.nullable(), { error: ITEM_NAO_ENCONTRADO })
     .refine((a) => Object.keys(a).length <= 200, ITEM_NAO_ENCONTRADO),
+  marcas: z
+    .record(z.string().max(MAXIMO_CHAVE), z.string().max(64), { error: RESERVA_MUDOU })
+    .refine((a) => Object.keys(a).length <= 200, RESERVA_MUDOU),
 });
 const associarSchema = z.object({
   servicoId: z.string({ error: SERVICO_NAO_ENCONTRADO }).uuid(SERVICO_NAO_ENCONTRADO),
@@ -223,6 +229,7 @@ export async function previaDoVinculo(viagemIdEntrada: string, operadoraEntrada:
       localizador: s.localizador,
       status: s.status,
       sugestao: sugerirItem(s, paraSugerir),
+      marca: marcaDoServico(e.data.operadora, d.reserva.reservaId, s),
     }));
     return { ok: true, reserva: resumoDaReserva(d.reserva), servicos, itens };
   });
@@ -232,27 +239,32 @@ export async function previaDoVinculo(viagemIdEntrada: string, operadoraEntrada:
  * Vincula a reserva à viagem. O detalhe é relido da operadora (o que mais vier da tela é descartado), o vínculo é
  * gravado numa transação sem chamada externa e a cópia dos arquivos é agendada para depois do commit.
  *
- * `associacoes` traz TODOS os serviços que a pessoa conferiu na prévia (com o item ou `null`). Se a releitura não tem
- * exatamente os mesmos serviços (um ganhou localizador, mudou de data, entrou ou saiu), nada é gravado: volta
- * `mudou: true` e a janela mostra a prévia nova para conferir de novo. A escolha nunca é descartada em silêncio.
+ * `associacoes` traz TODOS os serviços que a pessoa conferiu na prévia (com o item ou `null`) e `marcas`, a marca de
+ * cada um (`marcaDoServico`). Se a releitura não tem exatamente os mesmos serviços, com o mesmo conteúdo (um ganhou
+ * localizador, mudou de data ou de valor, entrou ou saiu, ou a mesma chave passou a ser de outro serviço), nada é
+ * gravado: volta `mudou: true` e a janela mostra a prévia nova para conferir de novo. A escolha nunca é descartada
+ * nem vai para outro serviço em silêncio.
  */
 export async function vincularReserva(entrada: {
   viagemId: string;
   operadora: string;
   reservaId: string;
   associacoes: Record<string, string | null>;
+  marcas: Record<string, string>;
 }) {
   return comPerfil(VINCULO, async (u): Promise<{ ok: true; vinculoId: string } | (Falha & { mudou?: true })> => {
     const e = vincularSchema.safeParse(entrada);
     if (!e.success) return falha(primeiraMensagem(e.error, SO_DIGITOS));
-    const { viagemId: viagem, operadora: op, reservaId, associacoes } = e.data;
+    const { viagemId: viagem, operadora: op, reservaId, associacoes, marcas } = e.data;
     const pronto = await prontoParaLer(u, op, viagem);
     if (!pronto.ok) return pronto;
     const d = await lerDetalhe(pronto.cliente, op, reservaId);
     if (!d.ok) return d;
-    const lidas = new Set(d.reserva.servicos.map((s) => s.chave));
+    const lidas = marcasDaReserva(op, d.reserva);
     const conferidas = Object.keys(associacoes);
-    if (conferidas.length !== lidas.size || conferidas.some((chave) => !lidas.has(chave))) return { ok: false, erro: RESERVA_MUDOU, mudou: true };
+    const mesmaReserva =
+      conferidas.length === d.reserva.servicos.length && conferidas.every((chave) => Object.hasOwn(lidas, chave) && lidas[chave] === marcas[chave]);
+    if (!mesmaReserva) return { ok: false, erro: RESERVA_MUDOU, mudou: true };
 
     const r = await db.transaction((tx) => vincularNa(tx, u, { viagemId: viagem, operadora: op, reserva: d.reserva, associacoes }));
     if (!r.ok) return r.erro === RESERVA_MUDOU ? { ...r, mudou: true } : r;

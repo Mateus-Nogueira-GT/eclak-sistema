@@ -670,12 +670,13 @@ function PreviaDoVinculoJanela({
   onFechar: () => void;
 }) {
   const acao = useAcao();
-  // Só o que a pessoa mudou à mão; o resto vem da sugestão da prévia em tela (inclusive depois de uma prévia nova).
+  // Só o que a pessoa mudou à mão, pela MARCA do serviço (não pela chave): depois de uma prévia nova, a escolha só
+  // continua valendo para o serviço que não mudou; o resto volta para a sugestão.
   const [escolhas, setEscolhas] = useState<Record<string, string>>({});
   const itensValidos = new Set(previa.itens.map((i) => i.id));
   const associacoes: Record<string, string> = Object.fromEntries(
     previa.servicos.map((s) => {
-      const v = s.chave in escolhas ? escolhas[s.chave] : (s.sugestao ?? "");
+      const v = s.marca in escolhas ? escolhas[s.marca] : (s.sugestao ?? "");
       return [s.chave, v === "" || itensValidos.has(v) ? v : ""];
     }),
   );
@@ -683,7 +684,8 @@ function PreviaDoVinculoJanela({
   function vincular() {
     const enviar = Object.fromEntries(previa.servicos.map((s) => [s.chave, associacoes[s.chave] ? associacoes[s.chave] : null]));
     acao.executar(async () => {
-      const r = await vincularReserva({ viagemId, operadora: OPERADORA, reservaId: previa.reserva.reservaId, associacoes: enviar });
+      const marcas = Object.fromEntries(previa.servicos.map((s) => [s.chave, s.marca]));
+      const r = await vincularReserva({ viagemId, operadora: OPERADORA, reservaId: previa.reserva.reservaId, associacoes: enviar, marcas });
       if (!r.ok && "mudou" in r && r.mudou) {
         const nova = await previaDoVinculo(viagemId, OPERADORA, previa.reserva.reservaId);
         if (nova.ok) onPreviaNova(nova);
@@ -739,7 +741,7 @@ function PreviaDoVinculoJanela({
                   <Select
                     value={associacoes[s.chave] ?? ""}
                     aria-label={`Item na viagem para ${s.descricao}`}
-                    onChange={(v) => setEscolhas((a) => ({ ...a, [s.chave]: v }))}
+                    onChange={(v) => setEscolhas((a) => ({ ...a, [s.marca]: v }))}
                     className="w-full max-w-full !py-1.5 !text-[13.5px]"
                   >
                     <option value="">Sem item</option>

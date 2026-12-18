@@ -99,11 +99,12 @@ async function copiarUm(
       .set({ caminho, mime: tipo, tamanho: r.bytes.byteLength, baixadoEm: new Date() })
       .where(pendente(a.id))
       .returning({ id: reservasOperadoraArquivos.id });
-    // Outra cópia (cron × vínculo) já gravou: o objeto subido aqui sobra.
-    if (gravados.length === 0) await removerObjeto(caminho);
+    // Outra cópia (cron × vínculo) já gravou: o objeto subido aqui sobra. A limpeza não segura quem tem prazo
+    // (`removerObjeto` não lança).
+    if (gravados.length === 0) void removerObjeto(caminho);
   } catch (e) {
     console.error("Falha ao gravar o arquivo copiado da reserva", { code: codigoDe(e) });
-    await removerObjeto(caminho); // banco fora: pendente.
+    void removerObjeto(caminho); // banco fora: pendente.
   }
   return null;
 }
@@ -140,8 +141,10 @@ export async function copiarArquivosPendentes(
     if (semTempo()) return { parada: "prazo" };
     try {
       const parada = await copiarUm(vinculoId, a, cliente, prazoAte);
-      // A chamada cortada pelo prazo volta como `rede`: aí quem parou foi o prazo.
+      // A chamada cortada pelo prazo volta como `rede`: aí quem parou foi o prazo. E o prazo pode vencer no envio ao
+      // Storage do último arquivo (o arquivo fica pendente): também é parada por prazo, não "foi até o fim".
       if (parada) return { parada: semTempo() ? "prazo" : parada };
+      if (semTempo()) return { parada: "prazo" };
     } catch (e) {
       // Erro inesperado: pendente (a próxima consulta tenta de novo).
       console.error("Falha ao copiar o arquivo da reserva", { code: codigoDe(e) });

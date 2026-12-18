@@ -11,6 +11,8 @@ import {
   divergencia,
   ehStatusFinal,
   gemeosAmbiguos,
+  descricaoTrocada,
+  MAXIMO_CHAVE,
   reChavearGemeos,
   type GemeoGravado,
   nomesForaDaViagem,
@@ -135,9 +137,25 @@ describe("normalizarReserva", () => {
       ],
     });
     const h = x!.servicos[0];
-    expect(h.valorVenda).toBe(1650n);
-    expect(h.valorNet).toBeNull();
-    expect(h.moeda).toBe("BRL");
+    // Uma das vendas veio sem moeda: não dá para somar com as de BRL (2ª revisão). Com a moeda nas três, soma.
+    expect(h).toMatchObject({ valorVenda: null, valorNet: null, moeda: null });
+    const comMoeda = normalizarReserva({
+      id: 2,
+      status: "CONFIRMED",
+      bookingHotels: [
+        {
+          hotel: { name: "H" },
+          fares: [{ priceSale: { currency: "BRL", amount: 10 } }],
+          rooms: [
+            { fares: [{ priceSale: { currency: "BRL", amount: "5.50" }, priceNet: { amount: "x" } }] },
+            { fares: [{ priceSale: { currency: "BRL", amount: 1 }, priceNet: { amount: "abc" } }] },
+          ],
+        },
+      ],
+    })!.servicos[0];
+    expect(comMoeda.valorVenda).toBe(1650n);
+    expect(comMoeda.valorNet).toBeNull();
+    expect(comMoeda.moeda).toBe("BRL");
   });
   it("chaves repetidas na reserva ganham #2, #3 na ordem", () => {
     const tour = { dateSelected: "2027-06-12", tour: { name: "Passeio Sintra" } };
@@ -236,6 +254,42 @@ describe("normalizarReserva", () => {
     expect(arquivos({ attachments: [{ type: "CONTRACT", url: u }, { type: "VOUCHER", url: u }] })).toEqual([{ tipo: "contrato", url: u }]);
     expect(arquivos({ urlVoucher: u, attachments: [{ type: "VOUCHER", url: u }] })).toEqual([{ tipo: "voucher", url: u }]);
   });
+  // ---------- segunda revisão de 18/12 ----------
+  it("valor sem moeda não herda a moeda de outra tarifa nem de outro campo", () => {
+    const com = (fares: unknown[]) => normalizarReserva({ id: 20, status: "CONFIRMED", bookingTours: [{ dateSelected: "2027-06-10", tour: { name: "P" }, fares }] })!.servicos[0];
+    // Venda BRL 100 + venda "100" solta, numa tarifa cujo net é USD: não vira BRL 200.
+    expect(com([{ priceSale: { currency: "BRL", amount: 100 } }, { priceSale: 100, priceNet: { currency: "USD", amount: 70 } }])).toMatchObject({
+      moeda: null,
+      valorVenda: null,
+      valorNet: null,
+    });
+    // Nenhuma venda traz moeda: o total existe, a moeda não (e a do net não é emprestada); sem moeda não há comparação.
+    const semMoeda = com([{ priceSale: 100, priceNet: { currency: "USD", amount: 70 } }, { priceSale: 50, priceNet: { currency: "USD", amount: 30 } }]);
+    expect(semMoeda).toMatchObject({ moeda: null, valorVenda: 15000n, valorNet: null });
+    expect(divergencia(semMoeda, { moeda: "USD", valorOriginal: 10000n })).toBeNull();
+  });
+  it("teto de arquivos: a URL já conhecida ainda é reclassificada para o tipo restrito, e o voucher atual sempre entra", () => {
+    const url = (i: number) => `https://a.test/${i}.pdf`;
+    const quarenta = Array.from({ length: 40 }, (_, i) => ({ type: "VOUCHER", url: url(i) }));
+    const reclassificada = normalizarReserva({ id: 21, status: "CONFIRMED", attachments: [...quarenta, { type: "CONFIRMATION", url: url(3) }] })!.arquivos;
+    expect(reclassificada).toHaveLength(40);
+    expect(reclassificada.find((a) => a.url === url(3))!.tipo).toBe("confirmacao");
+    const comVoucher = normalizarReserva({ id: 22, status: "CONFIRMED", urlVoucher: "https://a.test/voucher-atual.pdf", attachments: quarenta.map((a) => ({ ...a, type: "CONTRACT" })) })!.arquivos;
+    expect(comVoucher).toHaveLength(40);
+    expect(comVoucher).toContainEqual({ tipo: "voucher", url: "https://a.test/voucher-atual.pdf" });
+  });
+  it("a chave tem tamanho máximo (o mesmo que a ação de vincular aceita), sem deixar de distinguir os serviços", () => {
+    const loc = [{ code: "L".repeat(80), type: "SUPPLIER" }];
+    const de = (nome: string) => ({ dateSelected: "2027-06-10", locators: loc, transfer: { name: nome } });
+    const chaves = (lista: unknown[]) => normalizarReserva({ id: 23, status: "CONFIRMED", bookingTransfers: lista })!.servicos.map((s) => s.chave);
+    const [a, b] = chaves([de("A".repeat(200)), de(`${"A".repeat(199)}B`)]);
+    expect(a).not.toBe(b);
+    expect(a.length).toBeLessThanOrEqual(MAXIMO_CHAVE);
+    expect(b.length).toBeLessThanOrEqual(MAXIMO_CHAVE);
+    expect(chaves([de(`${"A".repeat(199)}B`), de("A".repeat(200))]).sort()).toEqual([a, b].sort());
+    expect(MAXIMO_CHAVE).toBeLessThanOrEqual(300);
+  });
+
   it.each([null, undefined, {}, [], "x", 5, { id: "x" }, { id: 1 }, { id: 1, status: 3 }])("não lança e devolve null com %j", (v) => {
     expect(normalizarReserva(v)).toBeNull();
   });
@@ -502,6 +556,18 @@ describe("gemeosAmbiguos", () => {
   it("serviços de identidade diferente não se misturam", () => {
     const gravados = [g({ id: "a", itemId: "i1" }), g({ id: "b", itemId: "i2", localizador: "TR-OUTRO" })];
     expect(gemeosAmbiguos(gravados, [n(), n({ localizador: "TR-OUTRO", valorVenda: 1n })])).toEqual([]);
+  });
+});
+
+describe("descricaoTrocada: outro serviço sob a mesma chave não herda o item", () => {
+  const K = "transfer|TRF-1|2027-06-10";
+  const novo = (descricao: string, chave = K) => servico({ categoria: "transfer", localizador: "TRF-1", descricao, chave });
+  it("mesma chave e outra descrição: o item da linha é limpo; mesma descrição (sem acento nem caixa) ou linha sem item: nada", () => {
+    const linha = { id: "a", chave: K, descricao: "Aeroporto para hotel", itemId: "i1" };
+    expect(descricaoTrocada([linha], [novo("Hotel para aeroporto")])).toEqual(["a"]);
+    expect(descricaoTrocada([linha], [novo("AEROPORTO  para Hotel")])).toEqual([]);
+    expect(descricaoTrocada([{ ...linha, itemId: null }], [novo("Hotel para aeroporto")])).toEqual([]);
+    expect(descricaoTrocada([linha], [novo("Hotel para aeroporto", "transfer|OUTRO|2027-06-10")])).toEqual([]);
   });
 });
 
