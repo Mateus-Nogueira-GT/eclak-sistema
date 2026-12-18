@@ -27,7 +27,7 @@ import { regrasVigentes } from "@/server/queries/regras";
 import { listarLancamentos } from "@/server/queries/financeiro";
 import { ErroAcesso } from "@/server/auth";
 import { db } from "@/server/db/client";
-import { auditoria, avisosComunicados, clientes, dailies, avisosDispensados as tabelaDispensados, categoriasFinanceiras, parcelasReceber, pessoas, reembolsos, vendas, versoesPrecificacao, viagemPassageiros, viagens } from "@/server/db/schema";
+import { auditoria, avisosComunicados, clientes, dailies, avisosDispensados as tabelaDispensados, categoriasFinanceiras, parcelasReceber, pessoas, reembolsos, vendas, versoesPrecificacao, viagemPassageiros, viagens, reservasOperadora } from "@/server/db/schema";
 import { comSessao, criarUsuarioTeste, limparBanco, totalGetUser, zerarGetUser } from "../helpers/db";
 import { cotacao, item, souza, vendida, type Fixture } from "../helpers/venda";
 
@@ -489,6 +489,74 @@ describe("avisos novos da central", () => {
     const operacional = await central(us.operacional.id, { setor: "Financeiro" });
     expect(operacional.abertos.map((a) => a.chave)).toEqual([`tarefa_vencida:${x.viagemId}`]);
     expect(operacional.comunicados.map((c) => c.setor)).toEqual(["Operacional"]);
+  }, 60_000);
+});
+
+describe("reserva da operadora que caiu (Infotera, spec §6.3)", () => {
+  let x: Fixture;
+  let us: Usuarios;
+
+  beforeEach(async () => {
+    await limparBanco();
+    x = await vendida();
+    us = await usuariosDa(x);
+    await moverViagem(x.viagemId, AMANHA, somarDias(AMANHA, 6));
+  });
+
+  const vincular = async (status: string, reservaId = "123456", extra: Partial<typeof reservasOperadora.$inferInsert> = {}) => {
+    const [v] = await db.insert(reservasOperadora).values({ operadora: "newage", reservaId, viagemId: x.viagemId, status, vinculadaPor: x.u.id, ...extra }).returning({ id: reservasOperadora.id });
+    return v.id;
+  };
+
+  it("vínculo ativo em EXPIRED gera o aviso para consultor, operacional e diretor, sem valor; fin_operacional não recebe", async () => {
+    const vinculo = await vincular("EXPIRED", "123456", { moeda: "USD", valorTotal: 99900n });
+    for (const perfil of ["consultor", "operacional", "diretor"] as const) {
+      expect(await doTipo(us[perfil].id, "reserva_operadora_caiu")).toEqual([
+        {
+          chave: `reserva_operadora_caiu:${vinculo}`,
+          tipo: "reserva_operadora_caiu",
+          titulo: "Reserva da New Age expirada na ECL-0001-01",
+          detalhe: "Família Souza (Itália): reserva 123456.",
+          passo: "Refazer a reserva ou desvincular",
+          setor: "Operacional",
+          href: `/viagens/${x.viagemId}#reservas-operadora`,
+          dispensavel: true,
+        },
+      ]);
+    }
+    const [a] = await doTipo(us.operacional.id, "reserva_operadora_caiu");
+    expect(`${a.titulo} ${a.detalhe}`).not.toMatch(/R\$|USD|999/);
+    for (const perfil of ["fin_operacional", "fin_estrategico"] as const) expect(await doTipo(us[perfil].id, "reserva_operadora_caiu")).toEqual([]);
+  }, 60_000);
+
+  it("a palavra do título segue o status: cancelada, expirada, negada", async () => {
+    await vincular("CANCELED", "1");
+    await vincular("DENIED", "2");
+    const titulos = (await doTipo(us.consultor.id, "reserva_operadora_caiu")).map((a) => a.titulo).sort();
+    expect(titulos).toEqual(["Reserva da New Age cancelada na ECL-0001-01", "Reserva da New Age negada na ECL-0001-01"]);
+  }, 60_000);
+
+  it("não gera em CONFIRMED, desvinculado, viagem excluída ou viagem que já terminou", async () => {
+    await vincular("CONFIRMED", "1");
+    await vincular("EXPIRED", "2", { desvinculadaPor: x.u.id, desvinculadaEm: new Date() });
+    expect(await doTipo(us.operacional.id, "reserva_operadora_caiu")).toEqual([]);
+    await vincular("CANCELED", "3");
+    expect(await doTipo(us.operacional.id, "reserva_operadora_caiu")).toHaveLength(1);
+    // Termina hoje ainda vale; terminou ontem, não.
+    await moverViagem(x.viagemId, somarDias(HOJE, -5), HOJE);
+    expect(await doTipo(us.operacional.id, "reserva_operadora_caiu")).toHaveLength(1);
+    await moverViagem(x.viagemId, somarDias(HOJE, -5), somarDias(HOJE, -1));
+    expect(await doTipo(us.operacional.id, "reserva_operadora_caiu")).toEqual([]);
+    await moverViagem(x.viagemId, AMANHA, somarDias(AMANHA, 6));
+    await db.update(viagens).set({ excluidoEm: new Date() }).where(eq(viagens.id, x.viagemId));
+    expect(await doTipo(us.operacional.id, "reserva_operadora_caiu")).toEqual([]);
+  }, 60_000);
+
+  it("é dispensável como os outros avisos da central", async () => {
+    await vincular("DENIED", "7");
+    const [a] = await doTipo(us.operacional.id, "reserva_operadora_caiu");
+    ok(await comSessao(us.operacional.id, () => dispensarAviso(a.chave, "Cliente já remarcou por fora")));
+    expect(await doTipo(us.operacional.id, "reserva_operadora_caiu")).toEqual([]);
   }, 60_000);
 });
 

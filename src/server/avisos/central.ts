@@ -23,6 +23,7 @@ import { avisosDeGestao } from "./gestao";
 import { avisosDeNegociacoes } from "./negociacoes";
 import { avisosComerciais, avisosOperacionais } from "./operacao";
 import { avisosDeReembolsos } from "./reembolsos";
+import { avisosDeReservasOperadora } from "./reservas-operadora";
 import { avisosDeVendas } from "./vendas";
 
 // Central de avisos (fatia 5b, spec §8 e §14): os automáticos de cada setor, menos os dispensados, e os comunicados
@@ -71,6 +72,7 @@ async function automaticos(setores: Setor[]): Promise<AvisoCentral[]> {
     tem("Financeiro") ? avisosDeReembolsos() : nenhum,
     tem("Comercial") ? avisosComerciais() : nenhum,
     tem("Operacional") ? avisosOperacionais() : nenhum,
+    tem("Operacional") ? avisosDeReservasOperadora() : nenhum,
   ]);
   return listas.flat();
 }

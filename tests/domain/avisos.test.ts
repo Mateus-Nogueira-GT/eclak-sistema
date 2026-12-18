@@ -79,14 +79,15 @@ describe("avisos novos da central (spec §8.3)", () => {
       tarefa_vencida: "Operacional",
       daily_a_gerar: "Operacional",
       caixa_a_montar: "Operacional",
+      reserva_operadora_caiu: "Operacional",
     });
-    expect(tiposDosSetores(SETORES_DO_PERFIL.operacional)).toEqual(["aniversario", "pre_cadastro", "passaporte_embarque", "tarefa_vencida", "daily_a_gerar", "caixa_a_montar"]);
+    expect(tiposDosSetores(SETORES_DO_PERFIL.operacional)).toEqual(["aniversario", "pre_cadastro", "passaporte_embarque", "tarefa_vencida", "daily_a_gerar", "caixa_a_montar", "reserva_operadora_caiu"]);
     expect(tiposDosSetores(SETORES_DO_PERFIL.fin_operacional)).toContain("venda_a_completar");
     expect(tiposDosSetores(SETORES_DO_PERFIL.consultor)).not.toContain("venda_a_completar");
     // Etapa 4 (§6.9): a negociação a conferir só para o setor Financeiro (leva os totais ao cliente).
     for (const p of ["diretor", "fin_estrategico", "fin_operacional"] as const) expect(tiposDosSetores(SETORES_DO_PERFIL[p])).toContain("negociacao_a_conferir");
     for (const p of ["consultor", "operacional"] as const) expect(tiposDosSetores(SETORES_DO_PERFIL[p])).not.toContain("negociacao_a_conferir");
-    expect(tiposDosSetores(SETORES_DO_PERFIL.consultor)).toEqual(["aniversario", "pre_cadastro", "passaporte_embarque", "tarefa_vencida", "daily_a_gerar", "caixa_a_montar"]);
+    expect(tiposDosSetores(SETORES_DO_PERFIL.consultor)).toEqual(["aniversario", "pre_cadastro", "passaporte_embarque", "tarefa_vencida", "daily_a_gerar", "caixa_a_montar", "reserva_operadora_caiu"]);
   });
 
   it("filtro: só o Diretor escolhe o setor; para os outros vale sempre 'para mim'", () => {
@@ -119,6 +120,7 @@ describe("avisos novos da central (spec §8.3)", () => {
       passaporte_embarque: "Cadastrar os passaportes",
       venda_a_completar: "Conferir vencimentos e dados da fatura",
       negociacao_a_conferir: "Conferir a negociação",
+      reserva_operadora_caiu: "Refazer a reserva ou desvincular",
     });
     // Só a central: não entra nos sete da Visão geral.
     expect(Object.keys(PASSO_AVISO)).not.toContain("venda_a_completar");

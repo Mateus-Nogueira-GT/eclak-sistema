@@ -40,6 +40,7 @@ export const TIPOS_AVISO_CENTRAL = [
   "passaporte_embarque",
   "venda_a_completar",
   "negociacao_a_conferir",
+  "reserva_operadora_caiu",
 ] as const;
 export type TipoAvisoCentral = (typeof TIPOS_AVISO_CENTRAL)[number];
 export type TipoAviso = TipoAvisoPainel | TipoAvisoCentral;
@@ -69,6 +70,7 @@ export const PASSO_AVISO_CENTRAL: Record<TipoAvisoCentral, string> = {
   passaporte_embarque: "Cadastrar os passaportes",
   venda_a_completar: "Conferir vencimentos e dados da fatura",
   negociacao_a_conferir: "Conferir a negociação",
+  reserva_operadora_caiu: "Refazer a reserva ou desvincular",
 };
 
 /** Setor de cada tipo (spec §8.3): o que cita valor estratégico só em Gestão e Financeiro. */
@@ -92,6 +94,7 @@ export const SETOR_DO_TIPO: Record<TipoAviso, Setor> = {
   tarefa_vencida: "Operacional",
   daily_a_gerar: "Operacional",
   caixa_a_montar: "Operacional",
+  reserva_operadora_caiu: "Operacional",
 };
 
 /** Tipos cujo setor está em `setores`. */

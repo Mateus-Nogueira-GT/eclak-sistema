@@ -41,6 +41,7 @@ const ROTULO_TIPO: Record<TipoAviso, string> = {
   passaporte_embarque: "Passaporte para o embarque",
   venda_a_completar: "Venda a conferir",
   negociacao_a_conferir: "Negociação a conferir",
+  reserva_operadora_caiu: "Reserva da operadora",
 };
 
 const para = (s: Setor) => (s === "Geral" ? "Geral (toda a agência)" : s);
