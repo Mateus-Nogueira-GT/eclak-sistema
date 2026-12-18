@@ -36,9 +36,12 @@ export function marcaDoServico(operadora: OperadoraInfotera, reservaId: string, 
 }
 
 /**
- * Marca de uma linha de serviço JÁ vinculada, como a tela a mostra: id, categoria, descrição, datas, localizador e
- * status (sem valores). A tela devolve a marca ao associar; se uma consulta mudou a linha nesse meio tempo (outro
- * serviço na mesma linha, outra data, "Removido da reserva"), a marca não bate e a associação é recusada.
+ * Marca de uma linha de serviço JÁ vinculada: tudo o que a linha representa (categoria, descrição, datas, localizador,
+ * status, moeda e valores) e o item em que ela está. A tela devolve a marca ao associar; se nesse meio tempo uma
+ * consulta mudou a linha (outro serviço na mesma linha, outra data, outro valor, "Removido da reserva") ou alguém
+ * trocou o item, a marca não bate e a associação é recusada. Os valores entram porque, entre serviços gêmeos, é só
+ * por eles que uma linha deixa de ser a mesma; como a marca é um HMAC com segredo do servidor, quem não vê valores não
+ * tira nada dela.
  */
 export function marcaDaLinha(s: {
   id: string;
@@ -48,8 +51,27 @@ export function marcaDaLinha(s: {
   fim: string | null;
   localizador: string | null;
   status: string | null;
+  moeda: string | null;
+  valorNet: bigint | null;
+  valorVenda: bigint | null;
+  comissao: bigint | null;
+  itemId: string | null;
 }): string {
-  const conteudo = JSON.stringify(["infotera:linha:v1", s.id, s.categoria, s.descricao, s.inicio, s.fim, s.localizador, s.status]);
+  const conteudo = JSON.stringify([
+    "infotera:linha:v2",
+    s.id,
+    s.categoria,
+    s.descricao,
+    s.inicio,
+    s.fim,
+    s.localizador,
+    s.status,
+    s.moeda,
+    String(s.valorNet),
+    String(s.valorVenda),
+    String(s.comissao),
+    s.itemId,
+  ]);
   return createHmac("sha256", segredo()).update(conteudo).digest("base64url").slice(0, 22);
 }
 

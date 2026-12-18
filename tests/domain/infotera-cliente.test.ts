@@ -387,6 +387,30 @@ describe("fila da credencial (S2)", () => {
     expect(abortos[1]).toBe(false);
   });
 
+  it("4ª passada: quando quem tinha prazo desiste e outro chamador ainda espera, o login NÃO é cancelado", async () => {
+    let abortado = false;
+    let logins = 0;
+    let soltar!: () => void;
+    const porta = new Promise<void>((r) => (soltar = r));
+    const lento = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).endsWith("/authenticate")) {
+        logins++;
+        await Promise.race([porta, new Promise((_, rej) => init?.signal?.addEventListener("abort", () => { abortado = true; rej(new Error("abortado")); }))]);
+        return new Response(JSON.stringify({ accessToken: "t", expire_seconds: 86400 }), { status: 200 });
+      }
+      return new Response(reserva, { status: 200 });
+    }) as typeof fetch;
+    const cron = clienteInfotera(cfg, lento, { prazoAte: Date.now() + 30 }).detalhe("778213");
+    await new Promise((r) => setTimeout(r, 5));
+    const aviso = clienteInfotera(cfg, lento).detalhe("778213");
+    expect(await cron).toMatchObject({ ok: false, semTempo: true });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(abortado).toBe(false);
+    soltar();
+    expect((await aviso).ok).toBe(true);
+    expect(logins).toBe(1);
+  });
+
   it("3ª passada: desistir da vez por falta de tempo vem marcado (não é falha de rede)", async () => {
     const { buscar } = cronometrado();
     const cliente = clienteInfotera({ ...cfg, intervaloMs: 200 }, buscar, { prazoAte: Date.now() + 150 });

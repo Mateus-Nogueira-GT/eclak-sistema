@@ -177,6 +177,15 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
       // Item excluído conta como "Sem item".
       itemId: itensViagem.id,
       itemServico: itensViagem.servico,
+      // Só para a marca da linha (`marcaDaLinha`, um HMAC): estes campos NUNCA entram no que a função devolve. Os
+      // valores que a camada estratégica vê são lidos à parte, em `acrescentarValores`.
+      paraMarca: {
+        moeda: reservasOperadoraServicos.moeda,
+        valorNet: reservasOperadoraServicos.valorNet,
+        valorVenda: reservasOperadoraServicos.valorVenda,
+        comissao: reservasOperadoraServicos.comissao,
+        itemId: reservasOperadoraServicos.itemId,
+      },
     })
     .from(reservasOperadoraServicos)
     .leftJoin(
@@ -253,7 +262,7 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
         itemRotulo: s.itemServico,
         semItem: s.itemId === null,
         removido: s.status === "REMOVIDO",
-        marca: marcaDaLinha(s),
+        marca: marcaDaLinha({ ...s, ...s.paraMarca }),
       })),
   }));
 

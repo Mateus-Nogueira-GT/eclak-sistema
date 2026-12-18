@@ -11,7 +11,7 @@ import type { Buscar } from "@/server/integracoes/http";
 import { clienteInfotera } from "@/server/integracoes/infotera";
 import { removerObjeto } from "@/server/storage";
 import { copiarArquivosPendentes, type ParadaDaCopia } from "./arquivos";
-import { STATUS_REMOVIDO, gravarReserva } from "./vinculos";
+import { STATUS_REMOVIDO, gravarReserva, restringirArquivosDaLeitura } from "./vinculos";
 
 // Consulta periódica das reservas vinculadas (spec §6.3). Ordem fixa por vínculo: pega a vez da consulta → detalhe na
 // operadora FORA de transação → transação curta com `gravarReserva` → cópia dos arquivos novos. Sem auditoria (é o
@@ -177,10 +177,12 @@ export async function consultarVinculo(vinculoId: string, buscar: Buscar = fetch
     // O que travou foi um dado de serviço ou arquivo: o status da reserva entra assim mesmo (o aviso de reserva
     // cancelada depende dele), com o erro à vista.
     await gravarSoOStatus(vinculoId, r.status, v.vez);
+    await restringirArquivosDaLeitura(db, vinculoId, r);
     await marcarErro(vinculoId, "servidor", agora, v.vez);
     return fim("servidor");
   }
   if (gravado === "vazia") {
+    await restringirArquivosDaLeitura(db, vinculoId, r);
     await marcarErro(vinculoId, "servidor", agora, v.vez);
     return fim("servidor");
   }

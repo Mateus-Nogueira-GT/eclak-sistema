@@ -307,6 +307,15 @@ describe("normalizarReserva", () => {
     expect(r.restritasForaDoTeto).toHaveLength(2000);
     expect(r.classificacaoIncompleta).toBe(true);
   });
+  it("4ª passada: anexo de tipo desconhecido restringe a URL que também é voucher; o tipo conhecido vale em qualquer caixa", () => {
+    const U = "https://a.test/doc.pdf";
+    const arquivos = (r: object) => normalizarReserva({ id: 50, status: "CONFIRMED", ...r })!.arquivos;
+    expect(arquivos({ urlVoucher: U, attachments: [{ type: "INVOICE", url: U }] })).toEqual([{ tipo: "confirmacao", url: U }]);
+    expect(arquivos({ attachments: [{ type: "VOUCHER", url: U }, { type: "Fatura", url: U }] })).toEqual([{ tipo: "confirmacao", url: U }]);
+    expect(arquivos({ urlVoucher: U, attachments: [{ type: "confirmation", url: U }] })).toEqual([{ tipo: "confirmacao", url: U }]);
+    // Só de tipo desconhecido (sem ser voucher em lugar nenhum): continua fora da lista.
+    expect(arquivos({ attachments: [{ type: "INVOICE", url: U }] })).toEqual([]);
+  });
   it("3ª passada: venda presente mas ilegível em todas as tarifas não deixa o net passar por custo", () => {
     const x = normalizarReserva({
       id: 32,

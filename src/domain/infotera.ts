@@ -725,14 +725,16 @@ export function normalizarReserva(json: unknown): ReservaNormalizada | null {
     // classificação é decidida sobre a lista INTEIRA, antes do teto: uma ocorrência restrita depois do 40º anexo vale
     // tanto quanto a primeira, inclusive para a URL que também é o `urlVoucher`.
     const todosOsAnexos = lista(r.attachments);
-    const anexos = todosOsAnexos
+    const lidos = todosOsAnexos
       .slice(0, MAXIMO_ANEXOS_LIDOS)
       .map(obj)
-      .map((o) => ({
-        tipo: typeof o?.type === "string" && Object.hasOwn(TIPO_ARQUIVO, o.type) ? TIPO_ARQUIVO[o.type] : undefined,
-        url: texto(o?.url, MAXIMO_URL),
-      }))
-      .filter((a): a is { tipo: TipoArquivoReserva; url: string } => a.tipo !== undefined && a.url !== null && ehHttps(a.url));
+      .map((o) => {
+        // O tipo vale em qualquer caixa ("confirmation" é CONFIRMATION).
+        const nome = typeof o?.type === "string" ? o.type.trim().toUpperCase() : "";
+        return { tipo: Object.hasOwn(TIPO_ARQUIVO, nome) ? TIPO_ARQUIVO[nome] : undefined, url: texto(o?.url, MAXIMO_URL) };
+      })
+      .filter((a): a is { tipo: TipoArquivoReserva | undefined; url: string } => a.url !== null && ehHttps(a.url));
+    const anexos = lidos.filter((a): a is { tipo: TipoArquivoReserva; url: string } => a.tipo !== undefined);
     const tipoPorUrl = new Map<string, TipoArquivoReserva>();
     for (const a of anexos) {
       const atual = tipoPorUrl.get(a.url);
@@ -740,6 +742,12 @@ export function normalizarReserva(json: unknown): ReservaNormalizada | null {
     }
     const urlVoucher = texto(r.urlVoucher, MAXIMO_URL);
     const voucher = urlVoucher && ehHttps(urlVoucher) ? urlVoucher : null;
+    // Anexo de tipo que o sistema não conhece não entra na lista. Mas, se a mesma URL também é um voucher, não se sabe
+    // o que o documento é: ele fica restrito (como confirmação), em vez de aberto a todos por falta de classificação.
+    for (const a of lidos) {
+      if (a.tipo !== undefined) continue;
+      if (tipoPorUrl.get(a.url) === "voucher" || (a.url === voucher && !tipoPorUrl.has(a.url))) tipoPorUrl.set(a.url, "confirmacao");
+    }
     // Teto de `MAXIMO_ARQUIVOS`: os anexos na ordem da resposta, com um lugar guardado para o voucher atual
     // (`urlVoucher`), que entra com o tipo que a lista deu a ele (ou voucher, se não estiver nela).
     const escolhidas: string[] = [];

@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { and, eq, inArray, isNotNull, isNull, ne, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { MAXIMO_ARQUIVOS, OPERADORAS_INFOTERA, descricaoTrocada, gemeosAmbiguos, reChavear, reChavearGemeos, type OperadoraInfotera, type ReservaNormalizada, type TipoArquivoReserva } from "@/domain/infotera";
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { registrarAuditoria } from "@/server/auditoria";
@@ -116,7 +116,9 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
       valorTotal: r.valorTotal,
       consultadaEm: agora,
       erroConsulta: null,
-      arquivosIncompletos: r.classificacaoIncompleta,
+      // Uma vez inconclusiva, fica: a leitura seguinte é conclusiva sobre os próprios arquivos, não sobre os restritos
+      // que a inconclusiva deixou de guardar (um deles pode voltar como voucher). Só um vínculo novo começa do zero.
+      arquivosIncompletos: r.classificacaoIncompleta ? true : sql`${reservasOperadora.arquivosIncompletos}`,
     })
     .where(eq(reservasOperadora.id, vinculoId));
 
@@ -230,17 +232,25 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
     const atual = porHash.get(hash);
     if (!atual || atual.tipo === "voucher") porHash.set(hash, a);
   }
-  // A classificação restrita é guardada à parte das 40 linhas mostradas. Restrita que não coube na leitura entra como
-  // linha FORA DA LISTA (não aparece, não é copiada, não conta no teto); se a URL já tem linha, só o tipo é restringido.
-  const restritasFora = r.restritasForaDoTeto.filter((a) => a.url.startsWith("https://"));
-  if (restritasFora.length > 0) {
-    const unicas = new Map(restritasFora.map((a) => [hashUrl(a.url), a]));
-    await tx
-      .insert(reservasOperadoraArquivos)
-      .values([...unicas].map(([hash, a]) => ({ reservaOperadoraId: vinculoId, tipo: a.tipo, urlHash: hash, urlOrigem: a.url, foraDaLista: true })))
-      .onConflictDoUpdate({ target: [reservasOperadoraArquivos.reservaOperadoraId, reservasOperadoraArquivos.urlHash], set: { tipo: TIPO_MAIS_RESTRITO } });
-  }
-  if (porHash.size === 0) return [];
+  const { objetosSoltos, incompleta } = await gravarArquivos(tx, vinculoId, r, porHash);
+  if (incompleta) await tx.update(reservasOperadora).set({ arquivosIncompletos: true }).where(eq(reservasOperadora.id, vinculoId));
+  return objetosSoltos;
+}
+
+/**
+ * Lista de arquivos do vínculo (no máximo `MAXIMO_ARQUIVOS` linhas) e a memória, fora dela, das URLs restritas.
+ * `incompleta`: a memória não coube (`MAXIMO_FORA_DA_LISTA`); o vínculo passa a tratar voucher como restrito.
+ */
+async function gravarArquivos(
+  tx: Transacao,
+  vinculoId: string,
+  r: ReservaNormalizada,
+  porHash: Map<string, { tipo: TipoArquivoReserva; url: string }>,
+): Promise<{ objetosSoltos: string[]; incompleta: boolean }> {
+  const doVinculo = eq(reservasOperadoraArquivos.reservaOperadoraId, vinculoId);
+  const restritasFora = new Map(r.restritasForaDoTeto.filter((a) => a.url.startsWith("https://")).map((a) => [hashUrl(a.url), a]));
+  // As linhas da lista e as que têm a URL de algum arquivo desta leitura (as demais, fora da lista, só são contadas).
+  const deInteresse = [...porHash.keys(), ...restritasFora.keys()];
   const gravadosArq = await tx
     .select({
       id: reservasOperadoraArquivos.id,
@@ -250,53 +260,127 @@ async function gravarReservaSemTratar(tx: Transacao, vinculoId: string, r: Reser
       foraDaLista: reservasOperadoraArquivos.foraDaLista,
     })
     .from(reservasOperadoraArquivos)
-    .where(eq(reservasOperadoraArquivos.reservaOperadoraId, vinculoId))
+    .where(and(doVinculo, deInteresse.length > 0 ? or(eq(reservasOperadoraArquivos.foraDaLista, false), inArray(reservasOperadoraArquivos.urlHash, deInteresse)) : eq(reservasOperadoraArquivos.foraDaLista, false)))
     .orderBy(reservasOperadoraArquivos.criadoEm, reservasOperadoraArquivos.id);
+  const [{ quantas }] = await tx
+    .select({ quantas: sql<number>`count(*)::int` })
+    .from(reservasOperadoraArquivos)
+    .where(and(doVinculo, eq(reservasOperadoraArquivos.foraDaLista, true)));
+  let foraDaLista = quantas;
+  let incompleta = false;
+  const objetosSoltos: string[] = [];
+
+  // ANTES de mexer na lista: a linha que esta leitura classifica como restrita (mesmo fora do teto) deixa de ser
+  // voucher já. Sem isso ela poderia sair da lista como voucher (apagada) e a restrição se perderia.
+  for (const tipo of ["confirmacao", "contrato", "recibo"] as const) {
+    const alvos = gravadosArq.filter((a) => a.tipo === "voucher" && restritasFora.get(a.hash)?.tipo === tipo);
+    if (alvos.length === 0) continue;
+    await tx
+      .update(reservasOperadoraArquivos)
+      .set({ tipo })
+      .where(and(doVinculo, eq(reservasOperadoraArquivos.tipo, "voucher"), inArray(reservasOperadoraArquivos.id, alvos.map((a) => a.id))));
+    for (const a of alvos) a.tipo = tipo;
+  }
+
   const naLista = gravadosArq.filter((a) => !a.foraDaLista);
   const hashesNaLista = new Set(naLista.map((a) => a.hash));
   // O que desta leitura ainda não está na lista (URL nova, ou linha que estava fora dela), o voucher primeiro.
   const entram = [...porHash].filter(([hash]) => !hashesNaLista.has(hash)).sort((a, b) => Number(b[1].tipo === "voucher") - Number(a[1].tipo === "voucher"));
+  foraDaLista -= entram.filter(([hash]) => gravadosArq.some((a) => a.foraDaLista && a.hash === hash)).length;
   // Teto de `MAXIMO_ARQUIVOS` linhas na lista. Sem vaga, sai o que não está mais na reserva, nesta ordem: voucher sem
-  // cópia, voucher com cópia, documento restrito; em cada grupo, do mais antigo para o mais novo. O voucher que sai é
-  // apagado (o objeto da cópia é removido depois do commit). O documento restrito que sai NÃO é apagado: vai para fora
-  // da lista e continua guardando que a URL é restrita. Como tudo o que não está na leitura pode sair, sempre há lugar
-  // para os arquivos da leitura atual (ela mesma tem no máximo `MAXIMO_ARQUIVOS`), inclusive o voucher de hoje.
+  // cópia, voucher com cópia, documento restrito; em cada grupo, do mais antigo para o mais novo. Como tudo o que não
+  // está na leitura pode sair, sempre há lugar para os arquivos da leitura atual, inclusive o voucher de hoje.
+  // - O voucher que sai é apagado.
+  // - O documento restrito que sai NÃO é esquecido: a linha vai para fora da lista (sem a cópia) e continua guardando
+  //   que a URL é restrita. Se a memória fora da lista estiver cheia, a linha é apagada e a leitura fica `incompleta`.
+  // Os objetos das cópias saem do Storage depois do commit.
   const falta = naLista.length + entram.length - MAXIMO_ARQUIVOS;
   const antigos = naLista.filter((a) => !porHash.has(a.hash));
-  const ordemDeSaida = [
-    ...antigos.filter((a) => a.tipo === "voucher" && a.caminho === null),
-    ...antigos.filter((a) => a.tipo === "voucher" && a.caminho !== null),
-    ...antigos.filter((a) => a.tipo !== "voucher"),
-  ];
-  const saem = falta > 0 ? ordemDeSaida.slice(0, falta).map((a) => a.id) : [];
-  let objetosSoltos: string[] = [];
+  const saem = falta > 0
+    ? [
+        ...antigos.filter((a) => a.tipo === "voucher" && a.caminho === null),
+        ...antigos.filter((a) => a.tipo === "voucher" && a.caminho !== null),
+        ...antigos.filter((a) => a.tipo !== "voucher"),
+      ].slice(0, falta)
+    : [];
   if (saem.length > 0) {
-    // A linha pode ter sido reclassificada ou copiada entre a leitura acima e agora: o tipo é conferido de novo aqui,
-    // e o `returning` pega o caminho de uma cópia recém-terminada.
-    await tx
-      .update(reservasOperadoraArquivos)
-      .set({ foraDaLista: true })
-      .where(and(inArray(reservasOperadoraArquivos.id, saem), ne(reservasOperadoraArquivos.tipo, "voucher")));
-    const apagadas = await tx
-      .delete(reservasOperadoraArquivos)
-      .where(and(inArray(reservasOperadoraArquivos.id, saem), eq(reservasOperadoraArquivos.tipo, "voucher")))
-      .returning({ caminho: reservasOperadoraArquivos.caminho });
-    objetosSoltos = apagadas.map((a) => a.caminho).filter((c): c is string => c !== null);
+    const restritas = saem.filter((a) => a.tipo !== "voucher");
+    const cabem = restritas.slice(0, Math.max(0, MAXIMO_FORA_DA_LISTA - foraDaLista));
+    if (cabem.length < restritas.length) incompleta = true;
+    const guardar = new Set(cabem.map((a) => a.id));
+    // O tipo é conferido de novo no próprio comando (a linha pode ter sido restringida entre a leitura acima e agora:
+    // nesse caso ela não é apagada como voucher, só não sai desta vez).
+    if (guardar.size > 0) {
+      await tx
+        .update(reservasOperadoraArquivos)
+        .set({ foraDaLista: true, caminho: null, mime: null, tamanho: null, baixadoEm: null })
+        .where(and(inArray(reservasOperadoraArquivos.id, [...guardar]), ne(reservasOperadoraArquivos.tipo, "voucher")));
+      foraDaLista += guardar.size;
+    }
+    const apagar = saem.filter((a) => !guardar.has(a.id));
+    const vouchers = apagar.filter((a) => a.tipo === "voucher").map((a) => a.id);
+    const semMemoria = apagar.filter((a) => a.tipo !== "voucher").map((a) => a.id);
+    if (vouchers.length > 0) {
+      await tx.delete(reservasOperadoraArquivos).where(and(inArray(reservasOperadoraArquivos.id, vouchers), eq(reservasOperadoraArquivos.tipo, "voucher")));
+    }
+    if (semMemoria.length > 0) await tx.delete(reservasOperadoraArquivos).where(inArray(reservasOperadoraArquivos.id, semMemoria));
+    objetosSoltos.push(...saem.map((a) => a.caminho).filter((c): c is string => c !== null));
   }
   const vagas = MAXIMO_ARQUIVOS - (naLista.length - saem.length);
   if (entram.length > vagas) console.warn("Arquivos da reserva além do teto do vínculo ficaram de fora", { quantos: entram.length - vagas });
   // As que já estão na lista entram sempre (é aqui que o tipo é restringido); as outras, até onde há vaga. Quem entra
   // volta para a lista (`fora_da_lista = false`), mas o tipo restrito de uma linha nunca volta a voucher.
   const linhas = [...[...porHash].filter(([hash]) => hashesNaLista.has(hash)), ...entram.slice(0, Math.max(0, vagas))];
-  if (linhas.length === 0) return objetosSoltos;
-  await tx
-    .insert(reservasOperadoraArquivos)
-    .values(linhas.map(([hash, a]) => ({ reservaOperadoraId: vinculoId, tipo: a.tipo, urlHash: hash, urlOrigem: a.url })))
-    .onConflictDoUpdate({
-      target: [reservasOperadoraArquivos.reservaOperadoraId, reservasOperadoraArquivos.urlHash],
-      set: { tipo: TIPO_MAIS_RESTRITO, foraDaLista: false },
-    });
-  return objetosSoltos;
+  if (linhas.length > 0) {
+    await tx
+      .insert(reservasOperadoraArquivos)
+      .values(linhas.map(([hash, a]) => ({ reservaOperadoraId: vinculoId, tipo: a.tipo, urlHash: hash, urlOrigem: a.url })))
+      .onConflictDoUpdate({
+        target: [reservasOperadoraArquivos.reservaOperadoraId, reservasOperadoraArquivos.urlHash],
+        set: { tipo: TIPO_MAIS_RESTRITO, foraDaLista: false },
+      });
+  }
+
+  // Restrita que não coube na leitura e ainda não tem linha (as que têm já foram restringidas acima): entra FORA DA
+  // LISTA (não aparece, não é copiada, não conta no teto), até o limite da memória.
+  if (restritasFora.size > 0) {
+    const comLinha = new Set(gravadosArq.map((a) => a.hash));
+    const semLinha = [...restritasFora].filter(([hash]) => !comLinha.has(hash));
+    const cabem = semLinha.slice(0, Math.max(0, MAXIMO_FORA_DA_LISTA - foraDaLista));
+    if (cabem.length < semLinha.length) incompleta = true;
+    if (cabem.length > 0) {
+      await tx
+        .insert(reservasOperadoraArquivos)
+        .values(cabem.map(([hash, a]) => ({ reservaOperadoraId: vinculoId, tipo: a.tipo, urlHash: hash, urlOrigem: a.url, foraDaLista: true })))
+        .onConflictDoUpdate({ target: [reservasOperadoraArquivos.reservaOperadoraId, reservasOperadoraArquivos.urlHash], set: { tipo: TIPO_MAIS_RESTRITO } });
+    }
+  }
+  return { objetosSoltos, incompleta };
+}
+
+/** Quantas URLs restritas um vínculo guarda fora da lista (a memória da classificação não cresce sem fim). */
+export const MAXIMO_FORA_DA_LISTA = 2000;
+
+/**
+ * Quando a gravação da leitura falhou (ou a leitura veio vazia), a parte que restringe documentos entra assim mesmo,
+ * fora da transação: o arquivo que era voucher e a leitura classifica como restrito deixa de ser voucher, e uma
+ * leitura inconclusiva restringe os vouchers do vínculo. Não cria linha. Melhor esforço: nunca lança.
+ */
+export async function restringirArquivosDaLeitura(banco: typeof db, vinculoId: string, r: ReservaNormalizada): Promise<void> {
+  try {
+    const restritas = [...r.arquivos, ...r.restritasForaDoTeto].filter((a) => a.tipo !== "voucher" && a.url.startsWith("https://"));
+    for (const tipo of ["confirmacao", "contrato", "recibo"] as const) {
+      const hashes = [...new Set(restritas.filter((a) => a.tipo === tipo).map((a) => hashUrl(a.url)))];
+      if (hashes.length === 0) continue;
+      await banco
+        .update(reservasOperadoraArquivos)
+        .set({ tipo })
+        .where(and(eq(reservasOperadoraArquivos.reservaOperadoraId, vinculoId), eq(reservasOperadoraArquivos.tipo, "voucher"), inArray(reservasOperadoraArquivos.urlHash, hashes)));
+    }
+    if (r.classificacaoIncompleta) await banco.update(reservasOperadora).set({ arquivosIncompletos: true }).where(eq(reservasOperadora.id, vinculoId));
+  } catch (e) {
+    console.error("Falha ao restringir os arquivos da leitura", { code: erroSemDados(e).message });
+  }
 }
 
 /**
@@ -413,6 +497,26 @@ export async function vincularNa(
     throw erroSemDados(e);
   }
 
+  // A memória de documentos restritos acompanha a RESERVA, não o vínculo: desvincular e vincular de novo não a apaga
+  // (senão quem não pode ver um documento restrito poderia reabri-lo assim). O mesmo para a leitura inconclusiva.
+  await tx.execute(sql`
+    insert into reservas_operadora_arquivos (reserva_operadora_id, tipo, url_hash, url_origem, fora_da_lista)
+    select ${vinculoId}::uuid, x.tipo, x.url_hash, x.url_origem, true
+    from (
+      select distinct on (a.url_hash) a.tipo, a.url_hash, a.url_origem, a.criado_em
+      from reservas_operadora_arquivos a
+      join reservas_operadora antigo on antigo.id = a.reserva_operadora_id
+      where antigo.operadora = ${operadora} and antigo.reserva_id = ${reserva.reservaId} and antigo.id <> ${vinculoId}::uuid and a.tipo <> 'voucher'
+      order by a.url_hash, a.criado_em desc
+    ) x
+    order by x.criado_em desc
+    limit ${MAXIMO_FORA_DA_LISTA}
+    on conflict do nothing`);
+  await tx.execute(sql`
+    update reservas_operadora set arquivos_incompletos = true
+    where id = ${vinculoId}::uuid and exists (
+      select 1 from reservas_operadora antigo
+      where antigo.operadora = ${operadora} and antigo.reserva_id = ${reserva.reservaId} and antigo.id <> ${vinculoId}::uuid and antigo.arquivos_incompletos)`);
   await gravarReserva(tx, vinculoId, reserva, agora);
   for (const [chave, itemId] of associacoes) {
     await tx
@@ -459,6 +563,10 @@ export async function associarNa(
       fim: reservasOperadoraServicos.fim,
       localizador: reservasOperadoraServicos.localizador,
       status: reservasOperadoraServicos.status,
+      moeda: reservasOperadoraServicos.moeda,
+      valorNet: reservasOperadoraServicos.valorNet,
+      valorVenda: reservasOperadoraServicos.valorVenda,
+      comissao: reservasOperadoraServicos.comissao,
       viagemId: reservasOperadora.viagemId,
       desvinculadaEm: reservasOperadora.desvinculadaEm,
     })

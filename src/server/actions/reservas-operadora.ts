@@ -29,7 +29,7 @@ import { db } from "@/server/db/client";
 import { itensViagem, reservasOperadora, reservasOperadoraArquivos, reservasOperadoraServicos, viagens } from "@/server/db/schema";
 import { copiarArquivosDepois } from "@/server/infotera/depois";
 import { marcaDoServico, marcasDaReserva } from "@/server/infotera/previa";
-import { PERFIS_VINCULO, RESERVA_MUDOU, associarNa, desvincularNa, vincularNa, viagemPermitidaNa } from "@/server/infotera/vinculos";
+import { PERFIS_VINCULO, RESERVA_MUDOU, SERVICO_MUDOU, associarNa, desvincularNa, vincularNa, viagemPermitidaNa } from "@/server/infotera/vinculos";
 import { configInfotera, type ConfigInfotera } from "@/server/integracoes/config";
 import { clienteInfotera, destinoDoArquivo } from "@/server/integracoes/infotera";
 import { linkAssinado } from "@/server/storage";
@@ -82,8 +82,9 @@ const vincularSchema = z.object({
 const associarSchema = z.object({
   servicoId: z.string({ error: SERVICO_NAO_ENCONTRADO }).uuid(SERVICO_NAO_ENCONTRADO),
   itemId: itemId.nullable(),
-  // A marca da linha como a tela a mostrava (para recusar se a linha mudou depois).
-  marcaVista: z.string().max(64).optional(),
+  // A marca da linha como a tela a mostrava (para recusar se a linha mudou depois). Obrigatória: a conferência não é
+  // opcional para quem chama a ação.
+  marcaVista: z.string({ error: SERVICO_MUDOU }).max(64, SERVICO_MUDOU),
 });
 const idVinculo = z.string({ error: VINCULO_NAO_ENCONTRADO }).uuid(VINCULO_NAO_ENCONTRADO);
 const idArquivo = z.string({ error: ARQUIVO_NAO_ENCONTRADO }).uuid(ARQUIVO_NAO_ENCONTRADO);
