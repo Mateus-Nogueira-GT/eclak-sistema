@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { podeAcessar } from "@/domain/perfis";
 import { deveProteger, MATCHER_PROXY } from "@/server/proxy-caminhos";
 
-const ex = ["/login", "/login/", "/auth/confirmar", "/auth/confirmar/", "/logo-eclak.png", "/favicon.ico", "/_next/static/a.js", "/_next/image", "/api/cron/integracoes", "/api/cron/dailies", "/api/wooba/notificacao/abc", "/api/infotera/aviso/newage/x"];
-const guardados = ["/auth/confirmarx", "/auth", "/definir-senha", "/login-historico", "/loginx/a", "/logo-eclak.png.bak", "/fornecedores", "/", "/admin/usuarios", "/api/cronograma", "/api/cron", "/api/outra", "/x/api/cron/integracoes", "/api/wooba", "/api/wooba/notificacao", "/api/woobax/notificacao/abc", "/x/api/wooba/notificacao/abc", "/api/infotera", "/api/infotera/aviso", "/api/infoterax/aviso/x", "/x/api/infotera/aviso/newage/x"];
+const ex = ["/login", "/login/", "/auth/confirmar", "/auth/confirmar/", "/logo-eclak.png", "/favicon.ico", "/_next/static/a.js", "/_next/image", "/api/cron/integracoes", "/api/cron/dailies", "/api/wooba/notificacao/abc", "/api/infotera/aviso/newage/x", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/api/mcp", "/.well-known/oauth-authorization-server", "/api/mcp", "/api/oauth/token", "/api/oauth/registrar"];
+const guardados = ["/auth/confirmarx", "/auth", "/definir-senha", "/login-historico", "/loginx/a", "/logo-eclak.png.bak", "/fornecedores", "/", "/admin/usuarios", "/api/cronograma", "/api/cron", "/api/outra", "/x/api/cron/integracoes", "/api/wooba", "/api/wooba/notificacao", "/api/woobax/notificacao/abc", "/x/api/wooba/notificacao/abc", "/api/infotera", "/api/infotera/aviso", "/api/infoterax/aviso/x", "/x/api/infotera/aviso/newage/x", "/conector/autorizar", "/api/mcpx", "/api/oauthx", "/x/api/mcp"];
 
 describe("exclusões do proxy", () => {
   const re = new RegExp("^" + MATCHER_PROXY + "$");

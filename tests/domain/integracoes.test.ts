@@ -12,7 +12,7 @@ import {
   linkHttps,
   rotuloDoErro,
 } from "@/domain/integracoes";
-import { VARIAVEIS, configDrive, configIA, estadoIntegracao } from "@/server/integracoes/config";
+import { VARIAVEIS, configConector, configDrive, configIA, estadoIntegracao } from "@/server/integracoes/config";
 import { ErroIntegracao, chamar, type Buscar } from "@/server/integracoes/http";
 
 const MIN = 60_000;
@@ -20,7 +20,7 @@ const t = new Date("2027-01-10T12:00:00.000Z");
 
 describe("constantes", () => {
   it("valores exatos", () => {
-    expect(INTEGRACOES).toEqual(["drive", "ia", "hotelaria", "agendador", "wooba_aereo", "wooba_vendas", "infotera_newage"]);
+    expect(INTEGRACOES).toEqual(["drive", "ia", "hotelaria", "agendador", "wooba_aereo", "wooba_vendas", "infotera_newage", "conector_claude"]);
     expect(INTEGRACOES_FILA).toEqual(["drive"]);
     expect(SITUACOES_ENVIO).toEqual(["pendente", "enviando", "enviado", "falhou"]);
     expect(MAX_TENTATIVAS).toBe(6);
@@ -273,5 +273,35 @@ describe("ambiente dos testes (tests/setup-env.ts)", () => {
     const { VARIAVEIS_DE_INTEGRACAO } = await import("../setup-env");
     for (const nome of Object.values(VARIAVEIS).flat()) expect(VARIAVEIS_DE_INTEGRACAO).toContain(nome);
     for (const nome of VARIAVEIS_DE_INTEGRACAO) expect(ambiente[nome]).toBe("");
+  });
+});
+
+describe("configConector", () => {
+  const ok = { CONECTOR_CLAUDE_LIGADO: "1", NEXT_PUBLIC_SITE_URL: "https://x.test/" };
+  it("liga com 1 e site https", () => {
+    expect(configConector(ok)).toEqual({ site: "https://x.test", recurso: "https://x.test/api/mcp", emissor: "https://x.test" });
+  });
+  it("loopback http liga", () => {
+    expect(configConector({ ...ok, NEXT_PUBLIC_SITE_URL: "http://127.0.0.1:3100" })?.recurso).toBe("http://127.0.0.1:3100/api/mcp");
+  });
+  it.each([["0"], [""], ["true"]])("ligado=%j desliga", (v) => {
+    expect(configConector({ ...ok, CONECTOR_CLAUDE_LIGADO: v })).toBeNull();
+  });
+  it("site http não loopback ou ausente desliga", () => {
+    expect(configConector({ ...ok, NEXT_PUBLIC_SITE_URL: "http://x.test" })).toBeNull();
+    expect(configConector({ CONECTOR_CLAUDE_LIGADO: "1" })).toBeNull();
+  });
+  it("estado: nomes que faltam ou são inválidos", () => {
+    expect(VARIAVEIS.conector_claude).toEqual(["CONECTOR_CLAUDE_LIGADO"]);
+    expect(estadoIntegracao("conector_claude", ok)).toEqual({ configurada: true, faltam: [] });
+    expect(estadoIntegracao("conector_claude", {}).faltam).toEqual(["CONECTOR_CLAUDE_LIGADO"]);
+    expect(estadoIntegracao("conector_claude", { ...ok, CONECTOR_CLAUDE_LIGADO: "0" })).toEqual({
+      configurada: false,
+      faltam: ["CONECTOR_CLAUDE_LIGADO (use 1)"],
+    });
+    expect(estadoIntegracao("conector_claude", { ...ok, NEXT_PUBLIC_SITE_URL: "http://x.test" })).toEqual({
+      configurada: false,
+      faltam: ["NEXT_PUBLIC_SITE_URL (precisa começar com https://)"],
+    });
   });
 });

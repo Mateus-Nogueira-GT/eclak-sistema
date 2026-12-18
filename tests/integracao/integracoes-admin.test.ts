@@ -105,7 +105,7 @@ describe("obterIntegracoes", () => {
   it("tudo desligado: os sete cartões (sem o Trello), com os nomes das variáveis que faltam e sem teste; fila vazia", async () => {
     const r = await comSessao(diretor.id, () => obterIntegracoes());
     expect(r.cartoes.map((c) => c.integracao)).toEqual([...INTEGRACOES]);
-    expect(r.cartoes.map((c) => c.integracao)).toEqual(["drive", "ia", "hotelaria", "agendador", "wooba_aereo", "wooba_vendas", "infotera_newage"]);
+    expect(r.cartoes.map((c) => c.integracao)).toEqual(["drive", "ia", "hotelaria", "agendador", "wooba_aereo", "wooba_vendas", "infotera_newage", "conector_claude"]);
     const por = Object.fromEntries(r.cartoes.map((c) => [c.integracao, c]));
     expect(por.drive.estado.faltam).toEqual(["GOOGLE_SA_EMAIL", "GOOGLE_SA_CHAVE", "GOOGLE_DRIVE_PASTA_RAIZ_ID"]);
     expect(por.ia.estado.faltam).toEqual(["OPENROUTER_API_KEY"]);

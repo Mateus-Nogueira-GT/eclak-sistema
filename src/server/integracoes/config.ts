@@ -27,6 +27,8 @@ export const VARIAVEIS: Record<Integracao, readonly string[]> = {
     "INFOTERA_NEWAGE_AGENCIA",
     "INFOTERA_NEWAGE_FORNECEDOR_ID",
   ],
+  // `NEXT_PUBLIC_SITE_URL` não entra aqui (os testes zeram toda variável desta lista); a regra dele é extra, abaixo.
+  conector_claude: ["CONECTOR_CLAUDE_LIGADO"],
 };
 
 export const IA_MODELO_PADRAO = "openai/gpt-6.2-sol";
@@ -47,6 +49,7 @@ export function estadoIntegracao(
   // Infotera: preenchida mas com valor que desliga a integração (sem isto o cartão diria "Ligada" e a seção sumiria
   // das viagens sem explicação). Só o nome da variável e a regra; o valor nunca sai daqui.
   if (i === "infotera_newage" && faltam.length === 0) faltam.push(...invalidasDaInfotera("newage", env));
+  if (i === "conector_claude" && faltam.length === 0) faltam.push(...invalidasDoConector(env));
   return { configurada: nomes.length > 0 && faltam.length === 0, faltam };
 }
 
@@ -58,6 +61,14 @@ function invalidasDaInfotera(op: OperadoraInfotera, env: Ambiente): string[] {
   if (!urlBaseIntegracao(ler(env, `${p}URL`))) invalidas.push(`${p}URL (precisa começar com https://)`);
   if (!/^\d+$/.test(ler(env, `${p}AGENCIA`) ?? "")) invalidas.push(`${p}AGENCIA (só dígitos)`);
   if (!UUID.test(ler(env, `${p}FORNECEDOR_ID`) ?? "")) invalidas.push(`${p}FORNECEDOR_ID (o id do fornecedor no cadastro, um uuid)`);
+  return invalidas;
+}
+
+function invalidasDoConector(env: Ambiente): string[] {
+  const invalidas: string[] = [];
+  const ligado = ler(env, "CONECTOR_CLAUDE_LIGADO");
+  if (ligado !== null && ligado !== "1") invalidas.push("CONECTOR_CLAUDE_LIGADO (use 1)");
+  if (!urlBaseIntegracao(ler(env, "NEXT_PUBLIC_SITE_URL"))) invalidas.push("NEXT_PUBLIC_SITE_URL (precisa começar com https://)");
   return invalidas;
 }
 
@@ -209,4 +220,15 @@ export function configInfotera(op: OperadoraInfotera, env: Ambiente = process.en
     // `http://` só passa em `urlBaseIntegracao` quando é loopback (servidor falso local): só aí o intervalo pode ser 0.
     intervaloMs: intervaloDe(ler(env, "INFOTERA_INTERVALO_MS"), url.startsWith("http://")),
   };
+}
+
+// Conector do Claude (spec 2026-12-18-conector-claude-pesquisa-hoteis). Liga com `CONECTOR_CLAUDE_LIGADO=1` e um
+// `NEXT_PUBLIC_SITE_URL` válido (https, ou loopback http nos testes): é a base de todas as URLs públicas do OAuth/MCP.
+
+export type ConfigConector = { site: string; recurso: string; emissor: string };
+
+export function configConector(env: Ambiente = process.env): ConfigConector | null {
+  if (ler(env, "CONECTOR_CLAUDE_LIGADO") !== "1") return null;
+  const site = urlBaseIntegracao(ler(env, "NEXT_PUBLIC_SITE_URL"));
+  return site ? { site, recurso: `${site}/api/mcp`, emissor: site } : null;
 }

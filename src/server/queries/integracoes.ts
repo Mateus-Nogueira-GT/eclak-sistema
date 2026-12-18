@@ -47,6 +47,10 @@ const NOMES: Record<Integracao, { nome: string; descricao: string }> = {
     nome: "Infotera: reservas da New Age",
     descricao: "Vincula às viagens as reservas feitas no portal da New Age (Infotravel). Só leitura.",
   },
+  conector_claude: {
+    nome: "Conector do Claude",
+    descricao: "Permite que o Claude de cada pessoa leia viagens e salve pesquisas de hotéis.",
+  },
   agendador: {
     nome: "Agendador",
     descricao: "Chama o sistema em horários fixos para mandar o que ficou na fila e gerar os dailies.",

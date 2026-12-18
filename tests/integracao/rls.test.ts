@@ -238,6 +238,11 @@ describe("RLS: anon não lê nada", () => {
     "reservas_operadora_arquivos",
     "reservas_operadora_restricoes",
     "reservas_operadora_memoria",
+    "conector_clientes",
+    "conector_codigos",
+    "conector_concessoes",
+    "conector_tokens",
+    "pesquisas_hoteis",
   ]) {
     it(`anon não enxerga linhas de ${tabela}`, async () => {
       const { data, error } = await anon().from(tabela).select("*");
@@ -266,7 +271,7 @@ describe("RLS: anon não lê nada", () => {
   });
 
   it("tabelas das integrações com RLS ligado", async () => {
-    const tabelas = ["integracao_envios", "ia_usos", "chat_acoes", "chat_anexos", "reservas_operadora", "reservas_operadora_servicos", "reservas_operadora_arquivos", "reservas_operadora_restricoes", "reservas_operadora_memoria"];
+    const tabelas = ["integracao_envios", "ia_usos", "chat_acoes", "chat_anexos", "reservas_operadora", "reservas_operadora_servicos", "reservas_operadora_arquivos", "reservas_operadora_restricoes", "reservas_operadora_memoria", "conector_clientes", "conector_codigos", "conector_concessoes", "conector_tokens", "pesquisas_hoteis"];
     const rs = await sql<{ relname: string; relrowsecurity: boolean }[]>`
       select relname, relrowsecurity from pg_class where relnamespace = 'public'::regnamespace and relname in ${sql(tabelas)}`;
     expect(rs.map((r) => [r.relname, r.relrowsecurity]).sort()).toEqual(tabelas.map((t) => [t, true]).sort());
@@ -320,7 +325,7 @@ describe("RLS: anon não lê nada", () => {
     const aut = anon();
     const login = await aut.auth.signInWithPassword({ email: u.email, password: u.senha });
     expect(login.error).toBeNull();
-    for (const tabela of ["reservas_operadora", "reservas_operadora_servicos", "reservas_operadora_arquivos", "reservas_operadora_restricoes", "reservas_operadora_memoria"] as const) {
+    for (const tabela of ["reservas_operadora", "reservas_operadora_servicos", "reservas_operadora_arquivos", "reservas_operadora_restricoes", "reservas_operadora_memoria", "conector_clientes", "conector_codigos", "conector_concessoes", "conector_tokens", "pesquisas_hoteis"] as const) {
       const sel = await aut.from(tabela).select("*");
       expect(sel.error ? [] : sel.data).toEqual([]);
     }

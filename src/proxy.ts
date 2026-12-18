@@ -5,7 +5,7 @@ import { usuarioAtivoPorId } from "@/server/auth";
 import { deveProteger } from "@/server/proxy-caminhos";
 
 // Caminhos que qualquer usuário ativo acessa (a página "/" decide o destino por perfil).
-const LIVRES_LOGADO = new Set(["/", "/sem-acesso", "/definir-senha"]);
+const LIVRES_LOGADO = new Set(["/", "/sem-acesso", "/definir-senha", "/conector/autorizar"]);
 
 export async function proxy(request: NextRequest) {
   if (!deveProteger(request.nextUrl.pathname)) return NextResponse.next();
@@ -35,6 +35,12 @@ export async function proxy(request: NextRequest) {
     },
   );
 
+  // Quem vai autorizar o conector volta para a mesma página depois do login.
+  const paraLogin = () => {
+    const { pathname, search } = request.nextUrl;
+    return pathname.startsWith("/conector/") ? `/login?volta=${encodeURIComponent(pathname + search)}` : "/login";
+  };
+
   const redirecionar = (caminho: string) => {
     const r = NextResponse.redirect(new URL(caminho, request.url));
     for (const c of cookiesNovos) r.cookies.set(c.name, c.value, c.options);
@@ -44,7 +50,7 @@ export async function proxy(request: NextRequest) {
 
   // Valida o token no servidor de Auth (não confia só no cookie).
   const { data } = await supabase.auth.getUser();
-  if (!data.user) return redirecionar("/login");
+  if (!data.user) return redirecionar(paraLogin());
 
   // Perfil e `ativo` vêm sempre do banco.
   const usuario = await usuarioAtivoPorId(data.user.id);
@@ -63,6 +69,6 @@ export async function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     // Literal exigido pelo Next; testado contra MATCHER_PROXY em tests/domain/proxy-caminhos.test.ts.
-    "/((?!_next/static|_next/image|favicon\\.ico$|logo-eclak\\.png$|login(?:/|$)|auth/confirmar(?:/|$)|api/cron/|api/wooba/notificacao/|api/infotera/aviso/).*)",
+    "/((?!_next/static|_next/image|favicon\\.ico$|logo-eclak\\.png$|login(?:/|$)|auth/confirmar(?:/|$)|api/cron/|api/wooba/notificacao/|api/infotera/aviso/|\\.well-known/|api/mcp(?:/|$)|api/oauth/).*)",
   ],
 };
