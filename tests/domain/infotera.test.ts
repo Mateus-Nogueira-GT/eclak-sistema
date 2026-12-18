@@ -317,6 +317,15 @@ describe("normalizarReserva", () => {
     // Só de tipo desconhecido (sem ser voucher em lugar nenhum): continua fora da lista.
     expect(arquivos({ attachments: [{ type: "INVOICE", url: U }] })).toEqual([]);
   });
+  it("revisão de 960ea6b: a mesma URL escrita de outro jeito (caixa do esquema e do host, :443) é o mesmo arquivo", () => {
+    const r = normalizarReserva({
+      id: 60,
+      status: "CONFIRMED",
+      urlVoucher: "https://a.test/doc.pdf",
+      attachments: [{ type: "CONFIRMATION", url: "HTTPS://A.TEST:443/doc.pdf" }, { type: "VOUCHER", url: "https://a.test/doc.pdf" }],
+    })!;
+    expect(r.arquivos).toEqual([{ tipo: "confirmacao", url: "https://a.test/doc.pdf" }]);
+  });
   it("3ª passada: venda presente mas ilegível em todas as tarifas não deixa o net passar por custo", () => {
     const x = normalizarReserva({
       id: 32,

@@ -139,10 +139,6 @@ export async function consultarVinculo(vinculoId: string, buscar: Buscar = fetch
   let objetosSoltos: string[] = [];
   try {
     gravado = await db.transaction(async (tx) => {
-      // Primeiro a memória da classificação dos documentos (é da reserva): toda leitura válida contribui, inclusive a
-      // que vai ser descartada logo abaixo por estar fora de ordem, a vazia e a de um vínculo já desfeito. A memória só
-      // restringe, então a ordem das leituras não importa para ela.
-      await guardarRestricoesNa(tx, alvo.operadora, r);
       // Pode ter sido desvinculado, ou outra consulta mais nova pode ter gravado, durante a chamada externa.
       const [linha] = await tx
         .select({
@@ -155,6 +151,11 @@ export async function consultarVinculo(vinculoId: string, buscar: Buscar = fetch
         .from(reservasOperadora)
         .where(ativo)
         .for("update");
+      // Depois da trava da linha do vínculo (a mesma ordem do `vincularNa`: vínculo, depois memória), a memória da
+      // classificação dos documentos, que é da reserva: toda leitura válida contribui, inclusive a que vai ser descartada
+      // logo abaixo por estar fora de ordem, a vazia e a de um vínculo já desfeito. A memória só restringe, então a ordem
+      // das leituras não importa para ela.
+      await guardarRestricoesNa(tx, alvo.operadora, r);
       if (!linha) return "desvinculado";
       statusGravado = linha.status;
       if (linha.gravada >= v.vez) return "superada";
@@ -191,7 +192,7 @@ export async function consultarVinculo(vinculoId: string, buscar: Buscar = fetch
     // O que travou foi um dado de serviço ou arquivo: a memória da classificação entra sozinha (independente dos
     // serviços; se nem ela entrar, a reserva fica com a memória incompleta e o voucher restrito), e o status da reserva
     // entra assim mesmo (o aviso de reserva cancelada depende dele), com o erro à vista.
-    await lembrarRestricoes(db, alvo.operadora, r);
+    await lembrarRestricoes(db, alvo.operadora, r, { seFalhar: "marcarIncompleta" });
     await aplicarMemoria(vinculoId);
     await gravarSoOStatus(vinculoId, r.status, v.vez);
     await marcarErro(vinculoId, "servidor", agora, v.vez);

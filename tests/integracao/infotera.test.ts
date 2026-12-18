@@ -2131,6 +2131,19 @@ describe("quarta revisão de 18/12/2026", () => {
     await continuaRestrita(id, N);
   });
 
+  it("revisão de 960ea6b: erro passageiro ao guardar a memória numa leitura de TELA não esconde os vouchers da reserva para sempre", async () => {
+    await db.execute(sql`alter table reservas_operadora_restricoes add constraint teste_falha check (false) not valid`);
+    try {
+      usarServidor(servidorFalso());
+      const previa = await como(c.consultor, () => previaDoVinculo(c.viagem.id, "newage", "778213"));
+      expect(previa.ok).toBe(true);
+    } finally {
+      await db.execute(sql`alter table reservas_operadora_restricoes drop constraint teste_falha`);
+    }
+    await vinculoOk();
+    expect((await doConsultor()).arquivos.map((a) => a.tipo)).toEqual(["voucher"]);
+  });
+
   it("P2: cópia que termina depois de o documento sair da lista não fica guardada nem deixa objeto solto no Storage", async () => {
     const id = await vinculoOk();
     const conf = (i: number) => `https://voucher.exemplo.test/conf/${i}.pdf`;

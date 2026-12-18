@@ -30,15 +30,22 @@ function restricoesDa(r: ReservaNormalizada): [string, "confirmacao" | "contrato
   return [...porHash].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
-/** Marca a memória da reserva como incompleta (para sempre). */
+/**
+ * Marca a memória da reserva como incompleta (para sempre). Já marcada, não toca na linha (nem a trava): quem só
+ * confirmaria o que já está gravado não disputa a trava com outro escritor da mesma reserva.
+ */
 export async function marcarMemoriaIncompletaNa(banco: Banco, operadora: OperadoraInfotera, reservaId: string): Promise<void> {
+  await banco.insert(reservasOperadoraMemoria).values({ operadora, reservaId, incompleta: true }).onConflictDoNothing();
   await banco
-    .insert(reservasOperadoraMemoria)
-    .values({ operadora, reservaId, incompleta: true })
-    .onConflictDoUpdate({
-      target: [reservasOperadoraMemoria.operadora, reservasOperadoraMemoria.reservaId],
-      set: { incompleta: true, atualizadoEm: sql`now()` },
-    });
+    .update(reservasOperadoraMemoria)
+    .set({ incompleta: true, atualizadoEm: sql`now()` })
+    .where(
+      and(
+        eq(reservasOperadoraMemoria.operadora, operadora),
+        eq(reservasOperadoraMemoria.reservaId, reservaId),
+        eq(reservasOperadoraMemoria.incompleta, false),
+      ),
+    );
 }
 
 /**
@@ -76,19 +83,31 @@ export async function guardarRestricoesNa(banco: Banco, operadora: OperadoraInfo
 }
 
 /**
- * `guardarRestricoesNa` fora de qualquer transação, para os caminhos em que a leitura não é gravada (prévia, busca,
- * lista das recentes, falha ao gravar). Se nem isso der, tenta ao menos marcar a memória como incompleta (a leitura
- * podia trazer uma restrição nova). Nunca lança.
+ * `guardarRestricoesNa` fora de qualquer transação, para os caminhos em que a leitura não é gravada. Nunca lança.
+ * - Leitura de TELA (prévia, busca, lista das recentes): a falha só vai para o log. A tela não grava linha de arquivo, e
+ *   o vínculo relê a reserva e guarda a memória na mesma transação das linhas; marcar a reserva como incompleta (para
+ *   sempre) por um erro passageiro numa tela esconderia os vouchers dela sem necessidade.
+ * - Leitura de um VÍNCULO que não pôde ser gravada (`seFalhar: "marcarIncompleta"`): a leitura podia trazer uma
+ *   restrição nova para uma linha "voucher" que já existe; se a memória não entra, tenta ao menos marcar a reserva
+ *   como incompleta (voucher restrito). Garantia real: nenhuma linha NOVA nasce sem a memória (mesma transação). Uma
+ *   linha voucher JÁ gravada só continua aberta se o banco recusar as duas gravações (a memória e a marca), ou seja, se
+ *   estiver fora do ar justo na única leitura que restringia aquela URL.
  */
-export async function lembrarRestricoes(banco: typeof db, operadora: OperadoraInfotera, r: ReservaNormalizada): Promise<void> {
+export async function lembrarRestricoes(
+  banco: typeof db,
+  operadora: OperadoraInfotera,
+  r: ReservaNormalizada,
+  opcoes: { seFalhar?: "registrar" | "marcarIncompleta" } = {},
+): Promise<void> {
   try {
     await guardarRestricoesNa(banco, operadora, r);
   } catch (e) {
     console.error("Falha ao guardar a classificação dos arquivos da reserva", { code: (e as { code?: string } | null)?.code ?? "desconhecido" });
+    if (opcoes.seFalhar !== "marcarIncompleta") return;
     try {
       await marcarMemoriaIncompletaNa(banco, operadora, r.reservaId);
     } catch {
-      // Banco fora: nenhuma linha de arquivo é gravada sem a memória (é a mesma transação), então nada abre.
+      console.error("Falha ao marcar a memória da reserva como incompleta");
     }
   }
 }

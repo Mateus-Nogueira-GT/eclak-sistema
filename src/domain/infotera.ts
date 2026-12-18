@@ -702,11 +702,20 @@ export const MAXIMO_ARQUIVOS = 40;
 const MAXIMO_ANEXOS_LIDOS = 50_000;
 const MAXIMO_RESTRITAS_FORA = 2000;
 
-function ehHttps(u: string): boolean {
+/**
+ * URL de arquivo na forma canônica (`new URL(...).href`: esquema e host em minúsculas, sem a porta padrão, caminho
+ * normalizado), só `https:`. A identidade de um arquivo é a URL: duas grafias do mesmo endereço ("HTTPS://A.TEST:443/x"
+ * e "https://a.test/x") têm de dar a mesma linha e o mesmo hash na memória da classificação, senão uma restrição numa
+ * grafia não valeria para a outra.
+ */
+function urlDeArquivo(v: unknown): string | null {
+  const t = texto(v, MAXIMO_URL);
+  if (!t) return null;
   try {
-    return new URL(u).protocol === "https:";
+    const u = new URL(t);
+    return u.protocol === "https:" && u.href.length <= MAXIMO_URL ? u.href : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -739,17 +748,16 @@ export function normalizarReserva(json: unknown): ReservaNormalizada | null {
       .map((o) => {
         // O tipo vale em qualquer caixa ("confirmation" é CONFIRMATION).
         const nome = typeof o?.type === "string" ? o.type.trim().toUpperCase() : "";
-        return { tipo: Object.hasOwn(TIPO_ARQUIVO, nome) ? TIPO_ARQUIVO[nome] : undefined, url: texto(o?.url, MAXIMO_URL) };
+        return { tipo: Object.hasOwn(TIPO_ARQUIVO, nome) ? TIPO_ARQUIVO[nome] : undefined, url: urlDeArquivo(o?.url) };
       })
-      .filter((a): a is { tipo: TipoArquivoReserva | undefined; url: string } => a.url !== null && ehHttps(a.url));
+      .filter((a): a is { tipo: TipoArquivoReserva | undefined; url: string } => a.url !== null);
     const anexos = lidos.filter((a): a is { tipo: TipoArquivoReserva; url: string } => a.tipo !== undefined);
     const tipoPorUrl = new Map<string, TipoArquivoReserva>();
     for (const a of anexos) {
       const atual = tipoPorUrl.get(a.url);
       if (atual === undefined || atual === "voucher") tipoPorUrl.set(a.url, a.tipo);
     }
-    const urlVoucher = texto(r.urlVoucher, MAXIMO_URL);
-    const voucher = urlVoucher && ehHttps(urlVoucher) ? urlVoucher : null;
+    const voucher = urlDeArquivo(r.urlVoucher);
     // Anexo de tipo que o sistema não conhece não entra na lista. Mas, se a mesma URL também é um voucher, não se sabe
     // o que o documento é: ele fica restrito (como confirmação), em vez de aberto a todos por falta de classificação.
     for (const a of lidos) {
