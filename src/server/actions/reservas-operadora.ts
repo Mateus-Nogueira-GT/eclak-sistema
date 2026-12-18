@@ -1,0 +1,297 @@
+"use server";
+
+import { and, asc, eq, isNull } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { hojeEmCuiaba } from "@/domain/clientes";
+import {
+  CONCORRENCIA_RECENTES,
+  DIAS_RECENTES,
+  LIMITE_RECENTES,
+  NOME_OPERADORA,
+  OPERADORAS_INFOTERA,
+  resumoDaReserva,
+  sugerirItem,
+  type OperadoraInfotera,
+  type PreviaDoVinculo,
+  type ReservaNormalizada,
+  type ResumoReserva,
+} from "@/domain/infotera";
+import { ROTULO_CLASSE_ERRO, linkHttps, type ClasseErro } from "@/domain/integracoes";
+import { PERFIS_GERAIS } from "@/domain/perfis";
+import { somarDias } from "@/domain/venda";
+import { comPerfil } from "@/server/acesso";
+import type { UsuarioAtual } from "@/server/auth";
+import { db } from "@/server/db/client";
+import { itensViagem, reservasOperadora, reservasOperadoraArquivos, reservasOperadoraServicos, viagens } from "@/server/db/schema";
+import { copiarArquivosDepois } from "@/server/infotera/depois";
+import { PERFIS_VINCULO, associarNa, desvincularNa, vincularNa, viagemPermitidaNa } from "@/server/infotera/vinculos";
+import { configInfotera, type ConfigInfotera } from "@/server/integracoes/config";
+import { clienteInfotera } from "@/server/integracoes/infotera";
+import { linkAssinado } from "@/server/storage";
+
+// Só as Server Actions são exportadas (todo export de um arquivo "use server" vira endpoint).
+//
+// Reservas das operadoras (Infotera/New Age) na viagem (spec §6.3). Ordem em toda action que chama a operadora:
+// perfil → zod → integração ligada → viagem permitida (R-I3) → chamada externa. Nada do cliente é confiado além de
+// `viagemId`, `operadora`, `reservaId` e `associacoes`: o detalhe é sempre relido da operadora, FORA da transação; a
+// cópia dos arquivos vai para depois do commit (`after()`). Resumo e prévia nunca levam valor nem URL de arquivo.
+
+type Falha = { ok: false; erro: string };
+const falha = (erro: string): Falha => ({ ok: false, erro });
+
+const VINCULO = [...PERFIS_VINCULO];
+const DESLIGADA = "Integração com a New Age desligada";
+const SO_DIGITOS = "Digite só os números da reserva";
+const VIAGEM_NAO_ENCONTRADA = "Viagem não encontrada";
+const ITEM_NAO_ENCONTRADO = "Item não encontrado na viagem";
+const SERVICO_NAO_ENCONTRADO = "Serviço não encontrado";
+const VINCULO_NAO_ENCONTRADO = "Vínculo não encontrado";
+const ARQUIVO_NAO_ENCONTRADO = "Arquivo não encontrado";
+
+// Operadora desconhecida = integração desligada (não diz quais existem).
+const operadora = z.enum(OPERADORAS_INFOTERA, { error: DESLIGADA });
+const viagemId = z.string({ error: VIAGEM_NAO_ENCONTRADA }).uuid(VIAGEM_NAO_ENCONTRADA);
+const numero = z
+  .string({ error: SO_DIGITOS })
+  .trim()
+  .regex(/^\d{1,20}$/, SO_DIGITOS);
+const itemId = z.string({ error: ITEM_NAO_ENCONTRADO }).uuid(ITEM_NAO_ENCONTRADO);
+
+const leituraSchema = z.object({ viagemId, operadora });
+const numeroSchema = z.object({ viagemId, operadora, numero });
+const vincularSchema = z.object({
+  viagemId,
+  operadora,
+  reservaId: numero,
+  associacoes: z
+    .record(z.string().max(300), itemId.nullable(), { error: ITEM_NAO_ENCONTRADO })
+    .refine((a) => Object.keys(a).length <= 200, ITEM_NAO_ENCONTRADO),
+});
+const associarSchema = z.object({
+  servicoId: z.string({ error: SERVICO_NAO_ENCONTRADO }).uuid(SERVICO_NAO_ENCONTRADO),
+  itemId: itemId.nullable(),
+});
+const idVinculo = z.string({ error: VINCULO_NAO_ENCONTRADO }).uuid(VINCULO_NAO_ENCONTRADO);
+const idArquivo = z.string({ error: ARQUIVO_NAO_ENCONTRADO }).uuid(ARQUIVO_NAO_ENCONTRADO);
+
+const primeiraMensagem = (e: z.ZodError, padrao: string) => e.issues[0]?.message ?? padrao;
+
+/**
+ * Mensagem da falha da operadora: só o rótulo da classe (nunca URL, token ou corpo da resposta). No detalhe, a recusa
+ * (404 e afins) é a reserva que não existe para a agência.
+ */
+function erroDaOperadora(op: OperadoraInfotera, classe: ClasseErro, noDetalhe: boolean): Falha {
+  if (noDetalhe && classe === "recusado") return falha(`Reserva não encontrada na ${NOME_OPERADORA[op]}`);
+  return falha(`Não foi possível consultar a ${NOME_OPERADORA[op]} (${ROTULO_CLASSE_ERRO[classe]})`);
+}
+
+type Cliente = ReturnType<typeof clienteInfotera>;
+
+/** Integração ligada e viagem permitida para este usuário; só então a operadora pode ser chamada. */
+async function prontoParaLer(u: UsuarioAtual, op: OperadoraInfotera, viagem: string): Promise<{ ok: true; cfg: ConfigInfotera; cliente: Cliente } | Falha> {
+  const cfg = configInfotera(op);
+  if (!cfg) return falha(DESLIGADA);
+  const permitida = await viagemPermitidaNa(db, u, viagem);
+  if (!permitida.ok) return permitida;
+  return { ok: true, cfg, cliente: clienteInfotera(cfg) };
+}
+
+/** Detalhe relido da operadora, conferindo que é a reserva pedida. */
+async function lerDetalhe(cliente: Cliente, op: OperadoraInfotera, reservaId: string): Promise<{ ok: true; reserva: ReservaNormalizada } | Falha> {
+  const d = await cliente.detalhe(reservaId);
+  if (!d.ok) return erroDaOperadora(op, d.classe, true);
+  if (d.reserva.reservaId !== reservaId) return erroDaOperadora(op, "servidor", true);
+  return d;
+}
+
+/** `fn` sobre cada item com no máximo `limite` ao mesmo tempo, mantendo a ordem. Falha de um item vira `null`. */
+async function comLimite<T, R>(itens: T[], limite: number, fn: (t: T) => Promise<R>): Promise<(R | null)[]> {
+  const saida: (R | null)[] = new Array(itens.length).fill(null);
+  let proximo = 0;
+  const trabalhador = async () => {
+    while (proximo < itens.length) {
+      const i = proximo++;
+      try {
+        saida[i] = await fn(itens[i]);
+      } catch {
+        saida[i] = null;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limite, itens.length) }, trabalhador));
+  return saida;
+}
+
+const revalidarViagem = (id: string) => revalidatePath(`/viagens/${id}`);
+
+/**
+ * Lista das recentes (R-I6): reservas criadas nos últimos 60 dias (Cuiabá), sem as já vinculadas a viagem não
+ * excluída, das 20 de maior número, com o detalhe lido 2 por vez. Detalhe que falha é pulado.
+ */
+export async function reservasRecentes(viagemIdEntrada: string, operadoraEntrada: string) {
+  return comPerfil(VINCULO, async (u): Promise<{ ok: true; reservas: ResumoReserva[] } | Falha> => {
+    const e = leituraSchema.safeParse({ viagemId: viagemIdEntrada, operadora: operadoraEntrada });
+    if (!e.success) return falha(primeiraMensagem(e.error, DESLIGADA));
+    const { operadora: op } = e.data;
+    const pronto = await prontoParaLer(u, op, e.data.viagemId);
+    if (!pronto.ok) return pronto;
+
+    const hoje = hojeEmCuiaba();
+    const lista = await pronto.cliente.listarIds(somarDias(hoje, -DIAS_RECENTES), hoje);
+    if (!lista.ok) return erroDaOperadora(op, lista.classe, false);
+
+    // Vínculo em viagem excluída não prende a reserva (`vincularNa` a libera): continua na lista.
+    const vinculadas = new Set(
+      (
+        await db
+          .select({ reservaId: reservasOperadora.reservaId })
+          .from(reservasOperadora)
+          .innerJoin(viagens, eq(viagens.id, reservasOperadora.viagemId))
+          .where(and(eq(reservasOperadora.operadora, op), isNull(reservasOperadora.desvinculadaEm), isNull(viagens.excluidoEm)))
+      ).map((v) => v.reservaId),
+    );
+    // Número decrescente (como número: "99999" < "100000").
+    const candidatas = [...new Set(lista.ids.map((x) => x.id))]
+      .filter((id) => !vinculadas.has(id))
+      .sort((a, b) => (BigInt(b) > BigInt(a) ? 1 : BigInt(b) < BigInt(a) ? -1 : 0))
+      .slice(0, LIMITE_RECENTES);
+
+    const detalhes = await comLimite(candidatas, CONCORRENCIA_RECENTES, (id) => lerDetalhe(pronto.cliente, op, id));
+    const reservas = detalhes.flatMap((d) => (d?.ok ? [resumoDaReserva(d.reserva)] : []));
+    return { ok: true, reservas };
+  });
+}
+
+/** Busca pelo número (cobre as mais antigas que a lista). Só dígitos. */
+export async function buscarReservaPorNumero(viagemIdEntrada: string, operadoraEntrada: string, numeroEntrada: string) {
+  return comPerfil(VINCULO, async (u): Promise<{ ok: true; reserva: ResumoReserva } | Falha> => {
+    const e = numeroSchema.safeParse({ viagemId: viagemIdEntrada, operadora: operadoraEntrada, numero: numeroEntrada });
+    if (!e.success) return falha(primeiraMensagem(e.error, SO_DIGITOS));
+    const pronto = await prontoParaLer(u, e.data.operadora, e.data.viagemId);
+    if (!pronto.ok) return pronto;
+    const d = await lerDetalhe(pronto.cliente, e.data.operadora, e.data.numero);
+    return d.ok ? { ok: true, reserva: resumoDaReserva(d.reserva) } : d;
+  });
+}
+
+/** Prévia da associação: cada serviço com o item sugerido e os itens da viagem para o seletor. Sem valores. */
+export async function previaDoVinculo(viagemIdEntrada: string, operadoraEntrada: string, reservaIdEntrada: string) {
+  return comPerfil(VINCULO, async (u): Promise<PreviaDoVinculo | Falha> => {
+    const e = numeroSchema.safeParse({ viagemId: viagemIdEntrada, operadora: operadoraEntrada, numero: reservaIdEntrada });
+    if (!e.success) return falha(primeiraMensagem(e.error, SO_DIGITOS));
+    const pronto = await prontoParaLer(u, e.data.operadora, e.data.viagemId);
+    if (!pronto.ok) return pronto;
+    const d = await lerDetalhe(pronto.cliente, e.data.operadora, e.data.numero);
+    if (!d.ok) return d;
+
+    // A taxa de roteiro (automática) não é serviço de operadora: fica fora do seletor e da sugestão.
+    const itens = await db
+      .select({
+        id: itensViagem.id,
+        tipo: itensViagem.tipo,
+        servico: itensViagem.servico,
+        cidade: itensViagem.cidade,
+        checkin: itensViagem.checkin,
+        checkout: itensViagem.checkout,
+      })
+      .from(itensViagem)
+      .where(and(eq(itensViagem.viagemId, e.data.viagemId), isNull(itensViagem.excluidoEm), eq(itensViagem.automatico, false)))
+      .orderBy(asc(itensViagem.ordem), asc(itensViagem.id));
+    const paraSugerir = itens.map((i) => ({ id: i.id, tipo: i.tipo, checkin: i.checkin, automatico: false }));
+    const servicos = d.reserva.servicos.map((s) => ({
+      chave: s.chave,
+      categoria: s.categoria,
+      descricao: s.descricao,
+      inicio: s.inicio,
+      fim: s.fim,
+      localizador: s.localizador,
+      status: s.status,
+      sugestao: sugerirItem(s, paraSugerir),
+    }));
+    return { ok: true, reserva: resumoDaReserva(d.reserva), servicos, itens };
+  });
+}
+
+/**
+ * Vincula a reserva à viagem. O detalhe é relido da operadora (o que mais vier da tela é descartado), o vínculo é
+ * gravado numa transação sem chamada externa e a cópia dos arquivos é agendada para depois do commit.
+ */
+export async function vincularReserva(entrada: {
+  viagemId: string;
+  operadora: string;
+  reservaId: string;
+  associacoes: Record<string, string | null>;
+}) {
+  return comPerfil(VINCULO, async (u): Promise<{ ok: true; vinculoId: string } | Falha> => {
+    const e = vincularSchema.safeParse(entrada);
+    if (!e.success) return falha(primeiraMensagem(e.error, SO_DIGITOS));
+    const { viagemId: viagem, operadora: op, reservaId, associacoes } = e.data;
+    const pronto = await prontoParaLer(u, op, viagem);
+    if (!pronto.ok) return pronto;
+    const d = await lerDetalhe(pronto.cliente, op, reservaId);
+    if (!d.ok) return d;
+
+    const r = await db.transaction((tx) => vincularNa(tx, u, { viagemId: viagem, operadora: op, reserva: d.reserva, associacoes }));
+    if (!r.ok) return r;
+    copiarArquivosDepois(r.vinculoId, pronto.cfg);
+    revalidarViagem(viagem);
+    return { ok: true, vinculoId: r.vinculoId };
+  });
+}
+
+/** Troca o item de um serviço vinculado (ou "Sem item" com `null`). */
+export async function associarServico(servicoId: string, itemIdEntrada: string | null) {
+  return comPerfil(VINCULO, async (u): Promise<{ ok: true } | Falha> => {
+    const e = associarSchema.safeParse({ servicoId, itemId: itemIdEntrada });
+    if (!e.success) return falha(primeiraMensagem(e.error, SERVICO_NAO_ENCONTRADO));
+    const [s] = await db
+      .select({ operadora: reservasOperadora.operadora, viagemId: reservasOperadora.viagemId })
+      .from(reservasOperadoraServicos)
+      .innerJoin(reservasOperadora, eq(reservasOperadora.id, reservasOperadoraServicos.reservaOperadoraId))
+      .where(eq(reservasOperadoraServicos.id, e.data.servicoId));
+    if (!s) return falha(SERVICO_NAO_ENCONTRADO);
+    // Desligada: a seção fica só leitura.
+    if (!configInfotera(s.operadora)) return falha(DESLIGADA);
+    const r = await db.transaction((tx) => associarNa(tx, u, e.data.servicoId, e.data.itemId));
+    if (r.ok) revalidarViagem(s.viagemId);
+    return r;
+  });
+}
+
+/** Desvincula a reserva da viagem. Serviços e arquivos ficam como histórico. */
+export async function desvincularReserva(vinculoId: string) {
+  return comPerfil(VINCULO, async (u): Promise<{ ok: true } | Falha> => {
+    const e = idVinculo.safeParse(vinculoId);
+    if (!e.success) return falha(VINCULO_NAO_ENCONTRADO);
+    const [v] = await db
+      .select({ operadora: reservasOperadora.operadora, viagemId: reservasOperadora.viagemId })
+      .from(reservasOperadora)
+      .where(eq(reservasOperadora.id, e.data));
+    if (!v) return falha(VINCULO_NAO_ENCONTRADO);
+    if (!configInfotera(v.operadora)) return falha(DESLIGADA);
+    const r = await db.transaction((tx) => desvincularNa(tx, u, e.data));
+    if (r.ok) revalidarViagem(v.viagemId);
+    return r;
+  });
+}
+
+/**
+ * Link para abrir um arquivo da reserva: a cópia, por URL assinada de 60 s; sem cópia, a URL de origem (só https,
+ * "Abrir na operadora"). Viagem excluída: não encontrado. Funciona com a integração desligada (é só leitura).
+ */
+export async function linkDoArquivoDaReserva(arquivoId: string) {
+  return comPerfil([...PERFIS_GERAIS], async (): Promise<{ ok: true; url: string } | Falha> => {
+    const e = idArquivo.safeParse(arquivoId);
+    if (!e.success) return falha(ARQUIVO_NAO_ENCONTRADO);
+    const [a] = await db
+      .select({ caminho: reservasOperadoraArquivos.caminho, urlOrigem: reservasOperadoraArquivos.urlOrigem })
+      .from(reservasOperadoraArquivos)
+      .innerJoin(reservasOperadora, eq(reservasOperadora.id, reservasOperadoraArquivos.reservaOperadoraId))
+      .innerJoin(viagens, eq(viagens.id, reservasOperadora.viagemId))
+      .where(and(eq(reservasOperadoraArquivos.id, e.data), isNull(viagens.excluidoEm)));
+    if (!a) return falha(ARQUIVO_NAO_ENCONTRADO);
+    const url = a.caminho ? await linkAssinado(a.caminho) : linkHttps(a.urlOrigem);
+    return url ? { ok: true, url } : falha("Não foi possível abrir o arquivo. Tente de novo.");
+  });
+}

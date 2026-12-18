@@ -420,3 +420,62 @@ export function nomesForaDaViagem(nomesReserva: string[], passageiros: string[])
   const conhecidos = new Set(passageiros.map(normalizarNome));
   return nomesReserva.filter((n) => !conhecidos.has(normalizarNome(n)));
 }
+
+// ---------- lista e prévia do vínculo (tela "Vincular reserva") ----------
+
+/** R-I6: janela da lista das recentes (dias, por data de criação), quantos detalhes e quantos ao mesmo tempo. */
+export const DIAS_RECENTES = 60;
+export const LIMITE_RECENTES = 20;
+export const CONCORRENCIA_RECENTES = 2;
+
+/** Resumo de uma reserva para escolher qual vincular. SEM valor nem URL de arquivo, para qualquer perfil (§6.3). */
+export type ResumoReserva = {
+  reservaId: string;
+  status: string;
+  rotuloStatus: string;
+  criadaEm: Date | null;
+  nomes: string[];
+  inicio: string | null;
+  fim: string | null;
+  servicos: { chave: string; categoria: CategoriaServico; descricao: string; inicio: string | null; fim: string | null }[];
+};
+
+/** Monta o resumo campo a campo (nunca espalha a reserva: ela traz valores e URLs). */
+export function resumoDaReserva(r: ReservaNormalizada): ResumoReserva {
+  const inicios = r.servicos.map((s) => s.inicio).filter((d): d is string => d !== null).sort();
+  const fins = r.servicos.map((s) => s.fim ?? s.inicio).filter((d): d is string => d !== null).sort();
+  return {
+    reservaId: r.reservaId,
+    status: r.status,
+    rotuloStatus: rotuloStatus(r.status),
+    criadaEm: r.criadaEm,
+    nomes: [...r.nomes],
+    inicio: inicios[0] ?? null,
+    fim: fins[fins.length - 1] ?? null,
+    servicos: r.servicos.map((s) => ({ chave: s.chave, categoria: s.categoria, descricao: s.descricao, inicio: s.inicio, fim: s.fim })),
+  };
+}
+
+/** Item da viagem no seletor da associação (a taxa de roteiro automática fica fora). */
+export type ItemParaAssociar = {
+  id: string;
+  tipo: TipoItem;
+  servico: string;
+  cidade: string | null;
+  checkin: string | null;
+  checkout: string | null;
+};
+
+/** Serviço da prévia do vínculo, com o item sugerido (`sugerirItem`; null = "Sem item"). Sem valores. */
+export type ServicoDaPrevia = {
+  chave: string;
+  categoria: CategoriaServico;
+  descricao: string;
+  inicio: string | null;
+  fim: string | null;
+  localizador: string | null;
+  status: string | null;
+  sugestao: string | null;
+};
+
+export type PreviaDoVinculo = { ok: true; reserva: ResumoReserva; servicos: ServicoDaPrevia[]; itens: ItemParaAssociar[] };

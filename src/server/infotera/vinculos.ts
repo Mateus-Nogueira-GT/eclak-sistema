@@ -5,7 +5,7 @@ import { OPERADORAS_INFOTERA, type OperadoraInfotera, type ReservaNormalizada } 
 import { formatarCodigoViagem } from "@/domain/viagens";
 import { registrarAuditoria } from "@/server/auditoria";
 import type { UsuarioAtual } from "@/server/auth";
-import type { Transacao } from "@/server/db/client";
+import type { db, Transacao } from "@/server/db/client";
 import {
   clientes,
   itensViagem,
@@ -34,9 +34,20 @@ export const STATUS_REMOVIDO = "REMOVIDO";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** R-I3: Diretor e Operacional em qualquer viagem; consultor só na viagem em que é o `consultor_id`. */
-async function viagemPermitidaNa(tx: Transacao, u: UsuarioAtual, viagemId: string): Promise<{ ok: true } | FalhaVinculo> {
-  if (u.perfil !== "diretor" && u.perfil !== "operacional" && u.perfil !== "consultor") return SEM_PERMISSAO;
+/** Perfis que vinculam, desvinculam e associam (D12); o consultor, só na própria viagem (R-I3). */
+export const PERFIS_VINCULO = ["diretor", "operacional", "consultor"] as const;
+
+/**
+ * R-I3: Diretor e Operacional em qualquer viagem; consultor só na viagem em que é o `consultor_id`. Viagem excluída
+ * ou inexistente → "Viagem não encontrada". Também serve fora de transação (`db`), para conferir antes de chamar a
+ * operadora.
+ */
+export async function viagemPermitidaNa(
+  tx: typeof db | Transacao,
+  u: UsuarioAtual,
+  viagemId: string,
+): Promise<{ ok: true } | FalhaVinculo> {
+  if (!(PERFIS_VINCULO as readonly string[]).includes(u.perfil)) return SEM_PERMISSAO;
   if (!UUID.test(viagemId)) return VIAGEM_NAO_ENCONTRADA;
   const [v] = await tx
     .select({ consultorId: viagens.consultorId })
