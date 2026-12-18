@@ -1,10 +1,11 @@
 import "server-only";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   NOME_OPERADORA,
   OPERADORAS_INFOTERA,
   arquivoAberto,
   divergencia,
+  tipoEfetivo,
   custoDaAgencia,
   ehStatusFinal,
   nomesForaDaViagem,
@@ -24,6 +25,8 @@ import {
   pessoas,
   reservasOperadora,
   reservasOperadoraArquivos,
+  reservasOperadoraMemoria,
+  reservasOperadoraRestricoes,
   reservasOperadoraServicos,
   viagemPassageiros,
   viagens,
@@ -156,9 +159,14 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
       vinculadaEm: reservasOperadora.vinculadaEm,
       consultadaEm: reservasOperadora.consultadaEm,
       erroConsulta: reservasOperadora.erroConsulta,
-      arquivosIncompletos: reservasOperadora.arquivosIncompletos,
+      // Memória da reserva incompleta: voucher também restrito (`arquivoAberto`).
+      memoriaIncompleta: sql<boolean>`coalesce(${reservasOperadoraMemoria.incompleta}, false)`,
     })
     .from(reservasOperadora)
+    .leftJoin(
+      reservasOperadoraMemoria,
+      and(eq(reservasOperadoraMemoria.operadora, reservasOperadora.operadora), eq(reservasOperadoraMemoria.reservaId, reservasOperadora.reservaId)),
+    )
     .where(and(eq(reservasOperadora.viagemId, viagemId), isNull(reservasOperadora.desvinculadaEm)))
     .orderBy(asc(reservasOperadora.vinculadaEm), asc(reservasOperadora.id));
   if (vinculos.length === 0) return { ligada, podeVincular, reservas: [] };
@@ -203,10 +211,20 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
       caminho: reservasOperadoraArquivos.caminho,
       urlOrigem: reservasOperadoraArquivos.urlOrigem,
       baixadoEm: reservasOperadoraArquivos.baixadoEm,
+      // O tipo que a memória da reserva tem para esta URL (vale sobre o "voucher" gravado na linha).
+      tipoNaMemoria: reservasOperadoraRestricoes.tipo,
     })
     .from(reservasOperadoraArquivos)
-    // Só a lista da reserva: a linha fora dela guarda a classificação de uma URL, não é um arquivo a mostrar.
-    .where(and(inArray(reservasOperadoraArquivos.reservaOperadoraId, ids), eq(reservasOperadoraArquivos.foraDaLista, false)))
+    .innerJoin(reservasOperadora, eq(reservasOperadora.id, reservasOperadoraArquivos.reservaOperadoraId))
+    .leftJoin(
+      reservasOperadoraRestricoes,
+      and(
+        eq(reservasOperadoraRestricoes.operadora, reservasOperadora.operadora),
+        eq(reservasOperadoraRestricoes.reservaId, reservasOperadora.reservaId),
+        eq(reservasOperadoraRestricoes.urlHash, reservasOperadoraArquivos.urlHash),
+      ),
+    )
+    .where(inArray(reservasOperadoraArquivos.reservaOperadoraId, ids))
     .orderBy(asc(reservasOperadoraArquivos.criadoEm), asc(reservasOperadoraArquivos.id));
 
   const passageiros = (
@@ -225,8 +243,10 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
     return a.baixadoEm ? "indisponivel" : "copiando";
   };
 
-  // Com a classificação da última leitura incompleta, voucher também é documento restrito (`arquivoAberto`).
-  const aberto = (v: (typeof vinculos)[number], a: (typeof arquivos)[number]) => arquivoAberto(a.tipo, estrategico, v.arquivosIncompletos);
+  // Tipo efetivo: o da memória da reserva, se ela já teve a URL como restrita. Com a memória incompleta, voucher também
+  // é documento restrito (`arquivoAberto`).
+  const tipoDe = (a: (typeof arquivos)[number]) => tipoEfetivo(a.tipo, a.tipoNaMemoria);
+  const aberto = (v: (typeof vinculos)[number], a: (typeof arquivos)[number]) => arquivoAberto(tipoDe(a), estrategico, v.memoriaIncompleta);
 
   const reservas: ReservaNaViagem[] = vinculos.map((v) => ({
     id: v.id,
@@ -244,8 +264,8 @@ export async function reservasDaViagem(viagemId: string): Promise<ReservasDaViag
     arquivos: arquivos
       .filter((a) => a.vinculoId === v.id && aberto(v, a))
       // Sempre na mesma ordem (voucher primeiro); dentro do tipo, a da gravação.
-      .sort((a, b) => ORDEM_DOS_ARQUIVOS.indexOf(a.tipo) - ORDEM_DOS_ARQUIVOS.indexOf(b.tipo))
-      .map((a) => ({ id: a.id, tipo: a.tipo, temCopia: a.caminho !== null, abre: comoAbre(v.operadora, a) })),
+      .sort((a, b) => ORDEM_DOS_ARQUIVOS.indexOf(tipoDe(a)) - ORDEM_DOS_ARQUIVOS.indexOf(tipoDe(b)))
+      .map((a) => ({ id: a.id, tipo: tipoDe(a), temCopia: a.caminho !== null, abre: comoAbre(v.operadora, a) })),
     arquivosRestritos: arquivos.filter((a) => a.vinculoId === v.id && !aberto(v, a)).length,
     servicos: servicos
       .filter((s) => s.vinculoId === v.id)

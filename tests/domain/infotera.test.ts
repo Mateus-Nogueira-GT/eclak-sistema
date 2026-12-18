@@ -14,6 +14,7 @@ import {
   descricaoTrocada,
   MAXIMO_CHAVE,
   reChavearGemeos,
+  tipoEfetivo,
   type GemeoGravado,
   nomesForaDaViagem,
   reChavear,
@@ -667,6 +668,15 @@ describe("reChavearGemeos: a linha acompanha o conteúdo do gêmeo, não a chave
     expect(depois.b).toBe(K);
     expect(depois.y).not.toBe(K);
     expect(new Set(Object.values(depois)).size).toBe(2);
+  });
+});
+
+describe("tipoEfetivo (memória da reserva)", () => {
+  it("a linha voucher com URL restrita na memória vale como restrita; o resto fica como a linha diz", () => {
+    expect(tipoEfetivo("voucher", "confirmacao")).toBe("confirmacao");
+    expect(tipoEfetivo("voucher", null)).toBe("voucher");
+    expect(tipoEfetivo("recibo", null)).toBe("recibo");
+    expect(tipoEfetivo("contrato", "confirmacao")).toBe("contrato");
   });
 });
 

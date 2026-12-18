@@ -163,11 +163,19 @@ export function arquivoVisivel(tipo: TipoArquivoReserva, camadaEstrategica: bool
 }
 
 /**
- * `arquivoVisivel` para um arquivo de um vínculo: com a classificação da última leitura incompleta
- * (`arquivos_incompletos`), não se sabe se um "voucher" é mesmo só voucher, então ele também fica restrito.
+ * `arquivoVisivel` para um arquivo de um vínculo: com a memória da reserva incompleta (`reservas_operadora_memoria`),
+ * não se sabe se um "voucher" é mesmo só voucher, então ele também fica restrito.
  */
 export function arquivoAberto(tipo: TipoArquivoReserva, camadaEstrategica: boolean, classificacaoIncompleta: boolean): boolean {
   return camadaEstrategica || (tipo === "voucher" && !classificacaoIncompleta);
+}
+
+/**
+ * O tipo que vale para um arquivo: o da linha, a não ser que a linha diga "voucher" e a memória da reserva já tenha tido
+ * essa URL como restrita (aí vale o da memória). Nunca abre o que a linha restringe.
+ */
+export function tipoEfetivo(tipoDaLinha: TipoArquivoReserva, tipoNaMemoria: TipoArquivoReserva | null): TipoArquivoReserva {
+  return tipoDaLinha === "voucher" && tipoNaMemoria !== null ? tipoNaMemoria : tipoDaLinha;
 }
 
 export const CATEGORIA_PARA_ITEM: Record<CategoriaServico, TipoItem> = {

@@ -130,8 +130,6 @@ export async function copiarArquivosPendentes(
       .where(
         and(
           eq(reservasOperadoraArquivos.reservaOperadoraId, vinculoId),
-          // Linha fora da lista só guarda a classificação da URL: não é copiada.
-          eq(reservasOperadoraArquivos.foraDaLista, false),
           isNull(reservasOperadoraArquivos.caminho),
           isNull(reservasOperadoraArquivos.baixadoEm),
         ),

@@ -11,7 +11,8 @@ import type { Buscar } from "@/server/integracoes/http";
 import { clienteInfotera } from "@/server/integracoes/infotera";
 import { removerObjeto } from "@/server/storage";
 import { copiarArquivosPendentes, type ParadaDaCopia } from "./arquivos";
-import { STATUS_REMOVIDO, gravarReserva, restringirArquivosDaLeitura } from "./vinculos";
+import { aplicarMemoriaNa, guardarRestricoesNa, lembrarRestricoes } from "./memoria";
+import { STATUS_REMOVIDO, gravarReserva } from "./vinculos";
 
 // Consulta periódica das reservas vinculadas (spec §6.3). Ordem fixa por vínculo: pega a vez da consulta → detalhe na
 // operadora FORA de transação → transação curta com `gravarReserva` → cópia dos arquivos novos. Sem auditoria (é o
@@ -68,6 +69,15 @@ async function marcarErro(vinculoId: string, classe: ClasseErro, agora: Date, ve
       .where(and(vinculoAtivo(vinculoId), lt(reservasOperadora.consultaResultado, vez)));
   } catch (e) {
     console.error("Falha ao registrar o erro da consulta da reserva vinculada", { code: codigoDe(e) });
+  }
+}
+
+/** Leva a memória da reserva para o tipo das linhas de arquivo do vínculo. Melhor esforço: nunca lança. */
+async function aplicarMemoria(vinculoId: string): Promise<void> {
+  try {
+    await aplicarMemoriaNa(db, vinculoId);
+  } catch (e) {
+    console.error("Falha ao aplicar a classificação aos arquivos da reserva", { code: codigoDe(e) });
   }
 }
 
@@ -129,6 +139,10 @@ export async function consultarVinculo(vinculoId: string, buscar: Buscar = fetch
   let objetosSoltos: string[] = [];
   try {
     gravado = await db.transaction(async (tx) => {
+      // Primeiro a memória da classificação dos documentos (é da reserva): toda leitura válida contribui, inclusive a
+      // que vai ser descartada logo abaixo por estar fora de ordem, a vazia e a de um vínculo já desfeito. A memória só
+      // restringe, então a ordem das leituras não importa para ela.
+      await guardarRestricoesNa(tx, alvo.operadora, r);
       // Pode ter sido desvinculado, ou outra consulta mais nova pode ter gravado, durante a chamada externa.
       const [linha] = await tx
         .select({
@@ -159,7 +173,7 @@ export async function consultarVinculo(vinculoId: string, buscar: Buscar = fetch
           .limit(1);
         if (vivo) return "vazia";
       }
-      ({ objetosSoltos } = await gravarReserva(tx, vinculoId, r, agora));
+      ({ objetosSoltos } = await gravarReserva(tx, vinculoId, r, agora, alvo.operadora));
       // Esta é a tentativa mais nova a mostrar resultado? Então "deu certo" (o `gravarReserva` já zerou o erro). Se uma
       // tentativa mais nova já mostrou uma falha, o erro e a hora dela continuam.
       const maisNova = v.vez > linha.resultado;
@@ -174,15 +188,18 @@ export async function consultarVinculo(vinculoId: string, buscar: Buscar = fetch
     });
   } catch (e) {
     console.error("Falha ao gravar a consulta da reserva vinculada", { code: codigoDe(e) });
-    // O que travou foi um dado de serviço ou arquivo: o status da reserva entra assim mesmo (o aviso de reserva
-    // cancelada depende dele), com o erro à vista.
+    // O que travou foi um dado de serviço ou arquivo: a memória da classificação entra sozinha (independente dos
+    // serviços; se nem ela entrar, a reserva fica com a memória incompleta e o voucher restrito), e o status da reserva
+    // entra assim mesmo (o aviso de reserva cancelada depende dele), com o erro à vista.
+    await lembrarRestricoes(db, alvo.operadora, r);
+    await aplicarMemoria(vinculoId);
     await gravarSoOStatus(vinculoId, r.status, v.vez);
-    await restringirArquivosDaLeitura(db, vinculoId, r);
     await marcarErro(vinculoId, "servidor", agora, v.vez);
     return fim("servidor");
   }
+  // A leitura não foi gravada, mas a memória já entrou na transação: as linhas de arquivo seguem a memória.
+  if (gravado !== "gravado") await aplicarMemoria(vinculoId);
   if (gravado === "vazia") {
-    await restringirArquivosDaLeitura(db, vinculoId, r);
     await marcarErro(vinculoId, "servidor", agora, v.vez);
     return fim("servidor");
   }

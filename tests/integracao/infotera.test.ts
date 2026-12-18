@@ -837,7 +837,7 @@ describe("dados pessoais", () => {
     const inexistente = "00000000-0000-4000-8000-000000000000";
     // Sem serviços: quem falha (FK) é o insert dos arquivos, cujos parâmetros têm a URL.
     const semServicos = { ...c.reserva, servicos: [] };
-    const erro = await db.transaction((tx) => gravarReserva(tx, inexistente, semServicos, new Date())).catch((e: unknown) => e);
+    const erro = await db.transaction((tx) => gravarReserva(tx, inexistente, semServicos, new Date(), "newage")).catch((e: unknown) => e);
     expect(erro).toBeInstanceOf(Error);
     const texto = `${(erro as Error).message} ${JSON.stringify(erro)}`;
     expect(texto).toMatch(/23503/);
@@ -1762,6 +1762,10 @@ describe("segunda revisão de 18/12/2026", () => {
     const outros = Array.from({ length: 40 }, (_, i) => ({ type: "CONTRACT", url: `https://voucher.exemplo.test/c/${i}.pdf` }));
     const leitura = { ...fixture, urlVoucher: undefined, attachments: [...outros, { type: "CONFIRMATION", url: VOUCHER }] };
     expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": leitura } }).buscar, semCopiar)).toBe("ok");
+    // A linha do voucher saiu da lista (regra da 4ª revisão); a restrição ficou na memória da reserva. Quando a URL volta
+    // como voucher, a linha nova já nasce restrita e o consultor não a abre.
+    const voltaComoVoucher = { ...fixture, urlVoucher: VOUCHER, attachments: [{ type: "VOUCHER", url: VOUCHER }] };
+    expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": voltaComoVoucher } }).buscar, semCopiar)).toBe("ok");
     const linha = (await arquivosDe(id)).find((a) => a.urlOrigem === VOUCHER)!;
     expect(linha.tipo).toBe("confirmacao");
     expect(await como(c.consultor, () => linkDoArquivoDaReserva(linha.id))).toEqual({ ok: false, erro: "Arquivo não encontrado" });
@@ -1779,8 +1783,7 @@ describe("segunda revisão de 18/12/2026", () => {
     }
     const NOVO = "https://voucher.exemplo.test/rodizio/novo.pdf";
     expect(await sincronizarVinculo(id, servidorFalso({ reservas: { "778213": { ...fixture, urlVoucher: NOVO, attachments: [] } } }).buscar, semCopiar)).toBe("ok");
-    // Na lista da reserva (as linhas fora dela só guardam a classificação de uma URL restrita).
-    const depois = (await arquivosDe(id)).filter((a) => !a.foraDaLista);
+    const depois = await arquivosDe(id);
     expect(depois.length).toBeLessThanOrEqual(40);
     expect(depois.some((a) => a.urlOrigem === NOVO)).toBe(true);
   });
@@ -1928,30 +1931,33 @@ describe("terceira revisão de 18/12/2026", () => {
     expect(comoJson(await linha(c.consultor))).not.toMatch(/999|99900|EUR/);
   });
 
-  it("4ª passada: documento restrito que sai da lista perde a cópia guardada; a memória fora da lista tem teto e, estourado, os vouchers ficam restritos", async () => {
+  it("4ª passada (regra da 4ª revisão): documento restrito que sai da lista é apagado com a cópia; a memória da reserva tem teto e, estourado, os vouchers ficam restritos", async () => {
     const id = await vinculoOk();
     const url = (p: string, i: number) => `https://voucher.exemplo.test/${p}/${i}.pdf`;
     const quarenta = Array.from({ length: 40 }, (_, i) => ({ type: "CONFIRMATION", url: url("conf", i) }));
     expect(await sincronizar(id, { ...fixture, urlVoucher: undefined, attachments: quarenta })).toBe("ok");
-    // Todas as da lista "copiadas" (o caminho gravado; o objeto não precisa existir para este teste).
+    // Todas "copiadas" (o caminho gravado; o objeto não precisa existir para este teste).
     await db
       .update(reservasOperadoraArquivos)
       .set({ caminho: sql`'reserva_operadora/falso/' || id::text`, baixadoEm: new Date() })
-      .where(and(eq(reservasOperadoraArquivos.reservaOperadoraId, id), eq(reservasOperadoraArquivos.foraDaLista, false)));
+      .where(eq(reservasOperadoraArquivos.reservaOperadoraId, id));
     const NOVO = "https://voucher.exemplo.test/778213/voucher-de-hoje.pdf";
     expect(await sincronizar(id, { ...fixture, urlVoucher: NOVO, attachments: [] })).toBe("ok");
-    const fora = (await arquivosDe(id)).filter((a) => a.foraDaLista);
-    expect(fora.length).toBeGreaterThan(0);
-    expect(fora.every((a) => a.caminho === null && a.tipo !== "voucher")).toBe(true);
+    const linhas = await arquivosDe(id);
+    expect(linhas.length).toBeLessThanOrEqual(40);
+    expect(linhas.some((a) => a.urlOrigem === NOVO)).toBe(true);
     expect((await doConsultor()).arquivos.map((a) => a.tipo)).toEqual(["voucher"]);
 
-    // 2.000 restritas fora da lista numa leitura e mais 100 na seguinte: a memória não cresce sem fim, e o que não
-    // cabe nela deixa os vouchers restritos.
+    // A memória da reserva guarda no máximo 5.000 URLs restritas: 3 leituras com 2.000 cada passam disso, e o que não
+    // cabe deixa os vouchers restritos (para sempre).
     const muitas = (p: string, n: number) => Array.from({ length: n }, (_, i) => ({ type: "CONTRACT", url: url(p, i) }));
-    expect(await sincronizar(id, { ...fixture, urlVoucher: NOVO, attachments: muitas("a", 1990) })).toBe("ok");
-    expect((await doConsultor()).arquivos.map((a) => a.tipo)).toEqual(["voucher"]);
-    expect(await sincronizar(id, { ...fixture, urlVoucher: NOVO, attachments: muitas("b", 200) })).toBe("ok");
-    expect((await arquivosDe(id)).filter((a) => a.foraDaLista).length).toBeLessThanOrEqual(2000);
+    for (const p of ["a", "b"]) {
+      expect(await sincronizar(id, { ...fixture, urlVoucher: NOVO, attachments: muitas(p, 2039) })).toBe("ok");
+      expect((await doConsultor()).arquivos.map((a) => a.tipo)).toEqual(["voucher"]);
+    }
+    expect(await sincronizar(id, { ...fixture, urlVoucher: NOVO, attachments: muitas("c", 2039) })).toBe("ok");
+    expect((await doConsultor()).arquivos).toEqual([]);
+    expect(await sincronizar(id, { ...fixture, urlVoucher: NOVO, attachments: [] })).toBe("ok");
     expect((await doConsultor()).arquivos).toEqual([]);
   });
 
@@ -2046,5 +2052,120 @@ describe("terceira revisão de 18/12/2026", () => {
       }),
     );
     expect(r).toMatchObject({ ok: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Quarta revisão de 18/12/2026 (commit 14f9215): um teste por achado, vistos falhando antes da correção.
+// ---------------------------------------------------------------------------
+describe("quarta revisão de 18/12/2026", () => {
+  const urlDe = (entrada: string | URL | Request) => (typeof entrada === "string" ? entrada : entrada instanceof URL ? entrada.toString() : entrada.url);
+  const arquivosDe = (id: string) => db.select().from(reservasOperadoraArquivos).where(eq(reservasOperadoraArquivos.reservaOperadoraId, id));
+  const semCopiar = { semCopia: true };
+  const sincronizar = (id: string, reserva: unknown) => sincronizarVinculo(id, servidorFalso({ reservas: { "778213": reserva } }).buscar, semCopiar);
+  const doConsultor = async () => (await como(c.consultor, () => reservasDaViagem(c.viagem.id))).reservas[0];
+  const NAO_ENCONTRADO = { ok: false, erro: "Arquivo não encontrado" };
+  /** A URL, que alguma leitura classificou como restrita, chega agora como voucher: o consultor não a vê nem abre. */
+  async function continuaRestrita(id: string, url: string) {
+    expect(await sincronizar(id, { ...fixture, urlVoucher: undefined, attachments: [{ type: "VOUCHER", url }] })).toBe("ok");
+    const linha = (await arquivosDe(id)).find((a) => a.urlOrigem === url)!;
+    expect(linha).toBeDefined();
+    expect((await doConsultor()).arquivos.some((a) => a.id === linha.id)).toBe(false);
+    expect(await como(c.consultor, () => linkDoArquivoDaReserva(linha.id))).toEqual(NAO_ENCONTRADO);
+  }
+
+  it("P1: revincular uma reserva com mais de 2.000 documentos restritos no histórico não libera nenhum deles", async () => {
+    const id = await vinculoOk();
+    const contrato = (p: string, i: number) => ({ type: "CONTRACT", url: `https://voucher.exemplo.test/${p}/${i}.pdf` });
+    const A = Array.from({ length: 40 }, (_, i) => contrato("a", i));
+    // Leitura 1: 40 contratos na lista. Leitura 2 (mais nova): os mesmos 40 e mais 1.999 além do teto.
+    expect(await sincronizar(id, { ...fixture, urlVoucher: undefined, attachments: A })).toBe("ok");
+    expect(await sincronizar(id, { ...fixture, urlVoucher: undefined, attachments: [...A, ...Array.from({ length: 1999 }, (_, i) => contrato("c", i))] })).toBe("ok");
+    expect(await como(c.consultor, () => desvincularReserva(id))).toEqual({ ok: true });
+    const novo = await vinculoOk();
+    // Os 40 primeiros voltam como voucher no vínculo novo.
+    expect(await sincronizar(novo, { ...fixture, urlVoucher: undefined, attachments: A.map((a) => ({ ...a, type: "VOUCHER" })) })).toBe("ok");
+    expect((await doConsultor()).arquivos).toEqual([]);
+  });
+
+  it("P1: documento restrito visto pela primeira vez numa leitura cujos serviços o banco recusa não entra depois como voucher", async () => {
+    const id = await vinculoOk();
+    const N = "https://voucher.exemplo.test/778213/confirmacao-nova.pdf";
+    await db.execute(sql`alter table reservas_operadora_servicos add constraint teste_estoura check (descricao <> 'ESTOURA') not valid`);
+    try {
+      const estoura = { ...fixture, attachments: [...fixture.attachments, { type: "CONFIRMATION", url: N }], bookingTours: [{ ...fixture.bookingTours[0], tour: { name: "ESTOURA" } }] };
+      expect(await sincronizar(id, estoura)).toBe("servidor");
+    } finally {
+      await db.execute(sql`alter table reservas_operadora_servicos drop constraint teste_estoura`);
+    }
+    await continuaRestrita(id, N);
+  });
+
+  it("P1: documento restrito visto pela primeira vez numa leitura vazia (sem serviços) não entra depois como voucher", async () => {
+    const id = await vinculoOk();
+    const N = "https://voucher.exemplo.test/778213/recibo-novo.pdf";
+    const vazia = { ...fixture, bookingHotels: [], bookingTransfers: [], bookingTours: [], bookingPackages: [], attachments: [{ type: "RECEIPT", url: N }] };
+    expect(await sincronizar(id, vazia)).toBe("servidor");
+    await continuaRestrita(id, N);
+  });
+
+  it("P1: a restrição trazida por uma leitura superada (fora de ordem) não se perde", async () => {
+    const id = await vinculoOk();
+    const N = "https://voucher.exemplo.test/778213/contrato-atrasado.pdf";
+    let soltar!: () => void;
+    const porta = new Promise<void>((r) => (soltar = r));
+    let chegou!: () => void;
+    const naOperadora = new Promise<void>((r) => (chegou = r));
+    const s = servidorFalso();
+    const antiga = (async (entrada: string | URL | Request, init?: RequestInit) => {
+      if (!/\/booking\/\d+$/.test(urlDe(entrada))) return s.buscar(entrada, init);
+      chegou();
+      await porta;
+      return Response.json({ ...fixture, attachments: [...fixture.attachments, { type: "CONTRACT", url: N }] });
+    }) as typeof fetch;
+    const pendente = sincronizarVinculo(id, antiga, semCopiar);
+    await naOperadora;
+    expect(await sincronizar(id, fixture)).toBe("ok"); // começou depois, respondeu antes: a antiga fica superada
+    soltar();
+    expect(await pendente).toBe("ok");
+    await continuaRestrita(id, N);
+  });
+
+  it("P2: cópia que termina depois de o documento sair da lista não fica guardada nem deixa objeto solto no Storage", async () => {
+    const id = await vinculoOk();
+    const conf = (i: number) => `https://voucher.exemplo.test/conf/${i}.pdf`;
+    expect(await sincronizar(id, { ...fixture, urlVoucher: undefined, attachments: Array.from({ length: 40 }, (_, i) => ({ type: "CONFIRMATION", url: conf(i) })) })).toBe("ok");
+    let soltar!: () => void;
+    const porta = new Promise<void>((r) => (soltar = r));
+    let chegou!: () => void;
+    const noDownload = new Promise<void>((r) => (chegou = r));
+    const s = servidorFalso({ arquivos: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [conf(i), PDF])) });
+    const lento = (async (entrada: string | URL | Request, init?: RequestInit) => {
+      if (urlDe(entrada) === conf(0)) {
+        chegou();
+        await porta;
+      }
+      return s.buscar(entrada, init);
+    }) as typeof fetch;
+    const copia = copiarArquivosPendentes(id, clienteInfotera(configInfotera("newage")!, lento));
+    await noDownload;
+    // Enquanto o download está preso, 40 vouchers novos tiram as 40 confirmações da lista.
+    const vouchers = Array.from({ length: 40 }, (_, i) => ({ type: "VOUCHER", url: `https://voucher.exemplo.test/v/${i}.pdf` }));
+    expect(await sincronizar(id, { ...fixture, urlVoucher: undefined, attachments: vouchers })).toBe("ok");
+    soltar();
+    await copia;
+    await new Promise((r) => setTimeout(r, 500)); // remoções compensatórias depois do commit
+    const pasta = `reserva_operadora/${id}`;
+    const objetos = ((await admin().storage.from(BUCKET_ANEXOS).list(pasta)).data ?? []).map((o) => `${pasta}/${o.name}`);
+    const linhas = await arquivosDe(id);
+    const comCopia = linhas.filter((a) => a.caminho !== null);
+    const naLista = new Set((await como(c.diretor, () => reservasDaViagem(c.viagem.id))).reservas[0].arquivos.map((a) => a.id));
+    try {
+      // Toda cópia guardada é de um arquivo que aparece na reserva, e todo objeto no Storage é de uma linha.
+      expect(comCopia.filter((a) => !naLista.has(a.id)).map((a) => a.urlOrigem)).toEqual([]);
+      expect(objetos.filter((o) => !comCopia.some((a) => a.caminho === o))).toEqual([]);
+    } finally {
+      if (objetos.length > 0) await admin().storage.from(BUCKET_ANEXOS).remove(objetos);
+    }
   });
 });

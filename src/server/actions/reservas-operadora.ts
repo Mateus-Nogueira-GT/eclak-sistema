@@ -1,6 +1,6 @@
 "use server";
 
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { hojeEmCuiaba } from "@/domain/clientes";
@@ -14,6 +14,7 @@ import {
   OPERADORAS_INFOTERA,
   arquivoAberto,
   resumoDaReserva,
+  tipoEfetivo,
   sugerirItem,
   type OperadoraInfotera,
   type PreviaDoVinculo,
@@ -26,8 +27,17 @@ import { somarDias } from "@/domain/venda";
 import { comPerfil } from "@/server/acesso";
 import type { UsuarioAtual } from "@/server/auth";
 import { db } from "@/server/db/client";
-import { itensViagem, reservasOperadora, reservasOperadoraArquivos, reservasOperadoraServicos, viagens } from "@/server/db/schema";
+import {
+  itensViagem,
+  reservasOperadora,
+  reservasOperadoraArquivos,
+  reservasOperadoraMemoria,
+  reservasOperadoraRestricoes,
+  reservasOperadoraServicos,
+  viagens,
+} from "@/server/db/schema";
 import { copiarArquivosDepois } from "@/server/infotera/depois";
+import { lembrarRestricoes } from "@/server/infotera/memoria";
 import { marcaDoServico, marcasDaReserva } from "@/server/infotera/previa";
 import { PERFIS_VINCULO, RESERVA_MUDOU, SERVICO_MUDOU, associarNa, desvincularNa, vincularNa, viagemPermitidaNa } from "@/server/infotera/vinculos";
 import { configInfotera, type ConfigInfotera } from "@/server/integracoes/config";
@@ -116,6 +126,8 @@ async function lerDetalhe(cliente: Cliente, op: OperadoraInfotera, reservaId: st
   const d = await cliente.detalhe(reservaId);
   if (!d.ok) return erroDaOperadora(op, d.classe, true);
   if (d.reserva.reservaId !== reservaId) return erroDaOperadora(op, "servidor", true);
+  // Toda leitura da reserva alimenta a memória da classificação dos documentos (só restringe; nunca lança).
+  await lembrarRestricoes(db, op, d.reserva);
   return d;
 }
 
@@ -183,7 +195,11 @@ export async function reservasRecentes(viagemIdEntrada: string, operadoraEntrada
       .sort((a, b) => b.length - a.length || (b > a ? 1 : b < a ? -1 : 0));
     const candidatas = semVinculo.slice(0, LIMITE_RECENTES);
 
-    const detalhes = await comLimite(candidatas, CONCORRENCIA_RECENTES, (id) => pronto.cliente.detalhe(id));
+    const detalhes = await comLimite(candidatas, CONCORRENCIA_RECENTES, async (id) => {
+      const d = await pronto.cliente.detalhe(id);
+      if (d.ok && d.reserva.reservaId === id) await lembrarRestricoes(db, op, d.reserva);
+      return d;
+    });
     const reservas: ResumoReserva[] = [];
     let primeiraFalha: ClasseErro | null = null;
     detalhes.forEach((d, i) => {
@@ -344,21 +360,27 @@ export async function linkDoArquivoDaReserva(arquivoId: string) {
         caminho: reservasOperadoraArquivos.caminho,
         urlOrigem: reservasOperadoraArquivos.urlOrigem,
         operadora: reservasOperadora.operadora,
-        incompletos: reservasOperadora.arquivosIncompletos,
+        // A memória da reserva vale sobre o tipo da linha (`tipoEfetivo`) e, incompleta, restringe também o voucher.
+        tipoNaMemoria: reservasOperadoraRestricoes.tipo,
+        memoriaIncompleta: sql<boolean>`coalesce(${reservasOperadoraMemoria.incompleta}, false)`,
       })
       .from(reservasOperadoraArquivos)
       .innerJoin(reservasOperadora, eq(reservasOperadora.id, reservasOperadoraArquivos.reservaOperadoraId))
       .innerJoin(viagens, eq(viagens.id, reservasOperadora.viagemId))
-      .where(
+      .leftJoin(
+        reservasOperadoraRestricoes,
         and(
-          eq(reservasOperadoraArquivos.id, e.data),
-          // Linha fora da lista não é arquivo que se abra.
-          eq(reservasOperadoraArquivos.foraDaLista, false),
-          isNull(reservasOperadora.desvinculadaEm),
-          isNull(viagens.excluidoEm),
+          eq(reservasOperadoraRestricoes.operadora, reservasOperadora.operadora),
+          eq(reservasOperadoraRestricoes.reservaId, reservasOperadora.reservaId),
+          eq(reservasOperadoraRestricoes.urlHash, reservasOperadoraArquivos.urlHash),
         ),
-      );
-    if (!a || !arquivoAberto(a.tipo, veCamadaEstrategica(u.perfil), a.incompletos)) return falha(ARQUIVO_NAO_ENCONTRADO);
+      )
+      .leftJoin(
+        reservasOperadoraMemoria,
+        and(eq(reservasOperadoraMemoria.operadora, reservasOperadora.operadora), eq(reservasOperadoraMemoria.reservaId, reservasOperadora.reservaId)),
+      )
+      .where(and(eq(reservasOperadoraArquivos.id, e.data), isNull(reservasOperadora.desvinculadaEm), isNull(viagens.excluidoEm)));
+    if (!a || !arquivoAberto(tipoEfetivo(a.tipo, a.tipoNaMemoria), veCamadaEstrategica(u.perfil), a.memoriaIncompleta)) return falha(ARQUIVO_NAO_ENCONTRADO);
     const cfg = configInfotera(a.operadora);
     if (!a.caminho && cfg && destinoDoArquivo(cfg, a.urlOrigem).daApi) return falha("Este arquivo ainda não foi copiado da operadora. Tente de novo mais tarde.");
     const url = a.caminho ? await linkAssinado(a.caminho) : linkHttps(a.urlOrigem);

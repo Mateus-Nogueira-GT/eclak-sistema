@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, date, index, integer, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, date, index, integer, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { OPERADORAS_INFOTERA, type CategoriaServico, type OperadoraInfotera } from "@/domain/infotera";
 import { usuarios } from "./usuarios";
 import { itensViagem, viagens } from "./viagens";
@@ -45,9 +45,6 @@ export const reservasOperadora = pgTable(
     consultaPedida: integer("consulta_pedida").notNull().default(0),
     consultaGravada: integer("consulta_gravada").notNull().default(0),
     consultaResultado: integer("consulta_resultado").notNull().default(0),
-    // A última leitura não conseguiu guardar a classificação de todos os arquivos (resposta grande demais): enquanto
-    // for assim, voucher também é tratado como documento restrito (uma leitura conclusiva desfaz).
-    arquivosIncompletos: boolean("arquivos_incompletos").notNull().default(false),
   },
   (t) => [
     check("reservas_operadora_operadora", sql`${t.operadora} IN (${lista(OPERADORAS_INFOTERA)})`),
@@ -102,10 +99,6 @@ export const reservasOperadoraArquivos = pgTable(
     mime: text("mime"),
     tamanho: integer("tamanho"),
     baixadoEm: timestamp("baixado_em", { withTimezone: true }),
-    // Fora da lista de arquivos da reserva (não aparece, não é copiada, não conta no teto): a linha só guarda que a
-    // URL é de um documento restrito, para ela nunca entrar depois como voucher. É a memória da classificação, que
-    // não pode depender de haver vaga entre os 40 arquivos mostrados.
-    foraDaLista: boolean("fora_da_lista").notNull().default(false),
     criadoEm: timestamp("criado_em", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -113,4 +106,39 @@ export const reservasOperadoraArquivos = pgTable(
     check("reservas_operadora_arquivos_tipo", sql`${t.tipo} IN (${lista(TIPOS_ARQUIVO)})`),
     check("reservas_operadora_arquivos_url_https", sql`${t.urlOrigem} LIKE 'https://%'`),
   ],
+);
+
+// Memória da classificação dos documentos, POR RESERVA da operadora (não por vínculo): toda URL que alguma leitura da
+// reserva classificou como restrita (confirmação, contrato, recibo), em qualquer caminho (vínculo, consulta periódica,
+// aviso, prévia, leitura superada ou que o banco não deixou gravar inteira). Só cresce: uma URL que um dia foi
+// restrita nunca volta a abrir como voucher, em nenhum vínculo da reserva. A tela e a abertura do arquivo conferem
+// aqui, além do tipo gravado na linha do arquivo. Guarda só o hash da URL.
+const TIPOS_RESTRITOS = ["confirmacao", "contrato", "recibo"] as const;
+
+export const reservasOperadoraRestricoes = pgTable(
+  "reservas_operadora_restricoes",
+  {
+    operadora: text("operadora").$type<OperadoraInfotera>().notNull(),
+    reservaId: text("reserva_id").notNull(),
+    urlHash: text("url_hash").notNull(),
+    tipo: text("tipo").$type<(typeof TIPOS_RESTRITOS)[number]>().notNull(),
+    criadoEm: timestamp("criado_em", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: "reservas_operadora_restricoes_pk", columns: [t.operadora, t.reservaId, t.urlHash] }),
+    check("reservas_operadora_restricoes_tipo", sql`${t.tipo} IN (${lista(TIPOS_RESTRITOS)})`),
+  ],
+);
+
+// `incompleta`: alguma leitura da reserva tinha mais documentos restritos do que a memória guarda, ou a memória não
+// pôde ser gravada. Enquanto for verdade (e é para sempre), voucher dessa reserva também é tratado como restrito.
+export const reservasOperadoraMemoria = pgTable(
+  "reservas_operadora_memoria",
+  {
+    operadora: text("operadora").$type<OperadoraInfotera>().notNull(),
+    reservaId: text("reserva_id").notNull(),
+    incompleta: boolean("incompleta").notNull().default(false),
+    atualizadoEm: timestamp("atualizado_em", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "reservas_operadora_memoria_pk", columns: [t.operadora, t.reservaId] })],
 );
