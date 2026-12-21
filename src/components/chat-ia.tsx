@@ -12,7 +12,7 @@ import {
   rodapeDoChat,
   saudacaoDoChat,
 } from "@/domain/chat";
-import { linkInternoSeguro, type Proposta } from "@/domain/chat-acoes";
+import { erroSemConexaoDaAcao, linkInternoSeguro, type Proposta } from "@/domain/chat-acoes";
 import { conversar } from "@/server/actions/chat";
 import { cancelarAcaoChat, confirmarAcaoChat } from "@/server/actions/chat-acoes";
 import { anexarNoChat, removerAnexoDoChat } from "@/server/actions/chat-anexos";
@@ -282,21 +282,19 @@ export function ChatIA({
       try {
         const ids = anexosAtuais.map((a) => a.id);
         const r = await conversar(historicoParaEnviar(novas), ids.length > 0 ? ids : undefined);
-        if (r.ok) {
-          if (r.propostas.length > 0) {
-            setEstados((prev) => {
-              const prox = { ...prev };
-              for (const p of r.propostas) prox[p.id] = { fase: "pendente" };
-              return prox;
-            });
-          }
-          setMsgs((m) => [
-            ...m,
-            { de: "ia", texto: r.texto, ...(r.propostas.length ? { propostas: r.propostas } : {}) },
-          ]);
-        } else {
-          setMsgs((m) => [...m, { de: "ia", texto: r.erro, erro: true }]);
+        // Uma falha também pode trazer cartões: os que o agente registrou antes dela continuam valendo.
+        const propostas = r.propostas ?? [];
+        if (propostas.length > 0) {
+          setEstados((prev) => {
+            const prox = { ...prev };
+            for (const p of propostas) prox[p.id] = { fase: "pendente" };
+            return prox;
+          });
         }
+        setMsgs((m) => [
+          ...m,
+          { de: "ia", ...(r.ok ? { texto: r.texto } : { texto: r.erro, erro: true }), ...(propostas.length ? { propostas } : {}) },
+        ]);
       } catch {
         setMsgs((m) => [...m, { de: "ia", texto: "Sem conexão com o sistema agora. Tente de novo.", erro: true }]);
       }
@@ -322,8 +320,10 @@ export function ChatIA({
         setMsgs((m) => [...m, { de: "eu", texto: notaDeDecisao("confirmou", proposta.titulo, `erro: ${r.erro}`), oculto: true }]);
       }
     } catch {
-      const msg = "Sem conexão com o sistema agora. Tente de novo.";
+      // A ação pode ter sido gravada antes de a conexão cair: a pessoa e o modelo precisam saber disso.
+      const msg = erroSemConexaoDaAcao(proposta.tipo);
       setEstados((prev) => ({ ...prev, [proposta.id]: { fase: "erro", erro: msg } }));
+      setMsgs((m) => [...m, { de: "eu", texto: notaDeDecisao("confirmou", proposta.titulo, `erro: ${msg}`), oculto: true }]);
     }
   };
 

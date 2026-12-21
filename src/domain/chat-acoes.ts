@@ -80,10 +80,41 @@ export const MSG_TAMANHO_ANEXO_CHAT = "O arquivo passa de 5 MB";
 
 export type Proposta = {
   id: string;
+  tipo: TipoAcaoChat;
   titulo: string;
   linhas: [string, string][];
   expiraEm: string;
 };
+
+/** Não se sabe se a ação do Drive terminou (também quando a execução fica presa no servidor). */
+export const MSG_DESCONHECIDO_DRIVE = "Não sei se esta ação foi concluída. Confira no Drive antes de pedir de novo.";
+
+/** A conexão caiu durante a confirmação: a ação pode ter sido gravada, então nunca manda só "tentar de novo". */
+export function erroSemConexaoDaAcao(tipo: TipoAcaoChat): string {
+  return ehAcaoDrive(tipo)
+    ? MSG_DESCONHECIDO_DRIVE
+    : "Não deu para saber se a ação foi concluída. Confira na tela antes de pedir de novo.";
+}
+
+/**
+ * Primeiro problema de uma entrada recusada, em português, para o modelo corrigir a própria chamada. Só usa o campo e
+ * a regra: nunca repete o valor recebido nem o nome de um campo desconhecido.
+ */
+export function problemaDaEntrada(p: z.core.$ZodIssue): string {
+  if (p.code === "unrecognized_keys") return "há um campo que esta ação não aceita";
+  const campo = p.path.length > 0 ? `${p.path.join(".")}: ` : "";
+  if (p.code === "custom") return `${campo}${p.message}`;
+  if (p.code === "invalid_value") return `${campo}use um destes valores: ${p.values.join(", ")}`;
+  if (p.code === "invalid_type") return `${campo}campo ausente ou de tipo errado`;
+  if (p.code === "too_small" || p.code === "too_big") {
+    const palavra = p.code === "too_small" ? "mínimo" : "máximo";
+    const limite = p.code === "too_small" ? p.minimum : p.maximum;
+    if (p.origin === "string") return `${campo}${palavra} de ${limite} caracteres`;
+    if (p.origin === "array") return `${campo}${palavra} de ${limite} itens`;
+    return `${campo}o ${palavra} é ${limite}`;
+  }
+  return `${campo}valor inválido`;
+}
 
 /** Nome válido de arquivo ou pasta no Drive: aparado, sem `/` nem `\`, sem caractere de controle, não vazio. */
 export function nomeNoDrive(s: string): string | null {
@@ -353,6 +384,7 @@ export function linhasDaAcao(
         ["Data", alvo.data ?? ""],
         ["Cidade", alvo.cidade ?? ""],
         ["Situação atual", alvo.situacaoAtual ?? ""],
+        ["Atenção", alvo.aviso ?? ""],
       ]);
     case "sistema_marcar_daily":
       return compactar([
@@ -360,6 +392,7 @@ export function linhasDaAcao(
         ["Data", alvo.data ?? ""],
         ["De", alvo.de ?? ""],
         ["Para", alvo.para ?? ""],
+        ["Atenção", alvo.aviso ?? ""],
       ]);
     case "sistema_criar_comunicado":
       return compactar([

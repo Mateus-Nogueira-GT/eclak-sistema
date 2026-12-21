@@ -77,7 +77,7 @@ export const FERRAMENTAS_FINANCEIRO: FerramentaIA[] = [
   {
     name: "consultar_caixa",
     description:
-      "Consulta o saldo atual de cada conta bancária ativa, projeção de fluxo de caixa (8 semanas e meses), situação da reserva de caixa e pendências de conciliação OFX.",
+      "Consulta o saldo atual de cada conta bancária ativa, projeção de fluxo de caixa (próximas 8 semanas e até 12 meses), situação da reserva de caixa e pendências de conciliação OFX.",
     input_schema: { type: "object", properties: {}, additionalProperties: false },
   },
   {

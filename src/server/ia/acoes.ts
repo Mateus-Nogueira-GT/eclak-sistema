@@ -9,6 +9,7 @@ import {
   MAX_PROPOSTAS_POR_PERGUNTA,
   MSG_ACAO_INDISPONIVEL,
   nomeNoDrive,
+  problemaDaEntrada,
   tituloDaAcao,
   VALIDADE_PROPOSTA_MIN,
   type Proposta,
@@ -107,7 +108,7 @@ export async function proporAcao(
     return { erro: "Limite de 3 ações propostas por pergunta atingido." };
   }
   const v = ENTRADAS_ACAO[tipo].safeParse(entrada);
-  if (!v.success) return { erro: `Entrada inválida para ${tipo}.` };
+  if (!v.success) return { erro: `Entrada inválida para ${tipo}: ${problemaDaEntrada(v.error.issues[0])}.` };
 
   if (ctx.prazoAte - Date.now() < 1000) return { erro: MSG_TEMPO_FIM };
 
@@ -244,6 +245,7 @@ export async function proporAcao(
     return {
       proposta: {
         id: linha.id,
+        tipo,
         titulo: tituloDaAcao(tipo),
         linhas: linhasDaAcao(tipo, alvoStr, dados),
         expiraEm: linha.expiraEm.toISOString(),

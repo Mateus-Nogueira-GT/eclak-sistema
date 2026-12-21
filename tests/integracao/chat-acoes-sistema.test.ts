@@ -24,12 +24,14 @@ import {
   itensViagem,
   negociacoes,
   pessoas,
+  roteiros,
   tarefas,
   usuarios,
   viagens,
 } from "@/server/db/schema";
 import { MSG_PROPOSTA_REGISTRADA } from "@/server/ia/acoes";
 import { definirProvedorIAParaTestes, type PedidoIA, type ProvedorIA, type RespostaIA } from "@/server/integracoes/ia";
+import { ErroIntegracao } from "@/server/integracoes/http";
 import { comSessao, criarUsuarioTeste, limparBanco } from "../helpers/db";
 import { fornecedorPadrao, vendida, type Fixture } from "../helpers/venda";
 
@@ -952,5 +954,90 @@ describe("ações do sistema pelo chat (11 ações, atomicidade, concorrência e
     });
     expect(pNegLongo.res.ok && pNegLongo.res.propostas.length === 0).toBe(true);
     expect(resultadoDe(pNegLongo.pedidos[1]).is_error).toBe(true);
+  });
+
+  it("falha do serviço depois de propor: devolve o erro junto com os cartões já registrados", async () => {
+    const criar = { parada: "tool_use" as const, conteudo: [usoDe("a1", "sistema_criar_comunicado", { setor: "Geral", texto: "Reunião às 15h", passo: "" })] };
+    const finais: [string, Partial<RespostaIA>][] = [
+      ["recusa", { parada: "refusal" }],
+      ["cortada", { parada: "max_tokens", texto: "Pela met" }],
+      ["vazia", { parada: "end_turn", texto: "" }],
+    ];
+    for (const [nome, final] of finais) {
+      provedorFalso([criar, final]);
+      const r = await comSessao(f.u.id, () => conversar([{ de: "eu", texto: "Avise a equipe" }]));
+      expect(r.ok, nome).toBe(false);
+      expect(r.propostas, nome).toHaveLength(1);
+      expect(r.propostas?.[0].tipo).toBe("sistema_criar_comunicado");
+    }
+
+    // Erro lançado pelo provedor na segunda volta.
+    let n = 0;
+    definirProvedorIAParaTestes({
+      modelo: "m",
+      async responder() {
+        if (n++ > 0) throw new ErroIntegracao("rede", null);
+        return { texto: "", modelo: "m", tokensEntrada: 1, tokensSaida: 1, ...criar };
+      },
+    });
+    const r = await comSessao(f.u.id, () => conversar([{ de: "eu", texto: "Avise a equipe" }]));
+    expect(r).toMatchObject({ ok: false, erro: "Sem conexão com a IA agora. Tente de novo em instantes." });
+    expect(r.propostas).toHaveLength(1);
+    // O cartão devolvido vale: a pessoa ainda pode confirmar.
+    expect(await comSessao(f.u.id, () => confirmarAcaoChat(r.propostas![0].id))).toMatchObject({ ok: true });
+  });
+
+  it("entrada inválida: o modelo recebe o campo e o motivo, sem o valor enviado", async () => {
+    const p = await proporViaChat(f.u.id, "sistema_criar_comunicado", { setor: "Geral", texto: "abc", passo: "" });
+    const r = resultadoDe(p.pedidos[1]);
+    expect(r.is_error).toBe(true);
+    expect(r.content).toBe("Entrada inválida para sistema_criar_comunicado: texto: mínimo de 5 caracteres.");
+    expect(await db.select().from(chatAcoes)).toHaveLength(0);
+  });
+
+  it("resolver comunicado aceita o trecho mascarado, que é o que o modelo viu", async () => {
+    await comSessao(f.u.id, () => criarComunicado({ setor: "Geral", texto: "Ligar para (66) 99999-1234 sobre o voucher", passo: "" }));
+    const p = await proporViaChat(f.u.id, "sistema_resolver_comunicado", { setor: "Geral", trecho: "Ligar para [TELEFONE] sobre" });
+    expect(await comSessao(f.u.id, () => confirmarAcaoChat(idDaProposta(p.res)))).toMatchObject({ ok: true });
+    const [com] = await db.select().from(avisosComunicados);
+    expect(com.resolvidoEm).not.toBeNull();
+  });
+
+  it("cartões de daily avisam da troca do texto e do roteiro que mudou depois", async () => {
+    await comSessao(f.u.id, () => criarRoteiro(f.viagemId, { idioma: "italiano", fuso: "Europe/Rome" }));
+    const atencao = (r: Awaited<ReturnType<typeof conversar>>) => r.propostas?.[0].linhas.find(([rotulo]) => rotulo === "Atenção")?.[1];
+    const gerar = { viagem: codigoVendida, data: inicioVendida };
+    const marcar = { ...gerar, estado: "revisado" };
+
+    const p1 = await proporViaChat(f.u.id, "sistema_gerar_daily", gerar);
+    expect(atencao(p1.res)).toBeUndefined();
+    await comSessao(f.u.id, () => confirmarAcaoChat(idDaProposta(p1.res)));
+
+    expect(atencao((await proporViaChat(f.u.id, "sistema_marcar_daily", marcar)).res)).toBeUndefined();
+    const aviso = atencao((await proporViaChat(f.u.id, "sistema_gerar_daily", gerar)).res);
+    expect(aviso).toMatch(/texto atual/i);
+    expect(aviso).toMatch(/editado à mão/i);
+    expect(aviso).toMatch(/Gerado, a revisar/);
+
+    await db.update(roteiros).set({ atualizadoEm: new Date(Date.now() + 60_000) }).where(eq(roteiros.viagemId, f.viagemId));
+    expect(atencao((await proporViaChat(f.u.id, "sistema_marcar_daily", marcar)).res)).toBe("O roteiro mudou depois que este daily foi gerado.");
+  });
+
+  it("recusa na confirmação: a ação e a auditoria guardam a classe e o motivo", async () => {
+    const tRes = await comSessao(f.u.id, () =>
+      criarTarefa(f.viagemId, { categoria: "conferir", item: "Checar voucher", fazer: "", prazo: null, responsavel: null }),
+    );
+    if (!tRes.ok) throw new Error(tRes.erro);
+    const [t] = await db.select().from(tarefas).where(eq(tarefas.id, tRes.id));
+    const p = await proporViaChat(f.u.id, "sistema_concluir_tarefa", { viagem: codigoVendida, ordem: t.ordem });
+    const id = idDaProposta(p.res);
+    await comSessao(f.d.id, () => concluirTarefa(t.id));
+    const r = await comSessao(f.u.id, () => confirmarAcaoChat(id));
+    if (r.ok) throw new Error("devia recusar");
+    const esperado = { classe: "regra", status: null, motivo: r.erro };
+    const [linha] = await db.select().from(chatAcoes).where(eq(chatAcoes.id, id));
+    expect(linha.resultado).toEqual(esperado);
+    const [aud] = await db.select().from(auditoria).where(eq(auditoria.registroId, id));
+    expect((aud.depois as { resultado?: unknown }).resultado).toEqual(esperado);
   });
 });
