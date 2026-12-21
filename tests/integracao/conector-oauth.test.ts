@@ -222,6 +222,15 @@ describe("registrarCliente", () => {
     expect(r).toMatchObject({ ok: false, erro: { status: 429, corpo: { error: "temporarily_unavailable" } } });
     expect(await db.select().from(conectorClientes)).toHaveLength(70);
   });
+
+  it("P2: registros simultâneos não passam de 60 na hora", async () => {
+    await db.insert(conectorClientes).values(
+      Array.from({ length: 55 }, (_, i) => ({ clientId: `recente-${i}`, nome: "Claude", redirectUris: [RETORNO] })),
+    );
+    const rs = await Promise.all(Array.from({ length: 12 }, () => registrarCliente({ redirect_uris: [RETORNO] })));
+    expect(rs.filter((r) => r.ok)).toHaveLength(5);
+    expect(await db.select().from(conectorClientes)).toHaveLength(60);
+  });
 });
 
 describe("validarPedido", () => {

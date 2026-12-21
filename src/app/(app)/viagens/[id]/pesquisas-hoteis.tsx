@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Badge, Botao, Card, Eyebrow } from "@/components/ui";
 import { MOEDAS, type Moeda } from "@/domain/cambio";
-import { textoPrecoWeb, type Ficha, type Preco } from "@/domain/conector";
+import { linkHttpsValido, textoPrecoWeb, type Ficha, type Preco } from "@/domain/conector";
 import { apagarPesquisaHoteis } from "@/server/actions/pesquisas-hoteis";
 import type { PesquisasDaViagem } from "@/server/queries/pesquisas-hoteis";
 import { dataBr, dataHora, formatarMoeda } from "../formatos";
@@ -24,12 +24,7 @@ const BASE: Record<Preco["base"], string> = { por_noite: "por noite", total: "to
 
 /** O mesmo `https:` do cadastro, conferido de novo na hora de montar o link. */
 function linkSeguro(l: string): string | null {
-  try {
-    const u = new URL(l);
-    return u.protocol === "https:" ? u.href : null;
-  } catch {
-    return null;
-  }
+  return linkHttpsValido(l) ? new URL(l).href : null;
 }
 
 function BlocoPreco({ titulo, preco, detalhe }: { titulo: string; preco: Preco | null; detalhe: string | null }) {

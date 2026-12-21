@@ -72,7 +72,7 @@ export default async function Autorizar({
         Você está logado como <strong className="text-texto">{usuario.nome}</strong> ({usuario.email}).
       </p>
       <p className="mt-6 text-[15px] text-texto">
-        O Claude quer: buscar e ler suas viagens (sem dados pessoais nem valores de venda) e salvar pesquisas de hotéis.
+        O Claude quer: buscar e ler suas viagens, sem nome, documento, contato nem data de nascimento dos clientes e sem valores de venda (nomes escritos nas descrições viram [NOME]), e salvar pesquisas de hotéis.
       </p>
       <div className="mt-7">
         <BotoesConsentimento params={params} />

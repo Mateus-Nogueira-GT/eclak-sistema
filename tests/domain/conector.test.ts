@@ -162,6 +162,27 @@ describe("pesquisaSchema", () => {
   });
 });
 
+describe("P3 e P4: link interpretável e texto sem caractere de controle", () => {
+  it("P3: recusa link https que a tela não consegue interpretar, dizendo o campo", () => {
+    for (const l of ["https://", "https://?x", "https://:443/a", "https://a.com/\u0000"]) {
+      expect(mensagens(pesquisa([ficha({ links: [l] })]))).toMatch(/fichas\[0\]\.links\[0\]/);
+    }
+    expect(mensagens(pesquisa([ficha({ links: ["https://exemplo.com/hotel?x=1#a"] })]))).toBe("");
+  });
+
+  it("P4: tira caractere nulo e de controle do texto, mantendo quebra de linha e tabulação", () => {
+    const r = pesquisaSchema.parse({
+      ...pesquisa([ficha({ nome: "Hotel\u0000 Tal", pontos_atencao: "a\u0007b" })], "Linha 1\u0000\nLinha\t2"),
+      operadora: "Op\u0000era",
+    });
+    expect(r.resumo).toBe("Linha 1\nLinha\t2");
+    expect(r.operadora).toBe("Opera");
+    expect(r.fichas[0].nome).toBe("Hotel Tal");
+    expect(r.fichas[0].pontos_atencao).toBe("ab");
+    expect(JSON.stringify(r)).not.toMatch(/\\u0000/);
+  });
+});
+
 describe("datas reais", () => {
   const comData = (data_cotacao: string) => ({ ...pesquisa(), data_cotacao });
   it.each(["2027-02-30", "2027-13-01", "2027-02-29", "1899-12-31", "3000-01-01"])("recusa data_cotacao %s", (d) => {
@@ -257,11 +278,27 @@ describe("mascararNomesEmails", () => {
     expect(mascararNomesEmails("Check-in em nome de Maria Souza", nomes)).toBe("Check-in em nome de [NOME]");
   });
 
-  it("não troca pedaço de palavra, nome de um token só nem um token solto do nome", () => {
-    expect(mascararNomesEmails("Maria Souzandra", nomes)).toBe("Maria Souzandra");
-    expect(mascararNomesEmails("XJosé Antônio", nomes)).toBe("XJosé Antônio");
-    expect(mascararNomesEmails("João Pessoa e Rua Souza", nomes)).toBe("João Pessoa e Rua Souza");
-    expect(mascararNomesEmails("Santa Maria", nomes)).toBe("Santa Maria");
+  it("não troca pedaço de palavra", () => {
+    expect(mascararNomesEmails("Souzandra e XJosé", nomes)).toBe("Souzandra e XJosé");
+  });
+
+  it("P1: troca também nome de uma palavra e cada parte solta de um nome conhecido", () => {
+    expect(mascararNomesEmails("Quarto da Maria, transfer do Souza e do João", nomes)).toBe(
+      "Quarto da [NOME], transfer do [NOME] e do [NOME]",
+    );
+    expect(mascararNomesEmails("Reserva para Clara e Antônio", nomes)).toBe("Reserva para [NOME] e [NOME]");
+    expect(mascararNomesEmails("Grupo Alvarenga chega dia 3", ["Alvarenga"])).toBe("Grupo [NOME] chega dia 3");
+    expect(mascararNomesEmails("Maria Souzandra", nomes)).toBe("[NOME] Souzandra");
+  });
+
+  it("P1: não troca partícula do nome, palavra genérica de grupo nem nome de lugar com São/Santa/Santo", () => {
+    expect(mascararNomesEmails("Café da manhã de cortesia", nomes)).toBe("Café da manhã de cortesia");
+    expect(mascararNomesEmails("Quarto família para casal", ["Família Souza", "Casal Prado"])).toBe(
+      "Quarto família para casal",
+    );
+    expect(mascararNomesEmails("Hotel em Santa Maria e São João del Rei", nomes)).toBe(
+      "Hotel em Santa Maria e São João del Rei",
+    );
   });
 
   it("troca e-mail pelo padrão e e-mail conhecido mesmo fora do padrão", () => {
@@ -277,7 +314,7 @@ describe("mascararNomesEmails", () => {
     expect(mascararNomesEmails("joão.silva costa e maria+ souza", especiais)).toBe("[NOME] e [NOME]");
     expect(mascararNomesEmails("Jean-Luc Pereira e Jean-Luc Prado Pereira", especiais)).toBe("[NOME] e [NOME]");
     // O ponto do nome é literal, não "qualquer caractere".
-    expect(mascararNomesEmails("JoãoXSilva Costa", especiais)).toBe("JoãoXSilva Costa");
+    expect(mascararNomesEmails("JoãoXSilva Costa", especiais)).toBe("JoãoXSilva [NOME]") // o ponto é literal: "JoãoXSilva" não é o nome; "Costa" sozinho é parte dele;
     expect(mascararNomesEmails("Mandar a ana-maria@exemplo", [], ["ana-maria@exemplo"])).toBe("Mandar a [EMAIL]");
   });
 

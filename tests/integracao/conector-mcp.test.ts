@@ -575,6 +575,30 @@ describe("salvar_pesquisa_hoteis", () => {
     c = await cenario();
   });
 
+  it("P4: caractere nulo no resumo e na ficha não derruba a gravação", async () => {
+    const token = await tokenDe(c.consultor);
+    const base = pesquisa();
+    const enviada = pesquisa({
+      resumo: "Três\u0000 hotéis",
+      fichas: [{ ...base.fichas[0], nome: "Hotel\u0000 Lumière" }],
+    });
+    const r = await chamar(token, "salvar_pesquisa_hoteis", enviada);
+    expect(r.texto).not.toMatch(/tente de novo/i);
+    expect(r.erro).toBe(false);
+    const [p] = await db.select().from(pesquisasHoteis);
+    expect(p.resumo).toBe("Três hotéis");
+    expect((p.fichas as { nome: string }[])[0].nome).toBe("Hotel Lumière");
+  });
+
+  it("P3: link https que a tela não interpreta é recusado dizendo o campo", async () => {
+    const token = await tokenDe(c.consultor);
+    const base = pesquisa();
+    const r = await chamar(token, "salvar_pesquisa_hoteis", pesquisa({ fichas: [{ ...base.fichas[0], links: ["https://?x"] }] }));
+    expect(r.erro).toBe(true);
+    expect(r.texto).toContain("fichas[0].links[0]");
+    expect(await db.select().from(pesquisasHoteis)).toHaveLength(0);
+  });
+
   it("grava com a viagem em edição e audita com o usuário do token", async () => {
     const token = await tokenDe(c.consultor);
     const gravada = pesquisa();

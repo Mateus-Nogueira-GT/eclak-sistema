@@ -128,22 +128,28 @@ export async function registrarCliente(corpo: unknown): Promise<
   }
   // Qualquer token_endpoint_auth_method pedido vira none (cliente público): o RFC 7591 §3.2.1 deixa o servidor trocar
   // o valor, e a resposta diz o que valeu.
-  const [{ recentes }] = await db
-    .select({ recentes: count() })
-    .from(conectorClientes)
-    .where(gt(conectorClientes.criadoEm, new Date(Date.now() - HORA_MS)));
-  if (recentes >= REGISTROS_POR_HORA) {
-    return {
-      ok: false,
-      erro: erro("temporarily_unavailable", "Muitos registros de cliente na última hora. Tente de novo mais tarde."),
-    };
-  }
   const nomeInformado =
     typeof c.client_name === "string" ? c.client_name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 100) : "";
   const nome = nomeInformado || "Claude";
   const redirectUris = [...new Set(uris)];
   const clientId = segredo();
-  await db.insert(conectorClientes).values({ clientId, nome, redirectUris });
+  // Contar e gravar sob a mesma trava: pedidos simultâneos não leem a mesma contagem e passam todos do teto.
+  const aceito = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('conector:registro'))`);
+    const [{ recentes }] = await tx
+      .select({ recentes: count() })
+      .from(conectorClientes)
+      .where(gt(conectorClientes.criadoEm, new Date(Date.now() - HORA_MS)));
+    if (recentes >= REGISTROS_POR_HORA) return false;
+    await tx.insert(conectorClientes).values({ clientId, nome, redirectUris });
+    return true;
+  });
+  if (!aceito) {
+    return {
+      ok: false,
+      erro: erro("temporarily_unavailable", "Muitos registros de cliente na última hora. Tente de novo mais tarde."),
+    };
+  }
   return {
     ok: true,
     corpo: {

@@ -65,18 +65,34 @@ function msg(formato: string) {
     `${caminho(iss.path ?? [])}: ${formato}`;
 }
 
+/** Caracteres de controle, menos tabulação e quebras de linha. O Postgres recusa o nulo em `text` e em `jsonb`. */
+const CONTROLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+
+/** Texto livre: os caracteres de controle saem antes de medir o tamanho (o Claude não os vê e não teria o que corrigir). */
 const texto = (max: number) =>
   z
     .string({ error: msg("use texto") })
+    .overwrite((s) => s.replace(CONTROLE, ""))
     .max(max, { error: msg(`use até ${max} caracteres`) });
+
+/** Link que a tela consegue abrir: `https:`, com host, sem espaço nem caractere de controle. A tela usa a mesma regra. */
+export function linkHttpsValido(s: string): boolean {
+  if (/[\s\u0000-\u001f\u007f]/.test(s) || !/^https:\/\//i.test(s)) return false;
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" && u.hostname.length > 0;
+  } catch {
+    return false;
+  }
+}
 
 const linkHttps = z
   .string({ error: msg("use um link que comece com https://") })
   .max(LIMITES_PESQUISA.link, {
     error: msg(`use até ${LIMITES_PESQUISA.link} caracteres`),
   })
-  .refine((s) => /^https:\/\/[^\s]+$/.test(s), {
-    error: msg("use um link que comece com https:// e sem espaços"),
+  .refine(linkHttpsValido, {
+    error: msg("use um link completo que comece com https://, com o endereço do site e sem espaços"),
   });
 
 export const precoSchema = z.object(
@@ -210,11 +226,20 @@ function dobrar(t: string): string {
   return r;
 }
 
+/** Partículas de nome: nunca viram `[NOME]` sozinhas (são palavras comuns do texto). */
+const PARTICULAS = new Set(["de", "da", "do", "das", "dos", "e", "d", "di", "du", "del", "della", "la", "le", "van", "von", "der", "den", "y"]);
+/** Palavras genéricas que aparecem no nome do grupo do cliente ("Família Souza", "Casal Prado"). */
+const GENERICAS = new Set(["familia", "casal", "grupo", "amigos", "amigas", "turma", "sr", "sra", "srta", "dr", "dra"]);
+/** Nome de lugar: "Santa Maria", "São João" não são a pessoa. */
+const LUGAR = "(?<!(?:sao|santa|santo|san|saint|sainte|st|sta|ste)\\.?\\s+)";
+
 /**
  * Máscara do conector, depois de `protegerTexto` (spec §3 e Q18: nunca sai nome nem e-mail). Troca por `[EMAIL]` os
  * e-mails (pelo padrão e os `emails` conhecidos) e por `[NOME]` os `nomes` conhecidos da viagem (grupo do cliente e
- * nome completo de cada pessoa), também na forma primeiro + último nome. Sem olhar acento nem caixa, só como palavra
- * inteira. Nome de um token só não entra (trocaria palavras comuns).
+ * nome de cada pessoa): o nome inteiro, a forma primeiro + último nome e cada parte do nome sozinha, inclusive nome de
+ * uma palavra só. Sem olhar acento nem caixa, só como palavra inteira. Não troca partícula ("de", "da"), palavra
+ * genérica de grupo ("família", "casal") nem a parte que vem depois de São/Santa/Santo (nome de lugar). Uma palavra
+ * comum igual a um nome do cliente sai como `[NOME]`: é o lado seguro.
  */
 export function mascararNomesEmails(texto: string, nomes: string[], emails: string[] = []): string {
   let t = texto.normalize("NFC");
@@ -225,13 +250,19 @@ export function mascararNomesEmails(texto: string, nomes: string[], emails: stri
   const formas = new Set<string>();
   for (const nome of nomes) {
     const tokens = dobrar(nome.normalize("NFC")).split(/\s+/).filter(Boolean);
-    if (tokens.length < 2) continue;
-    formas.add(tokens.map(escaparRegex).join("\\s+"));
-    if (tokens.length > 2) formas.add(`${escaparRegex(tokens[0])}\\s+${escaparRegex(tokens[tokens.length - 1])}`);
+    if (tokens.length >= 2) {
+      formas.add(tokens.map(escaparRegex).join("\\s+"));
+      if (tokens.length > 2) formas.add(`${escaparRegex(tokens[0])}\\s+${escaparRegex(tokens[tokens.length - 1])}`);
+    }
+    for (const tk of tokens) {
+      const letras = tk.replace(/[^\p{L}]/gu, "");
+      if (letras.length < 2 || PARTICULAS.has(tk) || GENERICAS.has(letras)) continue;
+      formas.add(escaparRegex(tk));
+    }
   }
   if (formas.size === 0) return t;
   const alternativas = [...formas].sort((a, b) => b.length - a.length).join("|");
-  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternativas})(?![\\p{L}\\p{N}])`, "gu");
+  const re = new RegExp(`${LUGAR}(?<![\\p{L}\\p{N}])(?:${alternativas})(?![\\p{L}\\p{N}])`, "gu");
   const trechos = [...dobrar(t).matchAll(re)].map((m) => [m.index, m.index + m[0].length] as const);
   for (const [ini, fim] of trechos.reverse()) t = `${t.slice(0, ini)}[NOME]${t.slice(fim)}`;
   return t;
