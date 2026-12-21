@@ -4,11 +4,13 @@ import {
   historicoParaEnviar,
   MAX_CARACTERES_CHAT,
   MAX_MENSAGENS_CHAT,
+  mensagensDaFalha,
   notaDeDecisao,
   partesComLink,
   rodapeDoChat,
   saudacaoDoChat,
 } from "@/domain/chat";
+import type { Proposta } from "@/domain/chat-acoes";
 
 describe("historicoParaEnviar", () => {
   it("só de/texto, sem os balões de erro", () => {
@@ -102,5 +104,70 @@ describe("saudação, rodapé e nota de decisão", () => {
       "[A pessoa confirmou: criar pasta no drive. Resultado: feito.]",
     );
     expect(notaDeDecisao("cancelou", "Mover no Drive")).toBe("[A pessoa cancelou: mover no drive.]");
+  });
+});
+
+describe("falha da resposta com cartões já registrados", () => {
+  const agora = Date.parse("2026-12-21T15:00:00Z");
+  const cartao = (id: string, texto: string): Proposta => ({
+    id,
+    tipo: "sistema_criar_comunicado",
+    titulo: "Criar comunicado",
+    linhas: [["Setor", "Geral"], ["Comunicado", texto]],
+    expiraEm: "2026-12-21T15:15:00Z",
+  });
+  const erro = "Sem conexão com a IA agora. Tente de novo em instantes.";
+  const pergunta = { de: "eu" as const, texto: "Avise a equipe da reunião" };
+  const nova = { de: "eu" as const, texto: "E agora?" };
+
+  it("sem cartões: só o balão de erro, com o texto do servidor, fora do histórico", () => {
+    const falha = mensagensDaFalha(erro, []);
+    expect(falha).toEqual([{ de: "ia", texto: erro, erro: true }]);
+    expect(historicoParaEnviar([pergunta, ...falha, nova], agora)).toEqual([pergunta, nova]);
+  });
+
+  it("com cartões: diz que a resposta falhou e que as ações valem, sem convite a repetir", () => {
+    const propostas = [cartao("a", "Reunião às 15h")];
+    for (const e of [
+      erro,
+      "A IA recusou o pedido. Tente de novo.",
+      "A IA não respondeu a este pedido",
+      "A resposta demorou demais. Tente uma pergunta mais específica.",
+      "Limite de uso da IA atingido. Tente de novo em alguns minutos.",
+    ]) {
+      const [balao] = mensagensDaFalha(e, propostas);
+      expect(balao).toMatchObject({ de: "ia", erro: true, propostas });
+      expect(balao.texto).toMatch(/^A resposta falhou/);
+      expect(balao.texto).toMatch(/continuam valendo.*confirme ou cancele/i);
+      expect(balao.texto).not.toMatch(/tente|de novo/i);
+    }
+    expect(mensagensDaFalha("Crédito da IA esgotado. Avise o Diretor.", propostas)[0].texto).toContain("Avise o Diretor.");
+  });
+
+  it("com cartões: a pergunta seguinte leva ao modelo as ações que aguardam decisão", () => {
+    const falha = mensagensDaFalha(erro, [cartao("a", "Reunião às 15h"), cartao("b", "Festa\nna sexta")]);
+    const h = historicoParaEnviar([pergunta, ...falha, nova], agora);
+    expect(h).toHaveLength(3);
+    expect(h[0]).toEqual(pergunta);
+    expect(h[2]).toEqual(nova);
+    expect(h[1].de).toBe("eu");
+    expect(h[1].texto).toMatch(/aguarda.*não proponha de novo/i);
+    expect(h[1].texto).toContain("1. Criar comunicado (Setor: Geral; Comunicado: Reunião às 15h)");
+    expect(h[1].texto).toContain("2. Criar comunicado (Setor: Geral; Comunicado: Festa na sexta)");
+    expect(falha[1].oculto).toBe(true);
+  });
+
+  it("textos longos não tiram nenhuma ação da nota nem passam do limite do servidor", () => {
+    const falha = mensagensDaFalha(erro, ["a", "b", "c"].map((id) => cartao(id, id.repeat(5000))));
+    const nota = historicoParaEnviar([pergunta, ...falha, nova], agora)[1].texto;
+    expect(nota.length).toBeLessThan(MAX_CARACTERES_CHAT);
+    expect(nota).toContain("3. Criar comunicado (Setor: Geral; Comunicado: ccc");
+    expect(nota.endsWith("]")).toBe(true);
+  });
+
+  it("depois que os cartões expiram, a nota sai do histórico (a tela manda pedir de novo)", () => {
+    const falha = mensagensDaFalha(erro, [cartao("a", "Reunião às 15h")]);
+    const depois = Date.parse("2026-12-21T15:15:00Z");
+    expect(historicoParaEnviar([pergunta, ...falha, nova], depois)).toEqual([pergunta, nova]);
   });
 });

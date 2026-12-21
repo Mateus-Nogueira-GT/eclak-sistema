@@ -7,6 +7,7 @@ import { ACEITA_ANEXO, tamanhoLegivel } from "@/domain/anexos";
 import {
   historicoParaEnviar,
   MAX_CARACTERES_CHAT,
+  mensagensDaFalha,
   notaDeDecisao,
   partesComLink,
   rodapeDoChat,
@@ -36,8 +37,10 @@ type Msg = {
   de: "eu" | "ia";
   texto: string;
   erro?: boolean;
-  /** Nota fixa de decisão (confirmou/cancelou): vai no histórico ao modelo, sem balão repetido na tela. */
+  /** Nota de decisão (confirmou/cancelou) ou de cartões pendentes: vai no histórico ao modelo, sem balão na tela. */
   oculto?: boolean;
+  /** Nota de cartões pendentes: até quando ela vale (a expiração deles). */
+  valeAte?: string;
   anexos?: AnexoChat[];
   propostas?: Proposta[];
 };
@@ -293,7 +296,9 @@ export function ChatIA({
         }
         setMsgs((m) => [
           ...m,
-          { de: "ia", ...(r.ok ? { texto: r.texto } : { texto: r.erro, erro: true }), ...(propostas.length ? { propostas } : {}) },
+          ...(r.ok
+            ? [{ de: "ia" as const, texto: r.texto, ...(propostas.length ? { propostas } : {}) }]
+            : mensagensDaFalha(r.erro, propostas)),
         ]);
       } catch {
         setMsgs((m) => [...m, { de: "ia", texto: "Sem conexão com o sistema agora. Tente de novo.", erro: true }]);

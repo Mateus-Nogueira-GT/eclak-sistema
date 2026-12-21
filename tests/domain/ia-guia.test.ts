@@ -255,6 +255,14 @@ describe("guia de uso: cobertura dos módulos", () => {
     }
   });
 
+  it("taxa de roteiro: o Consultor recebe a entrada de viagens, sem aviso de falta de acesso", () => {
+    for (const q of ["taxa", "qual a taxa de roteiro"]) {
+      const r = consultarGuia("consultor", { topico: "todos", busca: q });
+      expect(r.entradas.map((e) => e.titulo), q).toContain("Criar viagem, montar serviços e cotar");
+      expect(r.aviso ?? "", q).not.toMatch(/não tem acesso/);
+    }
+  });
+
   it("quando só parte da pergunta é de outro módulo, responde o que pode e avisa do resto, sem dizer qual entrada", () => {
     const r = consultarGuia("consultor", { topico: "todos", busca: "fatura da viagem" });
     expect(r.entradas.length).toBeGreaterThan(0);
