@@ -1,7 +1,7 @@
 import "server-only";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
-import { fichaSchema, type Ficha } from "@/domain/conector";
+import { fichaBase, type Ficha } from "@/domain/conector";
 import { PERFIS_GERAIS } from "@/domain/perfis";
 import { ehUuid } from "@/server/acesso";
 import { exigirPerfil } from "@/server/auth";
@@ -12,7 +12,7 @@ import { configConector } from "@/server/integracoes/config";
 // Seção "Pesquisas de hotéis" da viagem (spec §6.5, Q20). Lê: PERFIS_GERAIS. Apaga: quem salvou e o Diretor.
 
 // Na leitura os links são só texto: um link ruim é tirado na tela (que só abre `https:`), sem derrubar a ficha inteira.
-const fichaDaTela = fichaSchema.extend({ links: z.array(z.string()) });
+const fichaDaTela = fichaBase.extend({ links: z.array(z.string()) });
 
 export type PesquisaNaViagem = {
   id: string;

@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, count, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, ne, sql, type SQL } from "drizzle-orm";
 import { hojeEmCuiaba } from "@/domain/clientes";
 import {
   LIMITES_PESQUISA,
@@ -80,8 +80,8 @@ type MascaraOpcional = (t: string | null) => string | null;
 type Privados = { nomes: string[]; emails: string[]; telefones: string[] };
 
 /**
- * Nomes e contatos de cada cliente: o grupo, o nome completo de cada pessoa (inclusive as removidas, que continuam
- * sendo dado pessoal), o e-mail e o telefone.
+ * Nomes e contatos de cada cliente: o grupo, o nome de cada pessoa do cadastro (inclusive as removidas, que continuam
+ * sendo dado pessoal), o nome de quem viaja nas viagens dele vindo de outro cadastro, o e-mail e o telefone.
  */
 async function privadosDosClientes(clienteIds: string[]): Promise<Map<string, Privados>> {
   const ids = [...new Set(clienteIds)];
@@ -99,6 +99,14 @@ async function privadosDosClientes(clienteIds: string[]): Promise<Map<string, Pr
     .from(pessoas)
     .where(inArray(pessoas.clienteId, ids));
   for (const p of ps) porCliente.get(p.clienteId)?.nomes.push(p.nome);
+  // Passageiro que viaja numa viagem do cliente mas está no cadastro de outro: o nome dele também é da viagem.
+  const viajantes = await db
+    .select({ clienteId: viagens.clienteId, nome: pessoas.nome })
+    .from(viagemPassageiros)
+    .innerJoin(viagens, eq(viagens.id, viagemPassageiros.viagemId))
+    .innerJoin(pessoas, eq(pessoas.id, viagemPassageiros.pessoaId))
+    .where(and(inArray(viagens.clienteId, ids), ne(pessoas.clienteId, viagens.clienteId)));
+  for (const v of viajantes) porCliente.get(v.clienteId)?.nomes.push(v.nome);
   return porCliente;
 }
 

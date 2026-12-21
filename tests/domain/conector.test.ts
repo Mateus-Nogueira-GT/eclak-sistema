@@ -183,6 +183,53 @@ describe("P3 e P4: link interpretável e texto sem caractere de controle", () =>
   });
 });
 
+describe("revisão 2: ficha com fonte e texto gravável", () => {
+  const precoWeb = { moeda: "EUR", valor: "180.00", base: "por_noite", site: "booking.com", consultado_em: "2026-12-10", datas: "10 a 17/06" };
+
+  it("P2: preço da web sem link da fonte é recusado, dizendo o campo; sem preço, a lista pode ser vazia", () => {
+    expect(mensagens(pesquisa([ficha({ preco_web: precoWeb, links: [] })]))).toMatch(/fichas\[0\]\.links: .*link/);
+    expect(mensagens(pesquisa([ficha({ preco_web: null, links: [] })]))).toBe("");
+    expect(mensagens(pesquisa([ficha({ preco_web: precoWeb })]))).toBe("");
+  });
+
+  it("P2: site e datas do preço da web não podem ser vazios; preço zero não é preço", () => {
+    expect(mensagens(pesquisa([ficha({ preco_web: { ...precoWeb, site: "  " } })]))).toContain("fichas[0].preco_web.site");
+    expect(mensagens(pesquisa([ficha({ preco_web: { ...precoWeb, datas: "" } })]))).toContain("fichas[0].preco_web.datas");
+    expect(mensagens(pesquisa([ficha({ preco_web: { ...precoWeb, valor: "0.00" } })]))).toContain("fichas[0].preco_web.valor");
+    expect(mensagens(pesquisa([ficha({ preco_cotacao: { moeda: "EUR", valor: "0", base: "total" } })]))).toContain(
+      "fichas[0].preco_cotacao.valor",
+    );
+  });
+
+  it("avaliação sem a fonte é recusada; sem avaliação, a fonte é opcional", () => {
+    expect(mensagens(pesquisa([ficha({ avaliacao: "8,7/10", avaliacao_fonte: null })]))).toContain("fichas[0].avaliacao_fonte");
+    expect(mensagens(pesquisa([ficha({ avaliacao: "8,7/10", avaliacao_fonte: " " })]))).toContain("fichas[0].avaliacao_fonte");
+    expect(mensagens(pesquisa([ficha({ avaliacao: null, avaliacao_fonte: null })]))).toBe("");
+  });
+
+  it("P3: metade solta de um caractere Unicode sai do texto (o Postgres recusa no JSON)", () => {
+    const r = pesquisaSchema.parse(
+      pesquisa([ficha({ nome: "Hotel \ud83d Tal", pontos_atencao: "a\udc00b \ud83d\ude00" })], "Resumo \ud800"),
+    );
+    expect(r.fichas[0].nome).toBe("Hotel  Tal");
+    expect(r.fichas[0].pontos_atencao).toBe("ab \ud83d\ude00");
+    expect(r.resumo).toBe("Resumo");
+    expect(JSON.stringify(r)).not.toMatch(/\\ud[89a-f]/i);
+  });
+
+  it("texto só de espaços não conta como preenchido; espaços das pontas saem", () => {
+    expect(mensagens(pesquisa([ficha({ nome: "   " })]))).toContain("fichas[0].nome");
+    expect(mensagens({ ...pesquisa(), operadora: " \n " })).toContain("operadora");
+    expect(pesquisaSchema.parse(pesquisa([ficha({ nome: "  Hotel Tal  " })])).fichas[0].nome).toBe("Hotel Tal");
+  });
+
+  it("link com usuário e senha embutidos ou sem domínio é recusado", () => {
+    for (const l of ["https://booking.com@evil.test/x", "https://user:senha@site.com/", "https://localhost/x", "https://hotel"]) {
+      expect(mensagens(pesquisa([ficha({ links: [l] })]))).toContain("fichas[0].links[0]");
+    }
+  });
+});
+
 describe("datas reais", () => {
   const comData = (data_cotacao: string) => ({ ...pesquisa(), data_cotacao });
   it.each(["2027-02-30", "2027-13-01", "2027-02-29", "1899-12-31", "3000-01-01"])("recusa data_cotacao %s", (d) => {
@@ -273,8 +320,8 @@ describe("mascararNomesEmails", () => {
   });
 
   it("troca o grupo do cliente e a forma primeiro + último nome", () => {
-    expect(mascararNomesEmails("Viagem da Família Souza a Paris", nomes)).toBe("Viagem da [NOME] a Paris");
-    expect(mascararNomesEmails("familia souza", nomes)).toBe("[NOME]");
+    expect(mascararNomesEmails("Viagem da Família Souza a Paris", nomes)).toBe("Viagem da Família [NOME] a Paris") // "Família" abre o nome do grupo: não é dado pessoal;
+    expect(mascararNomesEmails("familia souza", nomes)).toBe("familia [NOME]");
     expect(mascararNomesEmails("Check-in em nome de Maria Souza", nomes)).toBe("Check-in em nome de [NOME]");
   });
 
@@ -291,13 +338,52 @@ describe("mascararNomesEmails", () => {
     expect(mascararNomesEmails("Maria Souzandra", nomes)).toBe("[NOME] Souzandra");
   });
 
-  it("P1: não troca partícula do nome, palavra genérica de grupo nem nome de lugar com São/Santa/Santo", () => {
+  it("P1: não troca partícula do nome nem palavra genérica no começo do nome do grupo", () => {
     expect(mascararNomesEmails("Café da manhã de cortesia", nomes)).toBe("Café da manhã de cortesia");
     expect(mascararNomesEmails("Quarto família para casal", ["Família Souza", "Casal Prado"])).toBe(
       "Quarto família para casal",
     );
-    expect(mascararNomesEmails("Hotel em Santa Maria e São João del Rei", nomes)).toBe(
-      "Hotel em Santa Maria e São João del Rei",
+  });
+
+  it("revisão 2, P1: 'são' é verbo, não prefixo de lugar; não há exceção para São/Santa/Santo", () => {
+    const hospedes = ["Maria Silva", "Helena Prado", "João"];
+    expect(mascararNomesEmails("As hóspedes são Maria Silva e Helena Prado", hospedes)).toBe(
+      "As hóspedes são [NOME] e [NOME]",
+    );
+    expect(mascararNomesEmails("São Maria e Helena as hóspedes", hospedes)).toBe("São [NOME] e [NOME] as hóspedes");
+    expect(mascararNomesEmails("Santa Maria e São João del Rei", hospedes)).toBe("Santa [NOME] e São [NOME] del Rei");
+  });
+
+  it("revisão 2, P1: cada parte de um nome com hífen, apóstrofo ou ponto também é trocada", () => {
+    const cadastro = ["Ana-Maria Souza", "José D'Ávila", "João.Silva Costa"];
+    expect(mascararNomesEmails("Reserva da Ana e do Souza", cadastro)).toBe("Reserva da [NOME] e do [NOME]");
+    expect(mascararNomesEmails("Maria chega antes", cadastro)).toBe("[NOME] chega antes");
+    expect(mascararNomesEmails("Ana Maria Souza", cadastro)).toBe("[NOME]");
+    expect(mascararNomesEmails("Sr. Ávila e Sra. Silva", cadastro)).toBe("Sr. [NOME] e Sra. [NOME]");
+  });
+
+  it("revisão 2: junta partes vizinhas num [NOME] só, mas não duas pessoas ligadas por 'e'", () => {
+    expect(mascararNomesEmails("Maria de Souza", nomes)).toBe("[NOME]");
+    expect(mascararNomesEmails("Maria e Clara", nomes)).toBe("[NOME] e [NOME]");
+    expect(mascararNomesEmails("Souza, Maria", nomes)).toBe("[NOME], [NOME]");
+  });
+
+  it("revisão 2: palavra genérica só é poupada no começo do nome; como sobrenome é trocada", () => {
+    expect(mascararNomesEmails("Quarto casal", ["João Casal"])).toBe("Quarto [NOME]");
+    expect(mascararNomesEmails("Quarto casal", ["Casal Prado"])).toBe("Quarto casal");
+  });
+
+  it("revisão 2: escrita disfarçada (caractere invisível, largura total, acento decomposto) e plural", () => {
+    expect(mascararNomesEmails("Ma\u200bria e So\u00aduza", nomes)).toBe("[NOME] e [NOME]");
+    expect(mascararNomesEmails("\uff2d\uff41\uff52\uff49\uff41 chega", nomes)).toBe("[NOME] chega");
+    expect(mascararNomesEmails("Jose\u0301 chega", nomes)).toBe("[NOME] chega");
+    expect(mascararNomesEmails("A família dos Souzas", nomes)).toBe("A família dos [NOME]");
+  });
+
+  it("revisão 2: não estraga os marcadores do protegerTexto quando o sobrenome é igual ao marcador", () => {
+    const n = ["Carlos Nascimento", "Ana Nome"];
+    expect(mascararNomesEmails("nasc. [NASCIMENTO] do Nascimento, [EMAIL] e [NOME]", n)).toBe(
+      "nasc. [NASCIMENTO] do [NOME], [EMAIL] e [NOME]",
     );
   });
 
@@ -309,12 +395,12 @@ describe("mascararNomesEmails", () => {
   it("nomes com hífen e metacaracteres de regex não quebram e são trocados", () => {
     const especiais = ["D'Ávila (Neto)", "Ana-Maria Souza", "João.Silva Costa", "Maria+ Souza", "Jean-Luc Prado Pereira"];
     expect(() => mascararNomesEmails("texto qualquer", especiais)).not.toThrow();
-    expect(mascararNomesEmails("Sr. d'avila (neto) chega", especiais)).toBe("Sr. [NOME] chega");
+    expect(mascararNomesEmails("Sr. d'avila (neto) chega", especiais)).toBe("Sr. d'[NOME] ([NOME]) chega");
     expect(mascararNomesEmails("Quarto de ANA-MARIA SOUZA", especiais)).toBe("Quarto de [NOME]");
-    expect(mascararNomesEmails("joão.silva costa e maria+ souza", especiais)).toBe("[NOME] e [NOME]");
+    expect(mascararNomesEmails("joão.silva costa e maria+ souza", especiais)).toBe("[NOME] e [NOME]+ [NOME]");
     expect(mascararNomesEmails("Jean-Luc Pereira e Jean-Luc Prado Pereira", especiais)).toBe("[NOME] e [NOME]");
     // O ponto do nome é literal, não "qualquer caractere".
-    expect(mascararNomesEmails("JoãoXSilva Costa", especiais)).toBe("JoãoXSilva [NOME]") // o ponto é literal: "JoãoXSilva" não é o nome; "Costa" sozinho é parte dele;
+    expect(mascararNomesEmails("JoãoXSilva Costa", especiais)).toBe("JoãoXSilva [NOME]");
     expect(mascararNomesEmails("Mandar a ana-maria@exemplo", [], ["ana-maria@exemplo"])).toBe("Mandar a [EMAIL]");
   });
 

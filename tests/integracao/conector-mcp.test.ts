@@ -462,7 +462,7 @@ describe("buscar_viagens", () => {
       expect(codigos(r)).toEqual(["ECL-0002-01", "ECL-0001-02", "ECL-0001-01", "ECL-0001-03"]);
       semSigilo(r.bruto);
       const roma = (r.dados?.viagens as { codigo: string; destino: string }[]).find((v) => v.codigo === "ECL-0001-03");
-      expect(roma?.destino).toBe("Roma - [NOME]");
+      expect(roma?.destino).toBe("Roma - FAMILIA [NOME]");
       expect(codigos(await chamar(token, "buscar_viagens", { codigo: "ecl 2-1" }))).toEqual(["ECL-0002-01"]);
     }
   });
@@ -482,6 +482,23 @@ describe("ler_viagem", () => {
   let c: Cenario;
   beforeEach(async () => {
     c = await cenario();
+  });
+
+  it("revisão 2: nome solto no texto e passageiro de outro cadastro não chegam ao Claude", async () => {
+    const [c2] = await db.select().from(clientes).where(eq(clientes.grupo, "Cliente Outro Sigiloso"));
+    const [alheio] = await db
+      .insert(pessoas)
+      .values({ clienteId: c2.id, titular: true, ordem: 1, nome: "Visitante Alheio", nascimento: "1990-01-01" })
+      .returning();
+    await db.insert(viagemPassageiros).values({ viagemId: c.v1.id, pessoaId: alheio.id });
+    await db.insert(itensViagem).values([
+      { viagemId: c.v1.id, ordem: 6, tipo: "Passeio", servico: "As hóspedes são Joana e Ana; quarto do Pedro e da família Souza", cidade: "Paris" },
+      { viagemId: c.v1.id, ordem: 7, tipo: "Transfer", servico: "Transfer do Alheio (Jean e Luc juntos)", cidade: "Paris" },
+    ]);
+    const r = await chamar(await tokenDe(c.consultor), "ler_viagem", { codigo: "ECL-0001-01" });
+    expect(r.erro).toBe(false);
+    expect(r.bruto).not.toMatch(/Joana|Pedro|Sigilos|Souza|Alheio|Visitante|\bAna\b|\bJean\b|\bLuc\b/i);
+    expect(r.bruto).toContain("As hóspedes são [NOME] e [NOME]; quarto do [NOME] e da família [NOME]");
   });
 
   it('"ecl 1-1" resolve a viagem com passageiros, preferências, itens e cotações, sem dado pessoal', async () => {
@@ -523,7 +540,7 @@ describe("ler_viagem", () => {
     // A máscara recebe os valores conhecidos: nascimento em dd/mm/aaaa e passaporte fora do padrão só saem por eles.
     expect(itens[2]).toMatchObject({
       tipo: "Passeio",
-      servico: "Passeio de [NOME], [NOME], [NOME] e [NOME] ([NOME]), [EMAIL]",
+      servico: "Passeio de [NOME], [NOME], [NOME] e [NOME] (Família [NOME]), [EMAIL]",
       cidade: "Sintra, nasc [NASCIMENTO], passaporte [DOCUMENTO]",
     });
     semSigilo(r.bruto);
@@ -573,6 +590,25 @@ describe("salvar_pesquisa_hoteis", () => {
   let c: Cenario;
   beforeEach(async () => {
     c = await cenario();
+  });
+
+  it("revisão 2, P3: Unicode incompleto na ficha não derruba a gravação", async () => {
+    const token = await tokenDe(c.consultor);
+    const base = pesquisa();
+    const r = await chamar(token, "salvar_pesquisa_hoteis", pesquisa({ fichas: [{ ...base.fichas[0], nome: "Hotel\ud83d Lumière" }] }));
+    expect(r.texto).not.toMatch(/tente de novo/i);
+    expect(r.erro).toBe(false);
+    const [p] = await db.select().from(pesquisasHoteis);
+    expect((p.fichas as { nome: string }[])[0].nome).toBe("Hotel Lumière");
+  });
+
+  it("revisão 2, P2: preço da web sem link da fonte é recusado dizendo o campo", async () => {
+    const token = await tokenDe(c.consultor);
+    const base = pesquisa();
+    const r = await chamar(token, "salvar_pesquisa_hoteis", pesquisa({ fichas: [{ ...base.fichas[0], links: [] }] }));
+    expect(r.erro).toBe(true);
+    expect(r.texto).toContain("fichas[0].links");
+    expect(await db.select().from(pesquisasHoteis)).toHaveLength(0);
   });
 
   it("P4: caractere nulo no resumo e na ficha não derruba a gravação", async () => {

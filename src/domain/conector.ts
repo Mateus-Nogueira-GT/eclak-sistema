@@ -67,20 +67,28 @@ function msg(formato: string) {
 
 /** Caracteres de controle, menos tabulação e quebras de linha. O Postgres recusa o nulo em `text` e em `jsonb`. */
 const CONTROLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+/** Metade solta de um par substituto (Unicode incompleto): o Postgres recusa a ficha ao gravar o JSON. */
+const SUBSTITUTO_SOLTO = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 
-/** Texto livre: os caracteres de controle saem antes de medir o tamanho (o Claude não os vê e não teria o que corrigir). */
+/** O que o banco não grava (controle e Unicode incompleto) sai do texto, e os espaços das pontas também. */
+export function limparTexto(s: string): string {
+  return s.replace(SUBSTITUTO_SOLTO, "").replace(CONTROLE, "").trim();
+}
+
+/** Texto livre: limpo antes de medir o tamanho (o Claude não vê esses caracteres e não teria o que corrigir). */
 const texto = (max: number) =>
   z
     .string({ error: msg("use texto") })
-    .overwrite((s) => s.replace(CONTROLE, ""))
+    .overwrite(limparTexto)
     .max(max, { error: msg(`use até ${max} caracteres`) });
 
-/** Link que a tela consegue abrir: `https:`, com host, sem espaço nem caractere de controle. A tela usa a mesma regra. */
+/** Link que a tela consegue abrir: `https:`, com domínio, sem usuário e senha embutidos, sem espaço nem caractere de controle. A tela usa a mesma regra. */
 export function linkHttpsValido(s: string): boolean {
   if (/[\s\u0000-\u001f\u007f]/.test(s) || !/^https:\/\//i.test(s)) return false;
   try {
     const u = new URL(s);
-    return u.protocol === "https:" && u.hostname.length > 0;
+    // Sem usuário e senha embutidos ("https://booking.com@outro.site") e com domínio de verdade.
+    return u.protocol === "https:" && u.username === "" && u.password === "" && u.hostname.includes(".");
   } catch {
     return false;
   }
@@ -92,7 +100,7 @@ const linkHttps = z
     error: msg(`use até ${LIMITES_PESQUISA.link} caracteres`),
   })
   .refine(linkHttpsValido, {
-    error: msg("use um link completo que comece com https://, com o endereço do site e sem espaços"),
+    error: msg("use um link completo que comece com https://, com o domínio do site, sem usuário e senha e sem espaços"),
   });
 
 export const precoSchema = z.object(
@@ -106,6 +114,9 @@ export const precoSchema = z.object(
       .string({ error: msg("use número com ponto, como 1234.50") })
       .regex(/^\d{1,9}(\.\d{1,2})?$/, {
         error: msg("use número com ponto, como 1234.50"),
+      })
+      .refine((v) => /[1-9]/.test(v), {
+        error: msg("use um valor maior que zero, ou null no lugar do preço se ele não foi encontrado"),
       }),
     base: z.enum(["por_noite", "total"], {
       error: msg('use "por_noite" ou "total"'),
@@ -115,12 +126,13 @@ export const precoSchema = z.object(
 );
 
 export const precoWebSchema = precoSchema.extend({
-  site: texto(100),
+  site: texto(100).min(1, { error: msg("informe o site onde o preço foi encontrado") }),
   consultado_em: dataSchema,
-  datas: texto(100),
+  datas: texto(100).min(1, { error: msg("informe as datas da estadia consultada") }),
 });
 
-export const fichaSchema = z.object(
+/** Os campos da ficha, sem as regras entre campos (a tela lê as fichas gravadas por aqui). */
+export const fichaBase = z.object(
   {
     nome: texto(LIMITES_PESQUISA.nome).min(1, {
       error: msg("informe o nome do hotel"),
@@ -140,6 +152,17 @@ export const fichaSchema = z.object(
   },
   { error: msg("use um objeto com os dados do hotel") },
 );
+
+/** A ficha que se grava: preço da web e avaliação só com a fonte para conferir (Q13: "sempre com o link"). */
+export const fichaSchema = fichaBase
+  .refine((f) => f.preco_web === null || f.links.length > 0, {
+    path: ["links"],
+    error: msg("com preco_web, informe ao menos o link da página onde o preço foi encontrado"),
+  })
+  .refine((f) => !f.avaliacao || Boolean(f.avaliacao_fonte), {
+    path: ["avaliacao_fonte"],
+    error: msg("com avaliacao, informe de onde ela veio (por exemplo, booking.com)"),
+  });
 
 export const pesquisaSchema = z.object(
   {
@@ -228,42 +251,47 @@ function dobrar(t: string): string {
 
 /** Partículas de nome: nunca viram `[NOME]` sozinhas (são palavras comuns do texto). */
 const PARTICULAS = new Set(["de", "da", "do", "das", "dos", "e", "d", "di", "du", "del", "della", "la", "le", "van", "von", "der", "den", "y"]);
-/** Palavras genéricas que aparecem no nome do grupo do cliente ("Família Souza", "Casal Prado"). */
+/** Palavras genéricas que abrem o nome do grupo do cliente ("Família Souza", "Casal Prado"): só na primeira posição. */
 const GENERICAS = new Set(["familia", "casal", "grupo", "amigos", "amigas", "turma", "sr", "sra", "srta", "dr", "dra"]);
-/** Nome de lugar: "Santa Maria", "São João" não são a pessoa. */
-const LUGAR = "(?<!(?:sao|santa|santo|san|saint|sainte|st|sta|ste)\\.?\\s+)";
+/** Caracteres invisíveis que disfarçariam um nome ("Ma\u200bria"). */
+const INVISIVEIS = /[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]/g;
+/** Marcadores já postos pelo `protegerTexto` e por esta máscara: não se mexe dentro deles. */
+const MARCADOR = /\[[A-Z]{2,12}\]/g;
+/** Partes de um mesmo nome que ficaram lado a lado ("[NOME] de [NOME]", "[NOME]-[NOME]") viram um `[NOME]` só. */
+const VIZINHOS = /\[NOME\](?:(?:\s+|[-.'’])(?:(?:de|da|do|das|dos|di|del|della|van|von|d)(?:\s+|['’]))?\[NOME\])+/gi;
 
 /**
  * Máscara do conector, depois de `protegerTexto` (spec §3 e Q18: nunca sai nome nem e-mail). Troca por `[EMAIL]` os
- * e-mails (pelo padrão e os `emails` conhecidos) e por `[NOME]` os `nomes` conhecidos da viagem (grupo do cliente e
- * nome de cada pessoa): o nome inteiro, a forma primeiro + último nome e cada parte do nome sozinha, inclusive nome de
- * uma palavra só. Sem olhar acento nem caixa, só como palavra inteira. Não troca partícula ("de", "da"), palavra
- * genérica de grupo ("família", "casal") nem a parte que vem depois de São/Santa/Santo (nome de lugar). Uma palavra
- * comum igual a um nome do cliente sai como `[NOME]`: é o lado seguro.
+ * e-mails (pelo padrão e os `emails` conhecidos) e por `[NOME]` cada palavra dos `nomes` conhecidos da viagem (grupo do
+ * cliente, pessoas do cadastro e passageiros): onde quer que apareça, sozinha ou em qualquer combinação, sem olhar
+ * acento, caixa, caractere invisível nem largura da letra, como palavra inteira (com ou sem "s" no fim). As partes de um
+ * nome com hífen, apóstrofo ou ponto ("Ana-Maria", "D'Ávila") contam em separado. Não troca partícula ("de", "da") nem
+ * a palavra genérica que abre o nome do grupo ("Família", "Casal"). Não há exceção para nome de lugar: uma palavra
+ * comum ou um lugar igual a um nome do cliente ("Santa Maria", "Lima") sai como `[NOME]`, que é o lado seguro.
  */
 export function mascararNomesEmails(texto: string, nomes: string[], emails: string[] = []): string {
-  let t = texto.normalize("NFC");
+  let t = texto.replace(INVISIVEIS, "").normalize("NFKC");
   const conhecidos = emails.map((e) => e.trim()).filter((e) => e.includes("@"));
   if (conhecidos.length) t = t.replace(new RegExp(conhecidos.map(escaparRegex).join("|"), "gi"), "[EMAIL]");
   t = t.replace(EMAIL, "[EMAIL]");
 
-  const formas = new Set<string>();
+  const partes = new Set<string>();
   for (const nome of nomes) {
-    const tokens = dobrar(nome.normalize("NFC")).split(/\s+/).filter(Boolean);
-    if (tokens.length >= 2) {
-      formas.add(tokens.map(escaparRegex).join("\\s+"));
-      if (tokens.length > 2) formas.add(`${escaparRegex(tokens[0])}\\s+${escaparRegex(tokens[tokens.length - 1])}`);
-    }
-    for (const tk of tokens) {
-      const letras = tk.replace(/[^\p{L}]/gu, "");
-      if (letras.length < 2 || PARTICULAS.has(tk) || GENERICAS.has(letras)) continue;
-      formas.add(escaparRegex(tk));
-    }
+    const palavras = dobrar(nome.replace(INVISIVEIS, "").normalize("NFKC")).match(/[\p{L}\p{N}]+/gu) ?? [];
+    palavras.forEach((p, i) => {
+      const letras = p.replace(/[^\p{L}]/gu, "").length;
+      if (letras < 2 || PARTICULAS.has(p) || (i === 0 && GENERICAS.has(p))) return;
+      // Plural ("os Souzas") só para palavra de 4 letras ou mais: "Ma" não pode levar "mas" junto.
+      partes.add(letras >= 4 ? `${p}s?` : p);
+    });
   }
-  if (formas.size === 0) return t;
-  const alternativas = [...formas].sort((a, b) => b.length - a.length).join("|");
-  const re = new RegExp(`${LUGAR}(?<![\\p{L}\\p{N}])(?:${alternativas})(?![\\p{L}\\p{N}])`, "gu");
-  const trechos = [...dobrar(t).matchAll(re)].map((m) => [m.index, m.index + m[0].length] as const);
+  if (partes.size === 0) return t;
+  const alternativas = [...partes].sort((a, b) => b.length - a.length).join("|");
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternativas})(?![\\p{L}\\p{N}])`, "gu");
+  const marcadores = [...t.matchAll(MARCADOR)].map((m) => [m.index, m.index + m[0].length] as const);
+  const trechos = [...dobrar(t).matchAll(re)]
+    .map((m) => [m.index, m.index + m[0].length] as const)
+    .filter(([ini, fim]) => !marcadores.some(([a, b]) => ini >= a && fim <= b));
   for (const [ini, fim] of trechos.reverse()) t = `${t.slice(0, ini)}[NOME]${t.slice(fim)}`;
-  return t;
+  return t.replace(VIZINHOS, "[NOME]");
 }

@@ -18,9 +18,11 @@ const INSTRUCOES = `Conector do sistema da ECLAK (agência de viagens). Serve pa
 
 A viagem é identificada pelo código ECL, como ECL-0147-01. A leitura traz destino, datas, número de adultos, idades das crianças na data de início, preferências de quarto e alimentação, os itens e as cotações lançadas (fornecedor, moeda e valor); não traz dados pessoais nem valores de venda. Quem é consultor alcança só as próprias viagens.
 
-Cada pesquisa salva é nova (as anteriores ficam no histórico) e tem: operadora, data_cotacao (AAAA-MM-DD, opcional), resumo e uma ficha por hotel com nome, categoria, endereco, avaliacao e avaliacao_fonte, preco_web ({moeda, valor, base, site, consultado_em, datas}, ou null quando não encontrado), preco_cotacao ({moeda, valor, base}, ou null), pontos_atencao e links. Valores com ponto decimal (1234.50), moeda com 3 letras (EUR), base "por_noite" ou "total" e links só https://. O preço da web é referência da data da consulta, não tarifa garantida. A pesquisa só é salva com a viagem em edição ou devolvida; até ${LIMITES_PESQUISA.fichas} fichas por pesquisa e ${LIMITES_PESQUISA.porViagemPorDia} pesquisas por viagem por dia.`;
+Cada pesquisa salva é nova (as anteriores ficam no histórico) e tem: operadora, data_cotacao (AAAA-MM-DD, opcional), resumo e uma ficha por hotel com nome, categoria, endereco, avaliacao e avaliacao_fonte, preco_web ({moeda, valor, base, site, consultado_em, datas}, ou null quando não encontrado), preco_cotacao ({moeda, valor, base}, ou null), pontos_atencao e links. Valores com ponto decimal (1234.50) e maiores que zero, moeda com 3 letras (EUR), base "por_noite" ou "total" e links só https://, completos. Com preco_web, a ficha precisa de ao menos um link (a página onde o preço foi encontrado); com avaliacao, precisa de avaliacao_fonte. O preço da web é referência da data da consulta, não tarifa garantida. A pesquisa só é salva com a viagem em edição ou devolvida; até ${LIMITES_PESQUISA.fichas} fichas por pesquisa e ${LIMITES_PESQUISA.porViagemPorDia} pesquisas por viagem por dia.`;
 
 const MSG_INTERNO = "Não foi possível concluir agora, por um erro interno do sistema. Tente de novo em instantes.";
+const MSG_DADO =
+  "O sistema não conseguiu gravar o que foi enviado. Reescreva os campos de texto só com letras, números e pontuação comuns e envie de novo.";
 
 /**
  * Anuncia o JSON Schema do zod em `tools/list`, mas deixa a validação para a ferramenta: a do SDK devolveria a
@@ -78,8 +80,11 @@ async function executar(u: UsuarioAtual, ferramenta: string, fn: () => Promise<C
   try {
     return await comUsuarioValidado(u, fn);
   } catch (e) {
-    console.error("Erro na ferramenta do conector", { ferramenta, code: (e as { code?: string } | null)?.code });
-    return recusa(MSG_INTERNO);
+    const erro = e as { code?: string; cause?: { code?: string } } | null;
+    const code = erro?.code ?? erro?.cause?.code;
+    console.error("Erro na ferramenta do conector", { ferramenta, code });
+    // Classe 22 do Postgres: o dado enviado não pôde ser gravado. Tentar de novo igual não resolve.
+    return recusa(typeof code === "string" && code.startsWith("22") ? MSG_DADO : MSG_INTERNO);
   }
 }
 
