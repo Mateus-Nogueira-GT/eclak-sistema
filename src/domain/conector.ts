@@ -85,6 +85,8 @@ const texto = (max: number) =>
 /** Link que a tela consegue abrir: `https:`, com domínio, sem usuário e senha embutidos, sem espaço nem caractere de controle. A tela usa a mesma regra. */
 export function linkHttpsValido(s: string): boolean {
   if (/[\s\u0000-\u001f\u007f]/.test(s) || !/^https:\/\//i.test(s)) return false;
+  // Unicode incompleto: o parser de URL aceita, mas o Postgres recusa a ficha ao gravar o JSON.
+  if (s.replace(SUBSTITUTO_SOLTO, "") !== s) return false;
   try {
     const u = new URL(s);
     // Sem usuário e senha embutidos ("https://booking.com@outro.site") e com domínio de verdade.
@@ -253,10 +255,11 @@ function dobrar(t: string): string {
 const PARTICULAS = new Set(["de", "da", "do", "das", "dos", "e", "d", "di", "du", "del", "della", "la", "le", "van", "von", "der", "den", "y"]);
 /** Palavras genéricas que abrem o nome do grupo do cliente ("Família Souza", "Casal Prado"): só na primeira posição. */
 const GENERICAS = new Set(["familia", "casal", "grupo", "amigos", "amigas", "turma", "sr", "sra", "srta", "dr", "dra"]);
-/** Caracteres invisíveis que disfarçariam um nome ("Ma\u200bria"). */
-const INVISIVEIS = /[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]/g;
-/** Marcadores já postos pelo `protegerTexto` e por esta máscara: não se mexe dentro deles. */
-const MARCADOR = /\[[A-Z]{2,12}\]/g;
+/**
+ * Só os marcadores que o `protegerTexto` e esta máscara põem: não se mexe dentro deles. Qualquer outra palavra entre
+ * colchetes ("[SOUZA]") é texto comum e passa pela máscara.
+ */
+const MARCADOR = /\[(?:CPF|CNPJ|PASSAPORTE|RG|TELEFONE|NASCIMENTO|DOCUMENTO|EMAIL|NOME)\]/g;
 /** Partes de um mesmo nome que ficaram lado a lado ("[NOME] de [NOME]", "[NOME]-[NOME]") viram um `[NOME]` só. */
 const VIZINHOS = /\[NOME\](?:(?:\s+|[-.'’])(?:(?:de|da|do|das|dos|di|del|della|van|von|d)(?:\s+|['’]))?\[NOME\])+/gi;
 
@@ -264,20 +267,38 @@ const VIZINHOS = /\[NOME\](?:(?:\s+|[-.'’])(?:(?:de|da|do|das|dos|di|del|della
  * Máscara do conector, depois de `protegerTexto` (spec §3 e Q18: nunca sai nome nem e-mail). Troca por `[EMAIL]` os
  * e-mails (pelo padrão e os `emails` conhecidos) e por `[NOME]` cada palavra dos `nomes` conhecidos da viagem (grupo do
  * cliente, pessoas do cadastro e passageiros): onde quer que apareça, sozinha ou em qualquer combinação, sem olhar
- * acento, caixa, caractere invisível nem largura da letra, como palavra inteira (com ou sem "s" no fim). As partes de um
+ * acento, caixa, caractere invisível nem forma da letra (`prepararTexto`), como palavra inteira (com ou sem "s" no fim). As partes de um
  * nome com hífen, apóstrofo ou ponto ("Ana-Maria", "D'Ávila") contam em separado. Não troca partícula ("de", "da") nem
  * a palavra genérica que abre o nome do grupo ("Família", "Casal"). Não há exceção para nome de lugar: uma palavra
  * comum ou um lugar igual a um nome do cliente ("Santa Maria", "Lima") sai como `[NOME]`, que é o lado seguro.
  */
+/**
+ * Texto pronto para as máscaras: sem caractere invisível (formatação, direção, hífen opcional) e com letra e dígito de
+ * outra forma gráfica (largura total, negrito matemático) trazidos para o comum, para que "５２９…" ou "Ma\u200bria" não
+ * escapem dos padrões. Só troca o que vira UM caractere ASCII e está fora do Latin-1: º, ª e ² ficam como estão.
+ * Roda uma vez, ANTES de `protegerTexto` e da máscara de nomes.
+ */
+export function prepararTexto(t: string): string {
+  let r = "";
+  for (const ch of t.replace(/\p{Cf}/gu, "")) {
+    if (ch === "\u3000") r += " ";
+    else if ((ch.codePointAt(0) ?? 0) > 0xff) {
+      const comum = ch.normalize("NFKC");
+      r += /^[\x21-\x7e]$/.test(comum) ? comum : ch;
+    } else r += ch;
+  }
+  return r.normalize("NFC");
+}
+
 export function mascararNomesEmails(texto: string, nomes: string[], emails: string[] = []): string {
-  let t = texto.replace(INVISIVEIS, "").normalize("NFKC");
+  let t = prepararTexto(texto);
   const conhecidos = emails.map((e) => e.trim()).filter((e) => e.includes("@"));
   if (conhecidos.length) t = t.replace(new RegExp(conhecidos.map(escaparRegex).join("|"), "gi"), "[EMAIL]");
   t = t.replace(EMAIL, "[EMAIL]");
 
   const partes = new Set<string>();
   for (const nome of nomes) {
-    const palavras = dobrar(nome.replace(INVISIVEIS, "").normalize("NFKC")).match(/[\p{L}\p{N}]+/gu) ?? [];
+    const palavras = dobrar(prepararTexto(nome)).match(/[\p{L}\p{N}]+/gu) ?? [];
     palavras.forEach((p, i) => {
       const letras = p.replace(/[^\p{L}]/gu, "").length;
       if (letras < 2 || PARTICULAS.has(p) || (i === 0 && GENERICAS.has(p))) return;

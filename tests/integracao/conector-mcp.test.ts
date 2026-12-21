@@ -501,6 +501,19 @@ describe("ler_viagem", () => {
     expect(r.bruto).toContain("As hóspedes são [NOME] e [NOME]; quarto do [NOME] e da família [NOME]");
   });
 
+  it("revisão 2: documento e nascimento disfarçados (largura total, caractere invisível) também são mascarados", async () => {
+    await db.insert(itensViagem).values({
+      viagemId: c.v1.id,
+      ordem: 8,
+      tipo: "Passeio",
+      servico: "CPF \uff15\uff12\uff19.982.247-25, passaporte Y99\u200b887766, nasc 15/03/19\u00ad80",
+      cidade: "Paris",
+    });
+    const r = await chamar(await tokenDe(c.consultor), "ler_viagem", { codigo: "ECL-0001-01" });
+    expect(r.erro).toBe(false);
+    expect(r.bruto).not.toMatch(/982\.247|Y99|887766|15\/03\/19|\uff15|\u200b|\u00ad/);
+  });
+
   it('"ecl 1-1" resolve a viagem com passageiros, preferências, itens e cotações, sem dado pessoal', async () => {
     const token = await tokenDe(c.consultor);
     const r = await chamar(token, "ler_viagem", { codigo: "ecl 1-1" });
@@ -590,6 +603,14 @@ describe("salvar_pesquisa_hoteis", () => {
   let c: Cenario;
   beforeEach(async () => {
     c = await cenario();
+  });
+
+  it("revisão 2, P3: Unicode incompleto no link é recusado dizendo o campo, sem erro genérico", async () => {
+    const token = await tokenDe(c.consultor);
+    const base = pesquisa();
+    const r = await chamar(token, "salvar_pesquisa_hoteis", pesquisa({ fichas: [{ ...base.fichas[0], links: ["https://a.com/\ud83d"] }] }));
+    expect(r.erro).toBe(true);
+    expect(r.texto).toContain("fichas[0].links[0]");
   });
 
   it("revisão 2, P3: Unicode incompleto na ficha não derruba a gravação", async () => {

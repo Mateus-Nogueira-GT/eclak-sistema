@@ -6,6 +6,7 @@ import {
   decimalDeCentavos,
   lerCodigoViagem,
   mascararNomesEmails,
+  prepararTexto,
   passageirosParaPesquisa,
   pesquisaSchema,
   retornoPermitido,
@@ -223,6 +224,10 @@ describe("revisão 2: ficha com fonte e texto gravável", () => {
     expect(pesquisaSchema.parse(pesquisa([ficha({ nome: "  Hotel Tal  " })])).fichas[0].nome).toBe("Hotel Tal");
   });
 
+  it("P3: Unicode incompleto dentro do link é recusado, dizendo o campo", () => {
+    expect(mensagens(pesquisa([ficha({ links: ["https://a.com/\ud83d"] })]))).toContain("fichas[0].links[0]");
+  });
+
   it("link com usuário e senha embutidos ou sem domínio é recusado", () => {
     for (const l of ["https://booking.com@evil.test/x", "https://user:senha@site.com/", "https://localhost/x", "https://hotel"]) {
       expect(mensagens(pesquisa([ficha({ links: [l] })]))).toContain("fichas[0].links[0]");
@@ -378,6 +383,22 @@ describe("mascararNomesEmails", () => {
     expect(mascararNomesEmails("\uff2d\uff41\uff52\uff49\uff41 chega", nomes)).toBe("[NOME] chega");
     expect(mascararNomesEmails("Jose\u0301 chega", nomes)).toBe("[NOME] chega");
     expect(mascararNomesEmails("A família dos Souzas", nomes)).toBe("A família dos [NOME]");
+  });
+
+  it("revisão 2: nome entre colchetes não se passa por marcador", () => {
+    const r = mascararNomesEmails("Transfer [SOUZA] e [MARIA], depois [Clara]", nomes);
+    expect(r).not.toMatch(/souza|maria|clara/i);
+  });
+
+  it("revisão 2: controles de direção e letras estilizadas não disfarçam o nome; º, ª e ² ficam como estão", () => {
+    expect(mascararNomesEmails("Ma\u202eria e \ud835\udc12\ud835\udc28\ud835\udc2e\ud835\udc33\ud835\udc1a", nomes)).toBe("[NOME] e [NOME]");
+    expect(mascararNomesEmails("1º andar, 5ª noite, 30 m², nº 10", nomes)).toBe("1º andar, 5ª noite, 30 m², nº 10");
+  });
+
+  it("revisão 2: prepararTexto tira o invisível e traz letra e dígito de largura total para o comum", () => {
+    expect(prepararTexto("\uff15\uff12\uff19.982\u200b.247-25")).toBe("529.982.247-25");
+    expect(prepararTexto("Y99\u00ad887766 \u2066x\u2069")).toBe("Y99887766 x");
+    expect(prepararTexto("1º, 5ª, m² e nº")).toBe("1º, 5ª, m² e nº");
   });
 
   it("revisão 2: não estraga os marcadores do protegerTexto quando o sobrenome é igual ao marcador", () => {

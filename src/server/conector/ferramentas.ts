@@ -8,6 +8,7 @@ import {
   lerCodigoViagem,
   mascararNomesEmails,
   passageirosParaPesquisa,
+  prepararTexto,
   pesquisaSchema,
 } from "@/domain/conector";
 import { protegerTexto } from "@/domain/ia-privacidade";
@@ -120,7 +121,9 @@ function mascaraDaViagem(
 ): { texto: Mascara; opcional: MascaraOpcional } {
   const p = privados ?? { nomes: [], emails: [], telefones: [] };
   const sistema = { nascimentos: conhecidos.nascimentos, documentos: [...conhecidos.documentos, ...p.telefones] };
-  const texto = (t: string) => mascararNomesEmails(protegerTexto(t, sistema), p.nomes, p.emails);
+  // Prepara uma vez, antes das duas camadas: um CPF em dígitos de largura total ou um passaporte com caractere
+  // invisível no meio não pode escapar do `protegerTexto` e depois sair limpo.
+  const texto = (t: string) => mascararNomesEmails(protegerTexto(prepararTexto(t), sistema), p.nomes, p.emails);
   return { texto, opcional: (t) => (t === null ? null : texto(t)) };
 }
 
