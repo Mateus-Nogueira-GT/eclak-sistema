@@ -527,6 +527,22 @@ describe("leituras ampliadas, guia, zero UUID e zero PII (R-A5, R-A6, R-A8)", ()
     expect(resultadoDe(pCom[1], 0).content).toContain("clique no ícone de clipe");
   });
 
+  it("guia_do_sistema com \"todos\" e sem busca: o modelo recebe o índice e o aviso; o prompt cita os módulos que só se explicam", async () => {
+    const p = provedorFalso([
+      { parada: "tool_use", conteudo: [usoDe("g1", "guia_do_sistema", { topico: "todos", busca: "" })] },
+      { parada: "end_turn", texto: "Ok.", conteudo: [textoDe("Ok.")] },
+    ]);
+    await comSessao(f.u.id, () => conversar([{ de: "eu", texto: "O que o sistema faz?" }]));
+    const r = JSON.parse(resultadoDe(p[1], 0).content);
+    expect(r.entradas).toEqual([]);
+    expect(r.indice.length).toBeGreaterThan(8);
+    expect(r.aviso).toMatch(/tópico/);
+    expect(p[0].sistema).toMatch(/reservas da operadora/i);
+    expect(p[0].sistema).toMatch(/pesquisas? de hotéis/i);
+    expect(p[0].sistema).toMatch(/uma palavra só/i);
+    expect(p[0].sistema).not.toMatch(/não chegam até você/i);
+  });
+
   it("perfil somente roteiros continua bloqueado no chat", async () => {
     const rot = await criarUsuarioTeste("roteiros");
     provedorFalso([{ parada: "end_turn", texto: "Oi", conteudo: [textoDe("Oi")] }]);

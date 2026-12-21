@@ -2,12 +2,14 @@
 
 import { and, eq, gt } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { ehAcaoSistema, ehTipoAcaoChat, EXECUTANDO_PRESO_MIN, resumoDaAcao } from "@/domain/chat-acoes";
+import { ehAcaoSistema, ehTipoAcaoChat, EXECUTANDO_PRESO_MIN, MSG_DESCONHECIDO_DRIVE, resumoDaAcao } from "@/domain/chat-acoes";
+import { protegerTexto } from "@/domain/ia-privacidade";
 import { comPerfil, ehUuid } from "@/server/acesso";
 import { registrarAuditoria } from "@/server/auditoria";
 import { invalidarCacheAvisos } from "@/server/avisos/comunicados";
 import { db } from "@/server/db/client";
 import { chatAcoes, type ChatAcao, type ResultadoChatAcao } from "@/server/db/schema";
+import { conhecidosDoSistema } from "@/server/ia/alcance";
 import { ErroAlcance, executarAcao, nomesDoAlvo, PERFIS_ACAO_CHAT } from "@/server/ia/acoes";
 import { carregarExtrasSistema, executarAcaoSistemaNa } from "@/server/ia/acoes-sistema";
 import { ERRO_DO_SERVICO } from "@/server/ia/erros-servico";
@@ -24,7 +26,8 @@ type Falha = { ok: false; erro: string };
 const NAO_ENCONTRADA: Falha = { ok: false, erro: "Ação não encontrada" };
 const EXPIRADA: Falha = { ok: false, erro: "Esta ação expirou. Peça de novo." };
 
-const MSG_DESCONHECIDO = "Não sei se esta ação foi concluída. Confira no Drive antes de pedir de novo.";
+/** Tamanho máximo do motivo de uma recusa guardado na ação e na auditoria. */
+const MAX_MOTIVO = 300;
 
 /** Confirma e executa uma ação proposta pelo agente (só quem pediu pode confirmar). */
 export async function confirmarAcaoChat(
@@ -42,7 +45,7 @@ export async function confirmarAcaoChat(
     if (!previa) return NAO_ENCONTRADA;
 
     if (ehAcaoSistema(previa.tipo)) {
-      const extras = await carregarExtrasSistema(previa.tipo);
+      const [extras, conhecidos] = await Promise.all([carregarExtrasSistema(previa.tipo), conhecidosDoSistema()]);
       type SaidaSistema =
         | { ok: true; texto: string; link: string | null; caminhosRevalidar: string[]; invalidarAvisos?: boolean }
         | Falha;
@@ -73,7 +76,7 @@ export async function confirmarAcaoChat(
         const situacaoFinal = r.ok ? "feita" : "falhou";
         const resultado: ResultadoChatAcao = r.ok
           ? { link: r.link }
-          : { classe: "alcance", status: null };
+          : { classe: "regra", status: null, motivo: protegerTexto(r.erro, conhecidos).slice(0, MAX_MOTIVO) };
 
         await tx
           .update(chatAcoes)
@@ -164,7 +167,7 @@ export async function confirmarAcaoChat(
             },
           });
         }
-        return { ok: false, erro: MSG_DESCONHECIDO };
+        return { ok: false, erro: MSG_DESCONHECIDO_DRIVE };
       }
       return { ok: false, erro: "Esta ação está em execução." };
     });
@@ -230,7 +233,7 @@ export async function confirmarAcaoChat(
     // Se o fencing perdeu (ex.: outra confirmação já encerrou como `desconhecido` após 2 min), nunca devolve `ok: true`
     // sem resultado gravado e auditoria.
     if (!fechou) {
-      return { ok: false, erro: MSG_DESCONHECIDO };
+      return { ok: false, erro: MSG_DESCONHECIDO_DRIVE };
     }
 
     if (situacaoFinal === "feita") {

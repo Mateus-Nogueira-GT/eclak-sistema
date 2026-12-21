@@ -532,6 +532,10 @@ export async function prepararPropostaSistema(
         data: dataBr(d.data),
         cidade: prot(diaTela.cidade),
         situacaoAtual: diaTela.estado.rotulo,
+        // O mesmo que a tela avisa antes de "Gerar de novo".
+        ...(diaTela.daily && diaTela.daily.estado !== "pendente"
+          ? { aviso: "O texto atual, mesmo editado à mão, será substituído pelo modelo e o daily volta a \"Gerado, a revisar\"." }
+          : {}),
       },
       dados: {
         roteiroId: dai.roteiro.id,
@@ -546,10 +550,10 @@ export async function prepararPropostaSistema(
     const v = await obterViagemCompletaPorCodigo(d.viagem);
     if (!v) return { erro: "Viagem não encontrada." };
     if (v.status !== "vendida") return { erro: "A viagem ainda não foi vendida." };
-    const [rot] = await db.select({ id: roteiros.id }).from(roteiros).where(eq(roteiros.viagemId, v.id)).limit(1);
+    const [rot] = await db.select({ id: roteiros.id, atualizadoEm: roteiros.atualizadoEm }).from(roteiros).where(eq(roteiros.viagemId, v.id)).limit(1);
     if (!rot) return { erro: "Esta viagem ainda não tem roteiro criado." };
     const [daily] = await db
-      .select({ id: dailies.id, estado: dailies.estado, atualizadoEm: dailies.atualizadoEm })
+      .select({ id: dailies.id, estado: dailies.estado, geradoEm: dailies.geradoEm, atualizadoEm: dailies.atualizadoEm })
       .from(dailies)
       .where(and(eq(dailies.roteiroId, rot.id), eq(dailies.data, d.data)))
       .limit(1);
@@ -563,6 +567,9 @@ export async function prepararPropostaSistema(
         data: dataBr(d.data),
         de: ROTULO_ESTADO_DAILY[daily.estado] ?? daily.estado,
         para: ROTULO_ESTADO_DAILY[d.estado],
+        ...(daily.geradoEm && rot.atualizadoEm > daily.geradoEm
+          ? { aviso: "O roteiro mudou depois que este daily foi gerado." }
+          : {}),
       },
       dados: {
         dailyId: daily.id,
@@ -590,8 +597,9 @@ export async function prepararPropostaSistema(
     const d = entrada as { setor: Setor; trecho: string };
     const central = await avisosDaCentral({});
     const termo = normalizarBusca(d.trecho);
+    // O modelo só viu o texto mascarado (`listar_avisos`); a pessoa pode citar o original. Vale qualquer um dos dois.
     const candidatos = central.comunicados.filter(
-      (c) => c.setor === d.setor && normalizarBusca(c.texto).includes(termo),
+      (c) => c.setor === d.setor && [c.texto, prot(c.texto)].some((t) => normalizarBusca(t).includes(termo)),
     );
     if (candidatos.length === 0) {
       return { erro: `Nenhum comunicado aberto encontrado no setor ${d.setor} contendo "${d.trecho}".` };

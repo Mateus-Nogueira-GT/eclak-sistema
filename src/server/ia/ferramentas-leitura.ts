@@ -49,18 +49,19 @@ export const FERRAMENTAS_LEITURA_GERAIS: FerramentaIA[] = [
   {
     name: "guia_do_sistema",
     description:
-      "Consulta o guia oficial de como usar o sistema ECLAK (telas, passo a passo, regras de negócio e o que se faz no chat vs nas telas), já filtrado para o perfil de quem pergunta. Use sempre que perguntarem 'como faço...', 'onde fica...' ou sobre regras do sistema.",
+      "Consulta o guia oficial de como usar o sistema ECLAK (telas, passo a passo, regras de negócio e o que se faz no chat vs nas telas), já filtrado para o perfil de quem pergunta. Use sempre que perguntarem 'como faço...', 'onde fica...' ou sobre regras do sistema. " +
+      'Com "todos" e sem busca, devolve só o índice (sem passos). Com um tópico e sem busca, devolve todas as entradas dele. Com busca, devolve até 6 entradas completas, das que casam mais palavras para as que casam menos, e avisa quantas ficaram de fora. Se vier vazio, tente uma palavra só ou um tópico.',
     input_schema: {
       type: "object",
       properties: {
         topico: {
           type: "string",
           enum: [...TOPICOS_GUIA],
-          description: 'Tópico do guia ou "todos" para buscar em todos os módulos do perfil.',
+          description: 'Tópico do guia ou "todos" para buscar em todos os módulos do perfil (sem busca, só o índice).',
         },
         busca: {
           type: "string",
-          description: 'Palavra-chave opcional (ex.: "fatura", "passaporte", "negociacao") ou "" para não filtrar.',
+          description: 'Uma ou mais palavras (ex.: "fatura", "reserva New Age"); basta uma casar. "" para não filtrar.',
         },
       },
       required: ["topico", "busca"],

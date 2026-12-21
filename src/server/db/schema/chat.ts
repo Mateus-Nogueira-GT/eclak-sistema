@@ -9,7 +9,9 @@ export const situacaoChatAcaoEnum = pgEnum("situacao_chat_acao", SITUACOES_ACAO_
 
 export type ResultadoChatAcao =
   | { link: string | null }
-  | { classe: ClasseErro | "desconhecido" | "alcance"; status?: number | null };
+  | { classe: ClasseErro | "desconhecido" | "alcance"; status?: number | null }
+  /** Ação do sistema recusada pelo domínio na confirmação; `motivo` mascarado e limitado. */
+  | { classe: "regra"; status: null; motivo: string };
 
 /**
  * Tipos aceitos pelo check `chat_acoes_tipo` do banco. Os `trello_*` estão sem uso desde a remoção do Trello

@@ -3,6 +3,7 @@ import {
   ehAcaoDrive,
   ehAcaoSistema,
   ehTipoAcaoChat,
+  erroSemConexaoDaAcao,
   ENTRADAS_ACAO,
   EXECUTANDO_PRESO_MIN,
   linhasDaAcao,
@@ -12,6 +13,7 @@ import {
   MSG_ACAO_INDISPONIVEL,
   MSG_TAMANHO_ANEXO_CHAT,
   nomeNoDrive,
+  problemaDaEntrada,
   resumoDaAcao,
   SITUACOES_ACAO_CHAT,
   TAMANHO_MAXIMO_ANEXO_CHAT,
@@ -394,6 +396,45 @@ describe("tituloDaAcao, linhasDaAcao e resumoDaAcao", () => {
           servico: "Transfer",
         }).length,
       ).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("erroSemConexaoDaAcao", () => {
+  it("ação do sistema: não manda tentar de novo (ela pode ter sido gravada)", () => {
+    const m = erroSemConexaoDaAcao("sistema_criar_tarefa");
+    expect(m).toBe("Não deu para saber se a ação foi concluída. Confira na tela antes de pedir de novo.");
+  });
+  it("ação do Drive: manda conferir no Drive", () => {
+    expect(erroSemConexaoDaAcao("drive_enviar_arquivo")).toBe("Não sei se esta ação foi concluída. Confira no Drive antes de pedir de novo.");
+  });
+});
+
+describe("problemaDaEntrada", () => {
+  const problema = (tipo: keyof typeof ENTRADAS_ACAO, entrada: unknown) => {
+    const r = ENTRADAS_ACAO[tipo].safeParse(entrada);
+    if (r.success) throw new Error("devia recusar");
+    return problemaDaEntrada(r.error.issues[0]);
+  };
+  it("diz o campo e o que corrigir, em português", () => {
+    expect(problema("sistema_marcar_daily", { viagem: "a", data: "2027-13-01", estado: "enviado" })).toBe("data: Data inválida (use AAAA-MM-DD)");
+    expect(problema("sistema_marcar_daily", { viagem: "a", data: "2027-01-01", estado: "x" })).toBe("estado: use um destes valores: revisado, enviado");
+    expect(problema("sistema_criar_comunicado", { setor: "Geral", texto: "a", passo: "" })).toBe("texto: mínimo de 5 caracteres");
+    expect(problema("sistema_criar_comunicado", { setor: "Geral", texto: "a".repeat(501), passo: "" })).toBe("texto: máximo de 500 caracteres");
+    expect(problema("sistema_concluir_tarefa", { viagem: "a", ordem: 0 })).toBe("ordem: o mínimo é 1");
+    expect(problema("sistema_concluir_tarefa", { viagem: "a" })).toBe("ordem: campo ausente ou de tipo errado");
+  });
+  it("não repete o que veio na entrada (nem o nome de um campo a mais)", () => {
+    const m = problema("sistema_concluir_tarefa", { viagem: "a", ordem: 1, "529.982.247-25": "x" });
+    expect(m).toBe("há um campo que esta ação não aceita");
+  });
+});
+
+describe("cartões de daily", () => {
+  it("mostram o aviso quando existe e nada quando não existe", () => {
+    for (const tipo of ["sistema_gerar_daily", "sistema_marcar_daily"] as const) {
+      expect(linhasDaAcao(tipo, { viagem: "V", aviso: "Cuidado" }, {})).toContainEqual(["Atenção", "Cuidado"]);
+      expect(linhasDaAcao(tipo, { viagem: "V" }, {}).some(([r]) => r === "Atenção")).toBe(false);
     }
   });
 });
