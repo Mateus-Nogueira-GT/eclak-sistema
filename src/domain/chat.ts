@@ -1,5 +1,7 @@
 // Chat com IA: limites da conversa (os mesmos na tela e na action) e o histórico que a tela manda ao servidor.
 
+import type { Proposta } from "./chat-acoes";
+
 export const MAX_MENSAGENS_CHAT = 30;
 export const MAX_CARACTERES_CHAT = 4000;
 
@@ -7,11 +9,15 @@ export type MensagemChat = { de: "eu" | "ia"; texto: string };
 
 /**
  * O que vai ao servidor: as últimas mensagens (até 30) começando numa pergunta, sem os balões de erro, cada uma cortada
- * em 4.000 caracteres (a resposta da IA não tem esse limite e, inteira, travaria as perguntas seguintes).
+ * em 4.000 caracteres (a resposta da IA não tem esse limite e, inteira, travaria as perguntas seguintes). A nota de
+ * cartões pendentes (`valeAte`) sai quando eles expiram: a partir daí a ação pode ser proposta de novo.
  */
-export function historicoParaEnviar(msgs: (MensagemChat & { erro?: boolean })[]): MensagemChat[] {
+export function historicoParaEnviar(
+  msgs: (MensagemChat & { erro?: boolean; valeAte?: string })[],
+  agora: number = Date.now(),
+): MensagemChat[] {
   let corte = msgs
-    .filter((m) => !m.erro)
+    .filter((m) => !m.erro && !(m.valeAte && Date.parse(m.valeAte) <= agora))
     .map(({ de, texto }) => ({ de, texto: texto.slice(0, MAX_CARACTERES_CHAT) }))
     .slice(-MAX_MENSAGENS_CHAT);
   while (corte.length && corte[0].de !== "eu") corte = corte.slice(1);
@@ -96,4 +102,38 @@ export function notaDeDecisao(
   const acao = titulo.toLowerCase();
   if (decisao === "cancelou") return `[A pessoa cancelou: ${acao}.]`;
   return `[A pessoa confirmou: ${acao}. Resultado: ${detalhe ?? "feito"}.]`;
+}
+
+/** Por ação na nota de pendentes: com até 3 ações por pergunta, a nota inteira cabe em `MAX_CARACTERES_CHAT`. */
+const MAX_DETALHE_PENDENTE = 1000;
+
+/** Nota ao modelo com as ações que ficaram em cartões quando a resposta falhou (ele não vê o balão de erro). */
+function notaDePendentes(propostas: readonly Proposta[]): string {
+  const acoes = propostas.map((p, i) => {
+    const detalhe = p.linhas.map(([rotulo, valor]) => `${rotulo}: ${valor.replace(/\s+/g, " ").trim()}`).join("; ");
+    const cortado = detalhe.length > MAX_DETALHE_PENDENTE ? `${detalhe.slice(0, MAX_DETALHE_PENDENTE)}…` : detalhe;
+    return `${i + 1}. ${p.titulo} (${cortado})`;
+  });
+  return `[A resposta falhou, mas estas ações já foram propostas em cartões na tela e cada uma aguarda a pessoa confirmar ou cancelar, salvo decisão informada depois desta nota. Não proponha de novo as que aguardam decisão. ${acoes.join(" ")}]`;
+}
+
+/**
+ * O que entra na conversa quando a resposta falha. Sem cartões: só o balão de erro. Com cartões registrados antes da
+ * falha: o balão diz que eles continuam valendo (sem o "Tente de novo" do erro, que levaria a uma ação em dobro) e uma
+ * nota oculta conta ao modelo, na pergunta seguinte, o que já foi proposto.
+ */
+export function mensagensDaFalha(
+  erro: string,
+  propostas: Proposta[],
+): (MensagemChat & { erro?: boolean; oculto?: boolean; propostas?: Proposta[]; valeAte?: string })[] {
+  if (propostas.length === 0) return [{ de: "ia", texto: erro, erro: true }];
+  const motivo = erro.replace(/\s*\bTente [^.]*\.?/g, "").trim().replace(/([^.])$/, "$1.");
+  const texto = ["A resposta falhou.", motivo, "As ações abaixo continuam valendo: confirme ou cancele cada uma, sem repetir o pedido."]
+    .filter(Boolean)
+    .join(" ");
+  const valeAte = propostas.map((p) => p.expiraEm).reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
+  return [
+    { de: "ia", texto, erro: true, propostas },
+    { de: "eu", texto: notaDePendentes(propostas), oculto: true, valeAte },
+  ];
 }

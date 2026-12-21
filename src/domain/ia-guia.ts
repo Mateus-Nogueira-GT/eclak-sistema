@@ -90,7 +90,7 @@ export const ENTRADAS_GUIA: readonly EntradaGuia[] = [
     ],
     noChat:
       "Pelo chat você pode consultar viagens, criar nova viagem para cliente já cadastrado e adicionar serviços em viagens em edição/devolvidas (com confirmação). Cotações e cliente novo (por conter telefone/documentos) são feitos nas telas.",
-    palavrasChave: ["orçamento", "cotação", "preço"],
+    palavrasChave: ["orçamento", "cotação", "preço", "taxa de roteiro"],
   },
   {
     topico: "propostas_vendas",
